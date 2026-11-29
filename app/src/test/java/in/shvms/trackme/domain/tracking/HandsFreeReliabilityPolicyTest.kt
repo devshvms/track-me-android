@@ -14,6 +14,12 @@ import org.junit.Test
  * and the §3.3 5/10/15/30-min throttled dwell simulation matrix.
  */
 class HandsFreeReliabilityPolicyTest {
+    @Test
+    fun transientFixDoesNotRearmPauseTelemetryAfterOneMinute() {
+        assertTrue(HandsFreeReliabilityPolicy.shouldReportGpsPause(1L, 0L))
+        assertFalse(HandsFreeReliabilityPolicy.shouldReportGpsPause(61_000L, 1_000L))
+        assertTrue(HandsFreeReliabilityPolicy.shouldReportGpsPause(901_000L, 1_000L))
+    }
 
     @Test
     fun `invariant 1 - stationary ride open 90s+ wall-clock is never classified as short indoor test`() {

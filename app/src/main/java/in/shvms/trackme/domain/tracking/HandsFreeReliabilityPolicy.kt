@@ -14,6 +14,8 @@ package `in`.shvms.trackme.domain.tracking
  *  6. Strict 2-hour standby cap enforcement.
  */
 object HandsFreeReliabilityPolicy {
+    fun shouldReportGpsPause(nowMs: Long, previousMs: Long) =
+        previousMs == 0L || nowMs - previousMs >= 15 * 60_000L
     const val SHORT_TEST_DISTANCE_METERS: Double = 50.0
     const val SHORT_TEST_DURATION_MILLIS: Long = 90_000L
     const val NEAR_EMPTY_DISCARD_DURATION_MILLIS: Long = 120_000L

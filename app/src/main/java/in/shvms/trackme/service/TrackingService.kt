@@ -1040,6 +1040,7 @@ class TrackingService : Service() {
     }
 
     private fun startForegroundService() {
+        lastGpsPauseTelemetryMs = 0L
         standbyTimeoutJob?.cancel()
         standbyTimeoutJob = null
         standbyStartedAtWallMs = null
@@ -1931,6 +1932,7 @@ class TrackingService : Service() {
     }
 
     private fun startNewAutoChainedRide(location: Location) {
+        lastGpsPauseTelemetryMs = 0L
         standbyTimeoutJob?.cancel()
         standbyTimeoutJob = null
         val nowWallMs = System.currentTimeMillis()
@@ -2218,7 +2220,7 @@ class TrackingService : Service() {
                                 updateState(
                                     if (locationEnabled) TrackingState.GPS_LOST else TrackingState.GPS_DISABLED
                                 )
-                                if (!wasAlreadyStale && nowWallMs - lastGpsPauseTelemetryMs >= GPS_PAUSE_TELEMETRY_DEBOUNCE_MS) {
+                                if (!wasAlreadyStale && HandsFreeReliabilityPolicy.shouldReportGpsPause(nowWallMs, lastGpsPauseTelemetryMs)) {
                                     lastGpsPauseTelemetryMs = nowWallMs
                                     AnalyticsManager.trackLocationUpdatesPaused()
                                 }
