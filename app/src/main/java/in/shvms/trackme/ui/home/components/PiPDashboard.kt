@@ -111,6 +111,9 @@ internal enum class PiPSessionDurationBucket(val analyticsValue: String) {
 
 /** Pure OS-entry policy. MainActivity consumes it; the composable never decides lifecycle. */
 internal object PiPModePolicy {
+    fun isDevicePiPSupported(hasSystemFeature: Boolean, isLowRamDevice: Boolean): Boolean =
+        hasSystemFeature && !isLowRamDevice
+
     fun isEligible(rideState: PiPRideState, enabled: Boolean): Boolean =
         enabled && rideState != PiPRideState.INACTIVE
 

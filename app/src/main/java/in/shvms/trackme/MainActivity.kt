@@ -1,5 +1,6 @@
 package `in`.shvms.trackme
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -328,13 +329,26 @@ class MainActivity : AppCompatActivity() {
       }
   }
 
-  private fun supportsPiP(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-      packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+  private fun supportsPiP(): Boolean {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+      val am = getSystemService(ACTIVITY_SERVICE) as? ActivityManager
+      return PiPModePolicy.isDevicePiPSupported(
+          hasSystemFeature = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
+          isLowRamDevice = am?.isLowRamDevice == true,
+      )
+  }
 
   @RequiresApi(Build.VERSION_CODES.O)
   private fun updatePiPParams() {
-      if (!supportsPiP()) return
-      setPictureInPictureParams(buildPiPParams())
+      if (!supportsPiP() || isDestroyed || isFinishing) return
+      try {
+          setPictureInPictureParams(buildPiPParams())
+      } catch (_: IllegalStateException) {
+          // Android Go / restricted OEM ROMs can advertise FEATURE_PICTURE_IN_PICTURE while rejecting PiP at runtime.
+          pipEligible = false
+      } catch (_: IllegalArgumentException) {
+          pipEligible = false
+      }
   }
 
   @RequiresApi(Build.VERSION_CODES.O)

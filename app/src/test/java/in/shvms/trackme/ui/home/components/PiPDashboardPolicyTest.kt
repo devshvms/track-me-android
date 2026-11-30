@@ -38,6 +38,13 @@ class PiPDashboardPolicyTest {
     }
 
     @Test
+    fun `low-ram devices disable PiP even if system feature flag is present`() {
+        assertTrue(PiPModePolicy.isDevicePiPSupported(hasSystemFeature = true, isLowRamDevice = false))
+        assertFalse(PiPModePolicy.isDevicePiPSupported(hasSystemFeature = true, isLowRamDevice = true))
+        assertFalse(PiPModePolicy.isDevicePiPSupported(hasSystemFeature = false, isLowRamDevice = false))
+    }
+
+    @Test
     fun `remote control is exactly pause or resume and never stop`() {
         assertEquals(
             setOf(PiPRemoteActionKind.PAUSE, PiPRemoteActionKind.RESUME),
