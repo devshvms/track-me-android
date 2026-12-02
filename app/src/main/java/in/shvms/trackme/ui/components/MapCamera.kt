@@ -2,6 +2,7 @@ package `in`.shvms.trackme.ui.components
 
 import android.util.Log
 import com.google.android.gms.maps.CameraUpdate
+import com.google.android.gms.maps.model.LatLngBounds
 import com.google.maps.android.compose.CameraPositionState
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -73,5 +74,22 @@ private inline fun buildUpdate(update: () -> CameraUpdate): CameraUpdate? =
         update()
     } catch (e: Exception) {
         Log.w(TAG, "CameraUpdateFactory unavailable; skipping this camera move", e)
+        null
+    }
+
+/**
+ * Current viewport bounds, or null while Google Maps has no valid camera frustum
+ * (e.g. during initial composition or extreme tilt+zoom transitions where
+ * `CameraPositionState.getProjection()` throws `NullPointerException: Frustum is null`).
+ */
+fun CameraPositionState.visibleBoundsOrNull(): LatLngBounds? =
+    runProjectionSafely { projection?.visibleRegion?.latLngBounds }
+
+/** Runs a Google Maps projection read and returns null if the SDK frustum/binder fails. */
+internal fun <T> runProjectionSafely(block: () -> T): T? =
+    try {
+        block()
+    } catch (e: Exception) {
+        runCatching { Log.w(TAG, "Map projection unavailable; skipping projection read", e) }
         null
     }

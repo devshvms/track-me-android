@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.ui.components
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -107,6 +108,45 @@ class MapCameraGuardTest {
                 "screen reaches for it",
             app.contains("MapsInitializer.initialize("),
         )
+    }
+
+    @Test
+    fun `no screen reads cameraPositionState projection directly`() {
+        val bare = Regex("""cameraPositionState\s*\.\s*projection""")
+        for (screen in mapScreens) {
+            val hits = bare.findAll(sourceOf(screen)).count()
+            assertEquals(
+                "$screen reads cameraPositionState.projection directly — use visibleBoundsOrNull() " +
+                    "so Google Maps 'Frustum is null' cannot crash composition",
+                0,
+                hits,
+            )
+        }
+    }
+
+    @Test
+    fun `map camera helpers and export rendering guard projection access`() {
+        val helpers = sourceOf("ui/components/MapCamera.kt")
+        assertTrue(
+            "MapCamera.kt must define visibleBoundsOrNull() backed by runProjectionSafely()",
+            helpers.contains("fun CameraPositionState.visibleBoundsOrNull()") &&
+                helpers.contains("fun <T> runProjectionSafely(") &&
+                helpers.contains("catch (e: Exception)"),
+        )
+        val exportRendering = sourceOf("ui/history/ExportTemplateRendering.kt")
+        assertTrue(
+            "ExportTemplateRendering.kt must guard map projection reads",
+            exportRendering.contains("runProjectionSafely") || exportRendering.contains("runCatching"),
+        )
+    }
+
+    @Test
+    fun `runProjectionSafely returns null on Frustum is null and forwards success values`() {
+        val crashed: String? = runProjectionSafely {
+            throw NullPointerException("Frustum is null")
+        }
+        assertNull(crashed)
+        assertEquals("ok", runProjectionSafely { "ok" })
     }
 
     private fun sourceFile(relative: String): File {
