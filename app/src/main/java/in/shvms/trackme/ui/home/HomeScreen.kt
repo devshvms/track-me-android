@@ -66,6 +66,7 @@ import `in`.shvms.trackme.ui.home.components.resolveQuickActivityModeTap
 import `in`.shvms.trackme.domain.quickstart.QuickStartRequest
 import `in`.shvms.trackme.ui.components.animateSafely
 import `in`.shvms.trackme.ui.components.rememberIsOffline
+import `in`.shvms.trackme.ui.components.visibleBoundsOrNull
 import `in`.shvms.trackme.domain.group.GroupPresencePolicy
 import `in`.shvms.trackme.domain.group.RiderStatusCodec
 import `in`.shvms.trackme.ui.home.components.GroupPresenceHost
@@ -1254,7 +1255,7 @@ fun HomeScreen(
                     //
                     // Own position is never drawn: the system blue dot is already there and §2.6
                     // is explicit that we never draw ourselves twice.
-                    val bounds = cameraPositionState.projection?.visibleRegion?.latLngBounds
+                    val bounds = cameraPositionState.visibleBoundsOrNull()
                     val nowMs = groupClockTick
 
                     // --- Heading tails (§3, §0 contract 7) ---------------------------------

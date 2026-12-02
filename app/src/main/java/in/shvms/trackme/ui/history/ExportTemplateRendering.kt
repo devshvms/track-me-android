@@ -24,6 +24,7 @@ import `in`.shvms.trackme.domain.export.template.TemplateContent
 import `in`.shvms.trackme.domain.export.template.TemplateRenderer
 import `in`.shvms.trackme.domain.export.template.traceRouteBoxDesign
 import `in`.shvms.trackme.ui.components.captureOffscreenMap
+import `in`.shvms.trackme.ui.components.runProjectionSafely
 import `in`.shvms.trackme.ui.localization.AppStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -166,23 +167,25 @@ private suspend fun captureTraceBackdrop(
                     map.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
                 },
             ) { bitmap, map ->
-                val projection = map?.projection
-                val backdrop = if (bitmap != null && projection != null) {
-                    fun place(line: List<`in`.shvms.trackme.domain.processor.RouteCoordinate>) = line.map {
-                        projection.toScreenLocation(LatLng(it.latitude, it.longitude)).let { p -> PixelPoint(p.x.toFloat(), p.y.toFloat()) }
+                val backdrop = runProjectionSafely {
+                    val projection = map?.projection
+                    if (bitmap != null && projection != null) {
+                        fun place(line: List<`in`.shvms.trackme.domain.processor.RouteCoordinate>) = line.map {
+                            projection.toScreenLocation(LatLng(it.latitude, it.longitude)).let { p -> PixelPoint(p.x.toFloat(), p.y.toFloat()) }
+                        }
+                        MapBackdrop(
+                            bitmap = bitmap,
+                            runs = content.runs.map(::place),
+                            joins = content.joins.map(::place),
+                            // Radii of the lifted ellipse about the corner where the Maps SDK draws its
+                            // logo at default padding. Not yet measured on a device, unlike iOS's — whose
+                            // first guess was wrong, so check it on the first device pass.
+                            attributionHeightPx = 72f * density,
+                            attributionWidthPx = 200f * density,
+                        )
+                    } else {
+                        null
                     }
-                    MapBackdrop(
-                        bitmap = bitmap,
-                        runs = content.runs.map(::place),
-                        joins = content.joins.map(::place),
-                        // Radii of the lifted ellipse about the corner where the Maps SDK draws its
-                        // logo at default padding. Not yet measured on a device, unlike iOS's — whose
-                        // first guess was wrong, so check it on the first device pass.
-                        attributionHeightPx = 72f * density,
-                        attributionWidthPx = 200f * density,
-                    )
-                } else {
-                    null
                 }
                 if (continuation.isActive) continuation.resume(backdrop)
             }
