@@ -78,7 +78,7 @@ object AnalyticsManager {
         // TASK-330: set optOut BEFORE PostHogAndroid.setup() so lifecycle observers registered
         // during setup() never emit Application Installed / Application Opened before consent.
         val config = PostHogAndroidConfig(
-            apiKey = BuildConfig.POSTHOG_API_KEY,
+            projectToken = BuildConfig.POSTHOG_API_KEY,
             host = "https://eu.i.posthog.com"
         ).apply {
             captureApplicationLifecycleEvents = true
