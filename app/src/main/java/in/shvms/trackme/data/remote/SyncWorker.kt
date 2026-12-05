@@ -3,7 +3,23 @@ package `in`.shvms.trackme.data.remote
 import android.content.Context
 import androidx.work.*
 import `in`.shvms.trackme.TrackMeApp
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
+
+internal const val MAX_RETRY_ATTEMPTS = 3
+
+internal fun resolveSyncWorkerResult(
+    outcome: SyncResult,
+    runAttemptCount: Int,
+    maxRetryAttempts: Int = MAX_RETRY_ATTEMPTS,
+): ListenableWorker.Result = when (outcome) {
+    is SyncResult.Success -> ListenableWorker.Result.success()
+    else -> if (runAttemptCount >= maxRetryAttempts) {
+        ListenableWorker.Result.failure()
+    } else {
+        ListenableWorker.Result.retry()
+    }
+}
 
 class SyncWorker(
     appContext: Context,
@@ -25,18 +41,16 @@ class SyncWorker(
                     ),
                     bulletin = app.bulletinStore,
                 )
-            when (outcome) {
-                is SyncResult.Success -> {
-                    val time = System.currentTimeMillis()
-                    applicationContext.getSharedPreferences("sync_prefs", Context.MODE_PRIVATE)
-                        .edit().putLong("last_sync_time", time).apply()
-                    Result.success()
-                }
-                is SyncResult.Error -> Result.retry()
-                else -> Result.retry()
+            if (outcome is SyncResult.Success) {
+                val time = System.currentTimeMillis()
+                applicationContext.getSharedPreferences("sync_prefs", Context.MODE_PRIVATE)
+                    .edit().putLong("last_sync_time", time).apply()
             }
+            resolveSyncWorkerResult(outcome, runAttemptCount)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Result.retry()
+            if (runAttemptCount >= MAX_RETRY_ATTEMPTS) Result.failure() else Result.retry()
         }
     }
 

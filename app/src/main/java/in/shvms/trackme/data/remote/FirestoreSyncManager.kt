@@ -23,7 +23,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Coerce a Firestore-decoded value into epoch-milliseconds.
@@ -136,6 +138,72 @@ internal fun cloudPageOutcome(
     else -> null
 }
 
+/**
+ * TASK-395: Result of isolating per-ride uploads across a sync pass so one failing ride never
+ * starves subsequent eligible rides or downstream cloud history hydration.
+ */
+internal data class UploadPassOutcome(
+    val uploadedCount: Int,
+    val failedCount: Int,
+    val firstFailureMessage: String?,
+)
+
+/**
+ * Pure per-ride isolation runner: catches [Exception] per ride while rethrowing
+ * [CancellationException] immediately so structured concurrency cancellation stays intact.
+ */
+internal suspend fun uploadRidesWithIsolation(
+    rideIds: List<Long>,
+    uploadOne: suspend (Long) -> Boolean,
+): UploadPassOutcome {
+    var uploaded = 0
+    var failed = 0
+    var firstError: String? = null
+    for (rideId in rideIds) {
+        try {
+            if (uploadOne(rideId)) uploaded++
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed++
+            if (firstError == null) {
+                firstError = e.localizedMessage ?: "Failed to upload ride $rideId"
+            }
+        }
+    }
+    return UploadPassOutcome(
+        uploadedCount = uploaded,
+        failedCount = failed,
+        firstFailureMessage = firstError,
+    )
+}
+
+/**
+ * TASK-395: Prevents rapid OEM JobScheduler constraint churn from hammering Room and Firestore cache
+ * allocations every few seconds after a failure.
+ */
+internal class PeriodicSyncThrottle(
+    private val minFailureCooldownMs: Long = 60_000L,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+) {
+    private val lastFailureAtMs = AtomicLong(Long.MIN_VALUE)
+
+    fun shouldSkipDueToCooldown(): Boolean {
+        val failedAt = lastFailureAtMs.get()
+        if (failedAt == Long.MIN_VALUE) return false
+        val elapsed = clockMs() - failedAt
+        return elapsed in 0 until minFailureCooldownMs
+    }
+
+    fun recordFailure() {
+        lastFailureAtMs.set(clockMs())
+    }
+
+    fun recordSuccess() {
+        lastFailureAtMs.set(Long.MIN_VALUE)
+    }
+}
+
 class FirestoreSyncManager(
     private val rideDao: RideDao,
     private val authManager: AuthManager,
@@ -157,6 +225,9 @@ class FirestoreSyncManager(
     val syncResult: StateFlow<SyncResult> = _syncResult.asStateFlow()
 
     val totalCloudRidesCount = MutableStateFlow(0)
+
+    private val periodicSyncMutex = Mutex()
+    private val periodicSyncThrottle = PeriodicSyncThrottle()
 
     // History pagination cursor. Held as a DocumentSnapshot, not a startTime value: Firestore
     // range filters are scoped to one value type, so a numeric `whereLessThan("startTime", ...)`
@@ -259,24 +330,21 @@ class FirestoreSyncManager(
                 return@launch
             }
             _syncResult.value = SyncResult.Syncing
-            var uploaded = 0
-            var downloaded = 0
             try {
-                // --- UPSTREAM: Local → Cloud ---
-                val allRides = rideDao.getAllRidesWithPoints().first()
-                val unsyncedRides = allRides.filter {
-                    !it.ride.isSynced && isRideEligibleForCloudSync(it.ride)
-                }
-                for (rideWithPoints in unsyncedRides) {
-                    if (uploadRideInternal(rideWithPoints.ride.id)) {
-                        uploaded++
-                    }
-                }
+                // --- UPSTREAM: Local → Cloud (ID-only query; never materialize all GPS points) ---
+                val unsyncedRideIds = rideDao.getUnsyncedEligibleRideIds()
+                val uploadOutcome = uploadRidesWithIsolation(unsyncedRideIds, ::uploadRideInternal)
 
                 // --- DOWNSTREAM: Cloud → Local (Full Sync All) ---
-                downloaded = downloadFromCloud(user.uid, null)
+                val downloaded = downloadFromCloud(user.uid, null)
                 refreshCloudCount()
-                _syncResult.value = SyncResult.Success(uploaded, downloaded)
+                _syncResult.value = if (uploadOutcome.failedCount > 0) {
+                    SyncResult.Error(uploadOutcome.firstFailureMessage ?: "Some rides failed to upload")
+                } else {
+                    SyncResult.Success(uploadOutcome.uploadedCount, downloaded)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorLogger.log("Sync failed")
                 errorLogger.recordException(e)
@@ -287,28 +355,40 @@ class FirestoreSyncManager(
 
     suspend fun syncPeriodic(): SyncResult {
         val user = authManager.currentUser.value ?: return SyncResult.Error("Not signed in")
-        _syncResult.value = SyncResult.Syncing
-        var uploaded = 0
-        return try {
-            // --- UPSTREAM: Local → Cloud ---
-            val allRides = rideDao.getAllRidesWithPoints().first()
-            val unsyncedRides = allRides.filter {
-                !it.ride.isSynced && isRideEligibleForCloudSync(it.ride)
+        if (!periodicSyncMutex.tryLock()) {
+            return SyncResult.Error("Periodic sync already in progress")
+        }
+        try {
+            if (periodicSyncThrottle.shouldSkipDueToCooldown()) {
+                return SyncResult.Error("Periodic sync cooling down")
             }
-            for (rideWithPoints in unsyncedRides) {
-                if (uploadRideInternal(rideWithPoints.ride.id)) {
-                    uploaded++
-                }
-            }
+            _syncResult.value = SyncResult.Syncing
+            // --- UPSTREAM: Local → Cloud (ID-only query + per-ride isolation) ---
+            val unsyncedRideIds = rideDao.getUnsyncedEligibleRideIds()
+            val uploadOutcome = uploadRidesWithIsolation(unsyncedRideIds, ::uploadRideInternal)
 
             // --- DOWNSTREAM: Cloud → Local (Lazy Load Top 10 for Periodic Sync) ---
             val downloaded = downloadFromCloud(user.uid, 10)
             refreshCloudCount()
-            SyncResult.Success(uploaded, downloaded).also { _syncResult.value = it }
+
+            return if (uploadOutcome.failedCount > 0) {
+                periodicSyncThrottle.recordFailure()
+                val message = uploadOutcome.firstFailureMessage ?: "Failed to upload ${uploadOutcome.failedCount} ride(s)"
+                errorLogger.log("Periodic sync partial failure: $message")
+                SyncResult.Error(message).also { _syncResult.value = it }
+            } else {
+                periodicSyncThrottle.recordSuccess()
+                SyncResult.Success(uploadOutcome.uploadedCount, downloaded).also { _syncResult.value = it }
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            periodicSyncThrottle.recordFailure()
             errorLogger.log("Periodic sync failed")
             errorLogger.recordException(e)
-            SyncResult.Error(e.localizedMessage ?: "Unknown error").also { _syncResult.value = it }
+            return SyncResult.Error(e.localizedMessage ?: "Unknown error").also { _syncResult.value = it }
+        } finally {
+            periodicSyncMutex.unlock()
         }
     }
 
@@ -330,9 +410,7 @@ class FirestoreSyncManager(
 
     private suspend fun downloadFromCloud(uid: String, limit: Int? = null): Int {
         var count = 0
-        val existingFirestoreIds = rideDao.getAllRidesWithPoints().first()
-            .mapNotNull { it.ride.firestoreId }
-            .toSet()
+        val existingFirestoreIds = rideDao.getKnownFirestoreIds().toSet()
 
         var query: com.google.firebase.firestore.Query = firestore.collection("users")
             .document(uid)
@@ -376,9 +454,7 @@ class FirestoreSyncManager(
             pageCursor = null
         }
 
-        val knownFirestoreIds = rideDao.getAllRidesWithPoints().first()
-            .mapNotNull { it.ride.firestoreId }
-            .toMutableSet()
+        val knownFirestoreIds = rideDao.getKnownFirestoreIds().toMutableSet()
 
         var inserted = 0
         var pagesFetched = 0
@@ -662,10 +738,13 @@ class FirestoreSyncManager(
                 rideDocRef.get().await().getLong(RideChunking.CHUNK_COUNT_FIELD)?.toInt()
             }.getOrNull() ?: 0
 
-            val chunks = RideChunking.partition(rideWithPoints.points)
-            chunks.forEachIndexed { index, chunk ->
+            val chunkCount = RideChunking.chunkCount(rideWithPoints.points.size)
+            for (index in 0 until chunkCount) {
+                val start = index * RideChunking.CHUNK_SIZE
+                val end = minOf(start + RideChunking.CHUNK_SIZE, rideWithPoints.points.size)
+                val chunkMaps = rideWithPoints.points.subList(start, end).map(::pointToMap)
                 pointsRef.document(RideChunking.chunkId(index))
-                    .set(mapOf(RideChunking.CHUNK_POINTS_FIELD to chunk.map(::pointToMap)))
+                    .set(mapOf(RideChunking.CHUNK_POINTS_FIELD to chunkMaps))
                     .await()
             }
 
@@ -690,7 +769,7 @@ class FirestoreSyncManager(
                 "isBroadcasted" to rideWithPoints.ride.isBroadcasted,
                 "liveShareMode" to rideWithPoints.ride.liveShareMode,
                 "liveShareIntervalsJson" to rideWithPoints.ride.liveShareIntervalsJson,
-                RideChunking.CHUNK_COUNT_FIELD to chunks.size
+                RideChunking.CHUNK_COUNT_FIELD to chunkCount
             ) + dashboardCloudMetadata(rideWithPoints.ride, rideWithPoints.points.size)
 
             // LAST. Everything above can be retried; this is what makes the ride real.
@@ -702,8 +781,8 @@ class FirestoreSyncManager(
             // Surplus from a longer previous upload (post-processing compressed 10 chunks to 2).
             // Best-effort: readers already ignore anything past chunkCount, so failing here leaves
             // inert documents rather than a corrupt ride.
-            if (previousChunkCount > chunks.size) {
-                for (index in chunks.size until previousChunkCount) {
+            if (previousChunkCount > chunkCount) {
+                for (index in chunkCount until previousChunkCount) {
                     runCatching { pointsRef.document(RideChunking.chunkId(index)).delete().await() }
                 }
             }

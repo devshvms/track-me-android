@@ -191,6 +191,18 @@ interface RideDao {
     suspend fun countUnsyncedRides(): Int
 
     /**
+     * TASK-395: IDs of local rides eligible for cloud upload without materializing `gps_points`.
+     */
+    @Query("SELECT id FROM rides WHERE isSynced = 0 AND pendingDelete = 0 AND isSample = 0 ORDER BY startTime DESC")
+    suspend fun getUnsyncedEligibleRideIds(): List<Long>
+
+    /**
+     * TASK-395: Known cloud document IDs without loading ride rows or `gps_points`.
+     */
+    @Query("SELECT firestoreId FROM rides WHERE firestoreId IS NOT NULL")
+    suspend fun getKnownFirestoreIds(): List<String>
+
+    /**
      * SCOPE_1.8.7 §6.1.3 #12a and §6.1.2 #10b: the rider's own history, as the few columns those
      * two need and nothing else.
      *
