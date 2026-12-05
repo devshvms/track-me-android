@@ -167,4 +167,48 @@ class RadialStartRideButtonGestureTest {
         assertEquals(RidePersona.CYCLING, resolveQuickActivityModeTap(RidePersona.AUTO, RidePersona.CYCLING))
         assertNull(resolveQuickActivityModeTap(RidePersona.CYCLING, RidePersona.CYCLING))
     }
+
+    @Test
+    fun `task396 quick activity mode tray auto-expands only for unresolved-interaction zero-ride auto users`() {
+        assertTrue(
+            shouldAutoExpandQuickActivityModes(
+                isSummaryResolved = true,
+                lifetimeActivityCount = 0,
+                selectedPersona = RidePersona.AUTO,
+                hasInteractedThisSession = false,
+            )
+        )
+        assertFalse(
+            shouldAutoExpandQuickActivityModes(
+                isSummaryResolved = false,
+                lifetimeActivityCount = 0,
+                selectedPersona = RidePersona.AUTO,
+                hasInteractedThisSession = false,
+            )
+        )
+        assertFalse(
+            shouldAutoExpandQuickActivityModes(
+                isSummaryResolved = true,
+                lifetimeActivityCount = 9,
+                selectedPersona = RidePersona.AUTO,
+                hasInteractedThisSession = false,
+            )
+        )
+        assertFalse(
+            shouldAutoExpandQuickActivityModes(
+                isSummaryResolved = true,
+                lifetimeActivityCount = 0,
+                selectedPersona = RidePersona.BIKE_DRIVE,
+                hasInteractedThisSession = false,
+            )
+        )
+        assertFalse(
+            shouldAutoExpandQuickActivityModes(
+                isSummaryResolved = true,
+                lifetimeActivityCount = 0,
+                selectedPersona = RidePersona.AUTO,
+                hasInteractedThisSession = true,
+            )
+        )
+    }
 }

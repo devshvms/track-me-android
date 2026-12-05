@@ -116,6 +116,8 @@ fun RadialStartRideButton(
     preselectedPersona: RidePersona = RidePersona.AUTO,
     onOpenAllPersonas: () -> Unit = {},
     onAbortRideStart: (RideStartAbortMethod) -> Unit = {},
+    showEmbeddedPersonaButton: Boolean = true,
+    onInteractionActiveChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -206,13 +208,18 @@ fun RadialStartRideButton(
         }
     }
 
+    val isInteractionActive = interactionState.isPressed || interactionState.pendingLaunch != null
+    LaunchedEffect(isInteractionActive) {
+        onInteractionActiveChange(isInteractionActive)
+    }
+
     Box(
         modifier = modifier
             .width(260.dp)
             .height(260.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
-        if (!interactionState.isPressed && interactionState.pendingLaunch == null) {
+        if (showEmbeddedPersonaButton && !interactionState.isPressed && interactionState.pendingLaunch == null) {
             TextButton(onClick = onOpenAllPersonas,
                 modifier = Modifier.align(Alignment.BottomCenter).offset(y = (-96).dp)) {
                 Text(strings.personaLabel(preselectedPersona) + " ▾")

@@ -63,6 +63,7 @@ import `in`.shvms.trackme.ui.home.components.LiveShareSetupSheet
 import `in`.shvms.trackme.ui.home.components.QuickActivityModeStrip
 import `in`.shvms.trackme.ui.home.components.RadialStartRideButton
 import `in`.shvms.trackme.ui.home.components.resolveQuickActivityModeTap
+import `in`.shvms.trackme.ui.home.components.shouldAutoExpandQuickActivityModes
 import `in`.shvms.trackme.domain.quickstart.QuickStartRequest
 import `in`.shvms.trackme.ui.components.animateSafely
 import `in`.shvms.trackme.ui.components.rememberIsOffline
@@ -1878,54 +1879,40 @@ fun HomeScreen(
                 )
             }
 
+            var radialInteractionActive by remember { mutableStateOf(false) }
+            var modeStripExpanded by remember { mutableStateOf(false) }
+            var modeStripInteractedThisSession by remember { mutableStateOf(false) }
+            LaunchedEffect(
+                dashboardVisible,
+                uiState.dashboardSummaryResolved,
+                uiState.dashboardSummary.lifetimeActivityCount,
+                uiState.selectedDashboardPersona,
+                modeStripInteractedThisSession,
+            ) {
+                if (!dashboardVisible) {
+                    modeStripExpanded = false
+                    radialInteractionActive = false
+                } else if (shouldAutoExpandQuickActivityModes(
+                        isSummaryResolved = uiState.dashboardSummaryResolved,
+                        lifetimeActivityCount = uiState.dashboardSummary.lifetimeActivityCount,
+                        selectedPersona = uiState.selectedDashboardPersona,
+                        hasInteractedThisSession = modeStripInteractedThisSession,
+                    )
+                ) {
+                    modeStripExpanded = true
+                }
+            }
+
             AnimatedVisibility(
                 visible = dashboardVisible,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = if (animationsEnabled) fadeIn(tween(300, delayMillis = 320)) else EnterTransition.None,
                 exit = if (animationsEnabled) fadeOut(tween(300)) else ExitTransition.None,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    // §6.1.6 #28 — the one moment the fact is actionable: the rider has not set off
-                    // yet and is deciding. A fact and a number, no advice — whether that is enough
-                    // daylight is their call, and an app that adds "be careful" is saying something
-                    // it cannot know. Absent entirely when sunset is far away or already past.
-                    minutesUntilSunset?.let { minutes ->
-                        Text(
-                            text = String.format(java.util.Locale.getDefault(), strings.sunsetSoon, minutes),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
-                    }
-                    // §6.1.2 #10b. Sits with the sunset line because both are the same kind of
-                    // thing: a fact that is only worth stating in the seconds before someone sets
-                    // off, stated once and never chased.
-                    startProximity?.let { proximity ->
-                        Text(
-                            text = String.format(
-                                java.util.Locale.getDefault(),
-                                strings.startProximityLine,
-                                proximity.levelName,
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
-                    }
-                    QuickActivityModeStrip(
-                        selectedPersona = uiState.selectedDashboardPersona,
-                        onSelectPersona = { persona ->
-                            resolveQuickActivityModeTap(uiState.selectedDashboardPersona, persona)?.let { next ->
-                                AnalyticsManager.trackActivityModeChipSelected(
-                                    persona = next,
-                                    previousPersona = uiState.selectedDashboardPersona,
-                                )
-                                viewModel.selectDashboardPersona(next)
-                                dashboardSelectionCameFromPicker = true
-                            }
-                        },
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
                     RadialStartRideButton(
                         onOpenAllPersonas = { showDashboardPersonaPicker = true },
                         onStartRide = { persona ->
@@ -1942,10 +1929,75 @@ fun HomeScreen(
                             AnalyticsManager.trackRideStartAborted(method)
                         },
                         preselectedPersona = uiState.selectedDashboardPersona,
+                        showEmbeddedPersonaButton = false,
+                        onInteractionActiveChange = { active ->
+                            radialInteractionActive = active
+                            if (active) {
+                                modeStripExpanded = false
+                                modeStripInteractedThisSession = true
+                            }
+                        },
                         modifier = Modifier
                             .navigationBarsPadding()
                             .padding(bottom = 8.dp),
                     )
+                    AnimatedVisibility(
+                        visible = !radialInteractionActive,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 102.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            // §6.1.6 #28 — the one moment the fact is actionable: the rider has not set off
+                            // yet and is deciding. A fact and a number, no advice — whether that is enough
+                            // daylight is their call, and an app that adds "be careful" is saying something
+                            // it cannot know. Absent entirely when sunset is far away or already past.
+                            minutesUntilSunset?.let { minutes ->
+                                Text(
+                                    text = String.format(java.util.Locale.getDefault(), strings.sunsetSoon, minutes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                )
+                            }
+                            // §6.1.2 #10b. Sits with the sunset line because both are the same kind of
+                            // thing: a fact that is only worth stating in the seconds before someone sets
+                            // off, stated once and never chased.
+                            startProximity?.let { proximity ->
+                                Text(
+                                    text = String.format(
+                                        java.util.Locale.getDefault(),
+                                        strings.startProximityLine,
+                                        proximity.levelName,
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                )
+                            }
+                            QuickActivityModeStrip(
+                                selectedPersona = uiState.selectedDashboardPersona,
+                                expanded = modeStripExpanded,
+                                onToggleExpanded = {
+                                    modeStripInteractedThisSession = true
+                                    modeStripExpanded = !modeStripExpanded
+                                },
+                                onSelectPersona = { persona ->
+                                    resolveQuickActivityModeTap(uiState.selectedDashboardPersona, persona)?.let { next ->
+                                        AnalyticsManager.trackActivityModeChipSelected(
+                                            persona = next,
+                                            previousPersona = uiState.selectedDashboardPersona,
+                                        )
+                                        viewModel.selectDashboardPersona(next)
+                                        dashboardSelectionCameFromPicker = true
+                                    }
+                                    modeStripInteractedThisSession = true
+                                    modeStripExpanded = false
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
