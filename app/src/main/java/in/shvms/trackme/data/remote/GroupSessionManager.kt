@@ -156,8 +156,34 @@ data class GroupEndNotice(
     val rideStillRecording: Boolean,
 )
 
-class GroupHttpException(val statusCode: Int, val code: String?) :
-    Exception("Group request failed with HTTP $statusCode${code?.let { " ($it)" } ?: ""}")
+class GroupHttpException(
+    val statusCode: Int,
+    val code: String?,
+    val retryAfterSeconds: Int? = null,
+) : Exception(formatMessage(statusCode, code, retryAfterSeconds)) {
+    companion object {
+        fun formatMessage(statusCode: Int, code: String?, retryAfterSeconds: Int? = null): String {
+            if (code == "JOIN_RATE_LIMITED") {
+                return "Too many join attempts. Please wait a few minutes and try again."
+            }
+            if (statusCode == 429 || code == "RATE_LIMITED") {
+                return when {
+                    retryAfterSeconds != null && retryAfterSeconds >= 3600 -> {
+                        val hours = (retryAfterSeconds + 3599) / 3600
+                        val unit = if (hours == 1) "hour" else "hours"
+                        "You've reached the daily group limit. Please try again in about $hours $unit."
+                    }
+                    retryAfterSeconds != null && retryAfterSeconds > 60 -> {
+                        val mins = (retryAfterSeconds + 59) / 60
+                        "Too many group requests recently. Please wait about $mins minutes and try again."
+                    }
+                    else -> "Too many group requests recently. Please wait a few minutes and try again."
+                }
+            }
+            return "Group request failed with HTTP $statusCode${code?.let { " ($it)" } ?: ""}"
+        }
+    }
+}
 
 /**
  * Typed so a signed-out join is distinguishable from a relay refusal without matching on the
@@ -1310,7 +1336,8 @@ class GroupSessionManager(
             return request(method, endpoint, body, authenticated, retryOn401 = false, forceTokenRefresh = true)
         }
 
-        throw GroupHttpException(status, GroupWire.errorCode(errorBody))
+        val retryAfter = conn.getHeaderField("Retry-After")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+        throw GroupHttpException(status, GroupWire.errorCode(errorBody), retryAfter)
     }
 
     // --- Helpers --------------------------------------------------------------------------------

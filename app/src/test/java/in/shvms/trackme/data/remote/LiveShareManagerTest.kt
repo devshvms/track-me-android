@@ -294,4 +294,53 @@ class LiveShareManagerTest {
         assertEquals("expired", expiredStop.getString("stopKind"))
         assertEquals(false, expiredStop.getBoolean("notifyWatchersOnEnd"))
     }
+
+    @Test
+    fun formatGracefulErrorFormatsRateLimitsCalmlyAcrossShortAndDailyWindows() {
+        val shortLimitError = LiveShareHttpException(429, retryAfterSeconds = 240)
+        assertEquals(true, LiveShareManager.isRateLimitError(shortLimitError))
+        assertEquals(false, LiveShareManager.isAuthenticationError(shortLimitError))
+        assertEquals(
+            "Too many live share links created recently. Please wait about 4 minutes and try again.",
+            LiveShareManager.formatGracefulError(shortLimitError),
+        )
+
+        val dailyLimitError = LiveShareHttpException(429, retryAfterSeconds = 7200)
+        assertEquals(
+            "You've reached the daily live share limit. Please try again in about 2 hours.",
+            LiveShareManager.formatGracefulError(dailyLimitError),
+        )
+
+        val genericLimitError = LiveShareHttpException(429)
+        assertEquals(
+            "Too many live share links created recently. Please wait a few minutes and try again.",
+            LiveShareManager.formatGracefulError(genericLimitError),
+        )
+    }
+
+    @Test
+    fun groupHttpExceptionFormatsRateLimitsWithoutBreakingOtherHttpErrors() {
+        val shortRateLimit = GroupHttpException(429, "RATE_LIMITED", retryAfterSeconds = 300)
+        assertEquals(
+            "Too many group requests recently. Please wait about 5 minutes and try again.",
+            shortRateLimit.message,
+        )
+
+        val dailyRateLimit = GroupHttpException(429, "RATE_LIMITED", retryAfterSeconds = 3600)
+        assertEquals(
+            "You've reached the daily group limit. Please try again in about 1 hour.",
+            dailyRateLimit.message,
+        )
+
+        val joinRateLimit = GroupHttpException(429, "JOIN_RATE_LIMITED", retryAfterSeconds = 1800)
+        assertEquals(
+            "Too many join attempts. Please wait a few minutes and try again.",
+            joinRateLimit.message,
+        )
+
+        assertEquals(
+            "Group request failed with HTTP 500",
+            GroupHttpException(500, null).message,
+        )
+    }
 }
