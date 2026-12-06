@@ -1,6 +1,12 @@
 package `in`.shvms.trackme.data.remote
 
+import `in`.shvms.trackme.ui.community.resolveGroupErrorMessage
+import `in`.shvms.trackme.ui.localization.AppStrings
+import `in`.shvms.trackme.ui.localization.SUPPORTED_LANGUAGE_CODES
+import `in`.shvms.trackme.ui.localization.getAppStrings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveShareManagerTest {
@@ -293,5 +299,80 @@ class LiveShareManagerTest {
         )
         assertEquals("expired", expiredStop.getString("stopKind"))
         assertEquals(false, expiredStop.getBoolean("notifyWatchersOnEnd"))
+    }
+
+    @Test
+    fun formatGracefulErrorFormatsRateLimitsCalmlyAcrossShortAndDailyWindows() {
+        val enStrings = AppStrings()
+        val shortLimitError = LiveShareHttpException(429, retryAfterSeconds = 240)
+        assertEquals(true, LiveShareManager.isRateLimitError(shortLimitError))
+        assertEquals(false, LiveShareManager.isAuthenticationError(shortLimitError))
+        assertEquals(
+            "Too many live share links created recently. Please wait a few minutes and try again.",
+            LiveShareManager.formatGracefulError(shortLimitError, enStrings),
+        )
+
+        val dailyLimitError = LiveShareHttpException(429, retryAfterSeconds = 7200)
+        assertEquals(
+            "You've reached the daily live share limit. Please try again later.",
+            LiveShareManager.formatGracefulError(dailyLimitError, enStrings),
+        )
+
+        val genericLimitError = LiveShareHttpException(429)
+        assertEquals(
+            "Too many live share links created recently. Please wait a few minutes and try again.",
+            LiveShareManager.formatGracefulError(genericLimitError, enStrings),
+        )
+
+        for (lang in SUPPORTED_LANGUAGE_CODES.filter { it != "en" }) {
+            val localized = getAppStrings(lang)
+            val shortMsg = LiveShareManager.formatRateLimitedMessage(localized, 240)
+            val dailyMsg = LiveShareManager.formatRateLimitedMessage(localized, 7200)
+            assertTrue("Short Live Share limit blank for $lang", shortMsg.isNotBlank())
+            assertTrue("Daily Live Share limit blank for $lang", dailyMsg.isNotBlank())
+            assertNotEquals("Short Live Share limit fell back to English for $lang", enStrings.liveShareRateLimitShort, shortMsg)
+            assertNotEquals("Daily Live Share limit fell back to English for $lang", enStrings.liveShareRateLimitDaily, dailyMsg)
+            assertEquals(shortMsg, LiveShareManager.formatGracefulError(shortLimitError, localized))
+            assertEquals(dailyMsg, LiveShareManager.formatGracefulError(dailyLimitError, localized))
+        }
+    }
+
+    @Test
+    fun groupHttpExceptionFormatsLocalizedRateLimitsAcrossSupportedLocales() {
+        val enStrings = AppStrings()
+        val shortRateLimit = GroupHttpException(429, "RATE_LIMITED", retryAfterSeconds = 300)
+        assertEquals(
+            "Too many group requests recently. Please wait a few minutes and try again.",
+            resolveGroupErrorMessage(shortRateLimit.message, shortRateLimit, enStrings),
+        )
+
+        val dailyRateLimit = GroupHttpException(429, "RATE_LIMITED", retryAfterSeconds = 3600)
+        assertEquals(
+            "You've reached the daily group limit. Please try again later.",
+            resolveGroupErrorMessage(dailyRateLimit.message, dailyRateLimit, enStrings),
+        )
+
+        val joinRateLimit = GroupHttpException(429, "JOIN_RATE_LIMITED", retryAfterSeconds = 1800)
+        assertEquals(
+            "Too many join attempts. Please wait a few minutes and try again.",
+            resolveGroupErrorMessage(joinRateLimit.message, joinRateLimit, enStrings),
+        )
+
+        val serverError = GroupHttpException(500, null)
+        assertEquals("Group request failed with HTTP 500", serverError.message)
+        assertEquals("Group request failed with HTTP 500", resolveGroupErrorMessage(serverError.message, serverError, enStrings))
+
+        for (lang in SUPPORTED_LANGUAGE_CODES.filter { it != "en" }) {
+            val localized = getAppStrings(lang)
+            val shortMsg = resolveGroupErrorMessage(shortRateLimit.message, shortRateLimit, localized)!!
+            val dailyMsg = resolveGroupErrorMessage(dailyRateLimit.message, dailyRateLimit, localized)!!
+            val joinMsg = resolveGroupErrorMessage(joinRateLimit.message, joinRateLimit, localized)!!
+            assertTrue("Group short limit blank for $lang", shortMsg.isNotBlank())
+            assertTrue("Group daily limit blank for $lang", dailyMsg.isNotBlank())
+            assertTrue("Group join limit blank for $lang", joinMsg.isNotBlank())
+            assertNotEquals("Group short limit fell back to English for $lang", enStrings.groupRateLimitShort, shortMsg)
+            assertNotEquals("Group daily limit fell back to English for $lang", enStrings.groupRateLimitDaily, dailyMsg)
+            assertNotEquals("Group join limit fell back to English for $lang", enStrings.groupJoinRateLimited, joinMsg)
+        }
     }
 }

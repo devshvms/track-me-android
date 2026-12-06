@@ -151,6 +151,7 @@ class HomeViewModel(
             val notifiedWatchersCount: Int = 0,
         ) : UiEvent()
         object LiveShareAuthExpired : UiEvent()
+        data class LiveShareRateLimited(val retryAfterSeconds: Int?) : UiEvent()
         data class LiveShareGracefulError(val message: String) : UiEvent()
         object LiveShareStopped : UiEvent()
     }
@@ -473,10 +474,12 @@ class HomeViewModel(
         trustedWatchersRepository.createWatcherInviteLink()
 
     private suspend fun emitLiveShareError(error: Throwable?) {
-        if (LiveShareManager.isAuthenticationError(error)) {
-            _uiEvent.emit(UiEvent.LiveShareAuthExpired)
-        } else {
-            _uiEvent.emit(UiEvent.LiveShareGracefulError(LiveShareManager.formatGracefulError(error)))
+        when {
+            LiveShareManager.isAuthenticationError(error) -> _uiEvent.emit(UiEvent.LiveShareAuthExpired)
+            LiveShareManager.isRateLimitError(error) -> _uiEvent.emit(
+                UiEvent.LiveShareRateLimited((error as? `in`.shvms.trackme.data.remote.LiveShareHttpException)?.retryAfterSeconds)
+            )
+            else -> _uiEvent.emit(UiEvent.LiveShareGracefulError(LiveShareManager.formatGracefulError(error)))
         }
     }
 }

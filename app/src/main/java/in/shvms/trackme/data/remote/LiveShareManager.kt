@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.data.remote
 
 import `in`.shvms.trackme.config.AppConfig
+import `in`.shvms.trackme.ui.localization.AppStrings
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,8 +47,18 @@ data class LiveShareState(
     val isZeroViewerHibernating: Boolean = false,
 )
 
-class LiveShareHttpException(val statusCode: Int) : Exception(
-    "Live share request failed with HTTP $statusCode"
+class LiveShareHttpException(
+    val statusCode: Int,
+    val retryAfterSeconds: Int? = null,
+    val serverMessage: String? = null,
+) : Exception(
+    serverMessage?.takeIf { it.isNotBlank() } ?: "Live share request failed with HTTP $statusCode"
+)
+
+private data class PostResponse(
+    val statusCode: Int,
+    val body: String,
+    val retryAfterSeconds: Int? = null,
 )
 
 internal data class ParsedLiveShareStartResponse(
@@ -89,21 +100,21 @@ class LiveShareManager {
         try {
             val requestBody = buildStartRequestBody(durationMinutes, username, watcherUids, notifyWatchersOnEnd)
             var token = firebaseIdToken(forceRefresh = false)
-            var (statusCode, body) = executePost(
+            var response = executePost(
                 url = AppConfig.LIVE_SHARE_BASE_URL + AppConfig.LIVE_SHARE_START_ENDPOINT,
                 token = token,
                 jsonBody = requestBody.toString(),
             )
-            if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            if (response.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
                 token = firebaseIdToken(forceRefresh = true)
-                val retry = executePost(
+                response = executePost(
                     url = AppConfig.LIVE_SHARE_BASE_URL + AppConfig.LIVE_SHARE_START_ENDPOINT,
                     token = token,
                     jsonBody = requestBody.toString(),
                 )
-                statusCode = retry.first
-                body = retry.second
             }
+            val statusCode = response.statusCode
+            val body = response.body
 
             if (statusCode == HttpURLConnection.HTTP_OK) {
                 val parsed = parseStartResponse(body)
@@ -133,10 +144,18 @@ class LiveShareManager {
                 Result.success(newState)
             } else {
                 _state.value = LiveShareState(status = LiveShareStatus.IDLE)
-                val error = if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                    LiveShareHttpException(statusCode)
-                } else {
-                    Exception("Live sharing service is temporarily unavailable (Error $statusCode). Please try again later.")
+                val error = when (statusCode) {
+                    HttpURLConnection.HTTP_UNAUTHORIZED -> LiveShareHttpException(statusCode)
+                    HTTP_TOO_MANY_REQUESTS -> {
+                        val parsedBody = runCatching { JSONObject(body) }.getOrNull()
+                        val retrySec = response.retryAfterSeconds
+                            ?: parsedBody?.optInt("retryAfterSec", -1)?.takeIf { it > 0 }
+                        LiveShareHttpException(
+                            statusCode = statusCode,
+                            retryAfterSeconds = retrySec,
+                        )
+                    }
+                    else -> Exception("Live sharing service is temporarily unavailable (Error $statusCode). Please try again later.")
                 }
                 Result.failure(error)
             }
@@ -185,13 +204,13 @@ class LiveShareManager {
             val endpoint = String.format(AppConfig.LIVE_SHARE_LOCATION_ENDPOINT_TEMPLATE, activeSessionId)
             val fullUrl = AppConfig.LIVE_SHARE_BASE_URL + endpoint
             var token = firebaseIdToken(forceRefresh = false)
-            var (statusCode, body) = executePost(fullUrl, token, requestBody)
-            if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            var response = executePost(fullUrl, token, requestBody)
+            if (response.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
                 token = firebaseIdToken(forceRefresh = true)
-                val retry = executePost(fullUrl, token, requestBody)
-                statusCode = retry.first
-                body = retry.second
+                response = executePost(fullUrl, token, requestBody)
             }
+            val statusCode = response.statusCode
+            val body = response.body
 
             when (statusCode) {
                 HttpURLConnection.HTTP_OK -> {
@@ -292,7 +311,7 @@ class LiveShareManager {
                 notifyWatchersOnEnd = effectiveNotifyOnEnd,
                 distanceKm = distanceKm,
             ).toString()
-            val (statusCode, _) = executePost(AppConfig.LIVE_SHARE_BASE_URL + endpoint, token, requestBody)
+            val statusCode = executePost(AppConfig.LIVE_SHARE_BASE_URL + endpoint, token, requestBody).statusCode
 
             val durationSecs = currentState.startedAt?.let {
                 java.time.Duration.between(it, Instant.now()).seconds
@@ -320,7 +339,7 @@ class LiveShareManager {
         }
     }
 
-    private fun executePost(url: String, token: String, jsonBody: String): Pair<Int, String> {
+    private fun executePost(url: String, token: String, jsonBody: String): PostResponse {
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
             conn.connectTimeout = 15_000
@@ -335,9 +354,10 @@ class LiveShareManager {
             }
 
             val code = conn.responseCode
+            val retryAfter = conn.getHeaderField("Retry-After")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            code to body
+            PostResponse(code, body, retryAfter)
         } finally {
             conn.disconnect()
         }
@@ -345,6 +365,7 @@ class LiveShareManager {
 
     companion object {
         const val MAX_AUTO_WATCHERS = 5
+        const val HTTP_TOO_MANY_REQUESTS = 429
 
         internal fun buildStartRequestBody(
             durationMinutes: Int,
@@ -577,11 +598,30 @@ class LiveShareManager {
             return e is LiveShareHttpException && e.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED
         }
 
-        fun formatGracefulError(e: Throwable?): String {
+        fun isRateLimitError(e: Throwable?): Boolean {
+            return e is LiveShareHttpException && e.statusCode == HTTP_TOO_MANY_REQUESTS
+        }
+
+        fun formatRateLimitedMessage(
+            strings: AppStrings = AppStrings(),
+            retryAfterSeconds: Int? = null,
+        ): String {
+            return if (retryAfterSeconds != null && retryAfterSeconds >= 3600) {
+                strings.liveShareRateLimitDaily
+            } else {
+                strings.liveShareRateLimitShort
+            }
+        }
+
+        fun formatGracefulError(e: Throwable?, strings: AppStrings = AppStrings()): String {
             val msg = e?.message ?: return "Live share service is temporarily unreachable. Please try again."
             return when {
                 isAuthenticationError(e) || msg.contains("HTTP 401", ignoreCase = true) || msg.contains("401 Unauthorized", ignoreCase = true) ->
-                    "Your sign-in expired. Please sign in again to share your location."
+                    strings.liveShareAuthExpired
+                e is LiveShareHttpException && e.statusCode == HTTP_TOO_MANY_REQUESTS ->
+                    formatRateLimitedMessage(strings, e.retryAfterSeconds)
+                msg.contains("HTTP 429", ignoreCase = true) ->
+                    formatRateLimitedMessage(strings, null)
                 msg.contains("Unable to resolve host", ignoreCase = true) ||
                 msg.contains("No address associated with hostname", ignoreCase = true) ||
                 msg.contains("UnknownHostException", ignoreCase = true) ||
