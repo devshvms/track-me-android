@@ -150,6 +150,11 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveShareButton: String = s("liveShareButton", "Live Share")
     val liveShareAuthRequired: String = s("liveShareAuthRequired", "Sign in to share your live location.")
     val liveShareAuthExpired: String = s("liveShareAuthExpired", "Your sign-in expired. Please sign in again to share your location.")
+    val liveShareRateLimitShort: String = s("liveShareRateLimitShort", "Too many live share links created recently. Please wait a few minutes and try again.")
+    val liveShareRateLimitDaily: String = s("liveShareRateLimitDaily", "You've reached the daily live share limit. Please try again later.")
+    val groupRateLimitShort: String = s("groupRateLimitShort", "Too many group requests recently. Please wait a few minutes and try again.")
+    val groupRateLimitDaily: String = s("groupRateLimitDaily", "You've reached the daily group limit. Please try again later.")
+    val groupJoinRateLimited: String = s("groupJoinRateLimited", "Too many join attempts. Please wait a few minutes and try again.")
     val rideInProgress: String = s("rideInProgress", "Ride in progress")
     val notRecording: String = s("notRecording", "Not recording")
     val statusIdle: String = s("statusIdle", "IDLE")
@@ -1585,6 +1590,11 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "rideDiscarded" to "Recorrido descartado.",
             "saveAnyway" to "Guardar de todos modos",
             "liveShareAuthExpired" to "Tu sesión ha caducado. Vuelve a iniciar sesión para compartir tu ubicación.",
+            "liveShareRateLimitShort" to "Se han creado demasiados enlaces en vivo recientemente. Espera unos minutos y vuelve a intentarlo.",
+            "liveShareRateLimitDaily" to "Has alcanzado el límite diario de enlaces en vivo. Vuelve a intentarlo más tarde.",
+            "groupRateLimitShort" to "Demasiadas solicitudes de grupo recientemente. Espera unos minutos y vuelve a intentarlo.",
+            "groupRateLimitDaily" to "Has alcanzado el límite diario de grupos. Vuelve a intentarlo más tarde.",
+            "groupJoinRateLimited" to "Demasiados intentos de acceso. Espera unos minutos y vuelve a intentarlo.",
             "rideInProgress" to "Viaje en curso",
             "notRecording" to "No grabando",
             "statusIdle" to "INACTIVO",
@@ -2472,6 +2482,11 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "rideDiscarded" to "Trajet supprimé.",
             "saveAnyway" to "Enregistrer quand même",
             "liveShareAuthExpired" to "Votre session a expiré. Reconnectez-vous pour partager votre position.",
+            "liveShareRateLimitShort" to "Trop de liens de partage en direct créés récemment. Patientez quelques minutes et réessayez.",
+            "liveShareRateLimitDaily" to "Vous avez atteint la limite quotidienne de partage en direct. Veuillez réessayer plus tard.",
+            "groupRateLimitShort" to "Trop de demandes de groupe récemment. Patientez quelques minutes et réessayez.",
+            "groupRateLimitDaily" to "Vous avez atteint la limite quotidienne de groupes. Veuillez réessayer plus tard.",
+            "groupJoinRateLimited" to "Trop de tentatives pour rejoindre le groupe. Patientez quelques minutes et réessayez.",
             "rideInProgress" to "Trajet en cours",
             "notRecording" to "Inactif",
             "statusIdle" to "INACTIF",
@@ -3359,6 +3374,11 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "rideDiscarded" to "Fahrt verworfen.",
             "saveAnyway" to "Trotzdem speichern",
             "liveShareAuthExpired" to "Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an, um Ihren Standort zu teilen.",
+            "liveShareRateLimitShort" to "Zu viele Live-Freigabelinks in kurzer Zeit erstellt. Bitte warte ein paar Minuten und versuche es erneut.",
+            "liveShareRateLimitDaily" to "Du hast das tägliche Limit für Live-Freigaben erreicht. Bitte versuche es später erneut.",
+            "groupRateLimitShort" to "Zu viele Gruppenanfragen in kurzer Zeit. Bitte warte ein paar Minuten und versuche es erneut.",
+            "groupRateLimitDaily" to "Du hast das tägliche Gruppenlimit erreicht. Bitte versuche es später erneut.",
+            "groupJoinRateLimited" to "Zu viele Beitrittsversuche. Bitte warte ein paar Minuten und versuche es erneut.",
             "rideInProgress" to "Fahrt läuft",
             "notRecording" to "Keine Aufzeichnung",
             "statusIdle" to "BEREIT",
@@ -4246,6 +4266,11 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "rideDiscarded" to "राइड हटाई गई।",
             "saveAnyway" to "फिर भी सहेजें",
             "liveShareAuthExpired" to "आपका साइन-इन समाप्त हो गया है। अपना स्थान साझा करने के लिए फिर से साइन इन करें।",
+            "liveShareRateLimitShort" to "हाल ही में बहुत ज़्यादा लाइव शेयर लिंक बनाए गए हैं। कृपया कुछ मिनट रुकें और फिर से कोशिश करें।",
+            "liveShareRateLimitDaily" to "आपने दैनिक लाइव शेयर सीमा पार कर ली है। कृपया बाद में फिर से कोशिश करें।",
+            "groupRateLimitShort" to "हाल ही में बहुत ज़्यादा ग्रुप अनुरोध किए गए हैं। कृपया कुछ मिनट रुकें और फिर से कोशिश करें।",
+            "groupRateLimitDaily" to "आपने दैनिक ग्रुप सीमा पार कर ली है। कृपया बाद में फिर से कोशिश करें।",
+            "groupJoinRateLimited" to "शामिल होने के बहुत ज़्यादा प्रयास हुए। कृपया कुछ मिनट रुकें और फिर से कोशिश करें।",
             "rideInProgress" to "यात्रा चल रही है",
             "notRecording" to "रिकॉर्डिंग बंद है",
             "statusIdle" to "निष्क्रिय",
@@ -5133,6 +5158,11 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "rideDiscarded" to "ライドを破棄しました。",
             "saveAnyway" to "そのまま保存",
             "liveShareAuthExpired" to "サインインの有効期限が切れました。位置情報を共有するには、もう一度サインインしてください。",
+            "liveShareRateLimitShort" to "短時間にライブ共有リンクを作成しすぎました。数分待ってからもう一度お試しください。",
+            "liveShareRateLimitDaily" to "1日のライブ共有の上限に達しました。しばらくしてからもう一度お試しください。",
+            "groupRateLimitShort" to "短時間にグループのリクエストが多すぎます。数分待ってからもう一度お試しください。",
+            "groupRateLimitDaily" to "1日のグループ上限に達しました。しばらくしてからもう一度お試しください。",
+            "groupJoinRateLimited" to "参加の試行回数が多すぎます。数分待ってからもう一度お試しください。",
             "rideInProgress" to "記録中",
             "notRecording" to "停止中",
             "statusIdle" to "待機中",
@@ -6020,6 +6050,11 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "rideDiscarded" to "已放弃本次骑行。",
             "saveAnyway" to "仍然保存",
             "liveShareAuthExpired" to "您的登录已过期。请重新登录以共享位置。",
+            "liveShareRateLimitShort" to "最近创建的实时分享链接过多。请等待几分钟后再试。",
+            "liveShareRateLimitDaily" to "您已达到每日实时分享上限。请稍后再试。",
+            "groupRateLimitShort" to "最近群组请求过多。请等待几分钟后再试。",
+            "groupRateLimitDaily" to "您已达到每日群组上限。请稍后再试。",
+            "groupJoinRateLimited" to "加入尝试次数过多。请等待几分钟后再试。",
             "rideInProgress" to "行程进行中",
             "notRecording" to "未记录",
             "statusIdle" to "空闲",

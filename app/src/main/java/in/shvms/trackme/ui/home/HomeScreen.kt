@@ -391,6 +391,16 @@ fun HomeScreen(
                     openSharesheetOnLiveShareReady = false
                     messenger.show(strings.liveShareAuthExpired, duration = SnackbarDuration.Long)
                 }
+                is HomeViewModel.UiEvent.LiveShareRateLimited -> {
+                    openSharesheetOnLiveShareReady = false
+                    messenger.show(
+                        `in`.shvms.trackme.data.remote.LiveShareManager.formatRateLimitedMessage(
+                            strings = strings,
+                            retryAfterSeconds = event.retryAfterSeconds,
+                        ),
+                        duration = SnackbarDuration.Long,
+                    )
+                }
                 is HomeViewModel.UiEvent.LiveShareGracefulError -> {
                     openSharesheetOnLiveShareReady = false
                     messenger.show(event.message, duration = SnackbarDuration.Long)

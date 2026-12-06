@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.data.remote
 
 import `in`.shvms.trackme.config.AppConfig
+import `in`.shvms.trackme.ui.localization.AppStrings
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -152,7 +153,6 @@ class LiveShareManager {
                         LiveShareHttpException(
                             statusCode = statusCode,
                             retryAfterSeconds = retrySec,
-                            serverMessage = formatRateLimitedMessage(retrySec),
                         )
                     }
                     else -> Exception("Live sharing service is temporarily unavailable (Error $statusCode). Please try again later.")
@@ -602,30 +602,26 @@ class LiveShareManager {
             return e is LiveShareHttpException && e.statusCode == HTTP_TOO_MANY_REQUESTS
         }
 
-        fun formatRateLimitedMessage(retryAfterSeconds: Int? = null): String {
-            return when {
-                retryAfterSeconds != null && retryAfterSeconds >= 3600 -> {
-                    val hours = (retryAfterSeconds + 3599) / 3600
-                    val unit = if (hours == 1) "hour" else "hours"
-                    "You've reached the daily live share limit. Please try again in about $hours $unit."
-                }
-                retryAfterSeconds != null && retryAfterSeconds > 60 -> {
-                    val mins = (retryAfterSeconds + 59) / 60
-                    "Too many live share links created recently. Please wait about $mins minutes and try again."
-                }
-                else -> "Too many live share links created recently. Please wait a few minutes and try again."
+        fun formatRateLimitedMessage(
+            strings: AppStrings = AppStrings(),
+            retryAfterSeconds: Int? = null,
+        ): String {
+            return if (retryAfterSeconds != null && retryAfterSeconds >= 3600) {
+                strings.liveShareRateLimitDaily
+            } else {
+                strings.liveShareRateLimitShort
             }
         }
 
-        fun formatGracefulError(e: Throwable?): String {
+        fun formatGracefulError(e: Throwable?, strings: AppStrings = AppStrings()): String {
             val msg = e?.message ?: return "Live share service is temporarily unreachable. Please try again."
             return when {
                 isAuthenticationError(e) || msg.contains("HTTP 401", ignoreCase = true) || msg.contains("401 Unauthorized", ignoreCase = true) ->
-                    "Your sign-in expired. Please sign in again to share your location."
+                    strings.liveShareAuthExpired
                 e is LiveShareHttpException && e.statusCode == HTTP_TOO_MANY_REQUESTS ->
-                    formatRateLimitedMessage(e.retryAfterSeconds)
+                    formatRateLimitedMessage(strings, e.retryAfterSeconds)
                 msg.contains("HTTP 429", ignoreCase = true) ->
-                    formatRateLimitedMessage(null)
+                    formatRateLimitedMessage(strings, null)
                 msg.contains("Unable to resolve host", ignoreCase = true) ||
                 msg.contains("No address associated with hostname", ignoreCase = true) ||
                 msg.contains("UnknownHostException", ignoreCase = true) ||

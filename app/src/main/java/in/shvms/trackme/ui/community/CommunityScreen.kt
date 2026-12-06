@@ -353,7 +353,7 @@ fun CommunityScreen(
             else -> NoGroupState(
                 strings = strings,
                 busy = state.busy,
-                error = state.error,
+                error = resolveGroupErrorMessage(state.error, state.errorCause, strings),
                 groupRides = groupRides,
                 imperial = imperial,
                 onCreate = { showCreate = true },
@@ -1232,3 +1232,10 @@ private fun GroupControls(
         }
     }
 }
+
+internal fun resolveGroupErrorMessage(
+    error: String?,
+    errorCause: Throwable?,
+    strings: AppStrings,
+): String? = (errorCause as? `in`.shvms.trackme.data.remote.GroupHttpException)?.formatLocalizedMessage(strings)
+    ?: error

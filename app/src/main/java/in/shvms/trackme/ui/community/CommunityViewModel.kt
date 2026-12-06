@@ -96,6 +96,7 @@ data class CommunityUiState(
     val roster: List<RosterMember> = emptyList(),
     val busy: Boolean = false,
     val error: String? = null,
+    val errorCause: Throwable? = null,
 ) {
     /**
      * **A31**: severity-1 members are pinned into their own section rather than sorted into the
@@ -135,7 +136,11 @@ class CommunityViewModel(
 
     private val local = MutableStateFlow(LocalState())
 
-    private data class LocalState(val busy: Boolean = false, val error: String? = null)
+    private data class LocalState(
+        val busy: Boolean = false,
+        val error: String? = null,
+        val errorCause: Throwable? = null,
+    )
 
     /**
      * Auth state as a flow, not a one-shot read.
@@ -160,6 +165,7 @@ class CommunityViewModel(
                 roster = buildRoster(session),
                 busy = localState.busy,
                 error = localState.error,
+                errorCause = localState.errorCause,
             )
         }.stateIn(
             viewModelScope,
@@ -326,7 +332,8 @@ class CommunityViewModel(
                 displayName = displayName(),
                 photoUrl = photoUrl(),
             )
-            local.value = LocalState(error = result.exceptionOrNull()?.message)
+            val failure = result.exceptionOrNull()
+            local.value = LocalState(error = failure?.message, errorCause = failure)
             // Only on success. Firing after a failed create would open a share sheet for a group
             // that does not exist.
             if (result.isSuccess) _groupJustCreated.tryEmit(Unit)
@@ -337,7 +344,8 @@ class CommunityViewModel(
         local.value = LocalState(busy = true)
         viewModelScope.launch {
             val result = groupSessionManager.joinByCode(code, displayName(), photoUrl())
-            local.value = LocalState(error = result.exceptionOrNull()?.message)
+            val failure = result.exceptionOrNull()
+            local.value = LocalState(error = failure?.message, errorCause = failure)
         }
     }
 
@@ -345,7 +353,8 @@ class CommunityViewModel(
         viewModelScope.launch {
             local.value = LocalState(busy = true)
             val result = groupSessionManager.startGroup()
-            local.value = LocalState(error = result.exceptionOrNull()?.message)
+            val failure = result.exceptionOrNull()
+            local.value = LocalState(error = failure?.message, errorCause = failure)
         }
     }
 
@@ -379,7 +388,8 @@ class CommunityViewModel(
         local.value = LocalState(busy = true)
         viewModelScope.launch {
             val result = groupSessionManager.joinByToken(token, displayName(), photoUrl())
-            local.value = LocalState(error = result.exceptionOrNull()?.message)
+            val failure = result.exceptionOrNull()
+            local.value = LocalState(error = failure?.message, errorCause = failure)
         }
     }
 
@@ -387,7 +397,8 @@ class CommunityViewModel(
         viewModelScope.launch {
             local.value = LocalState(busy = true)
             val result = groupSessionManager.updateMeta(destLat, destLng, startAtMillis)
-            local.value = LocalState(error = result.exceptionOrNull()?.message)
+            val failure = result.exceptionOrNull()
+            local.value = LocalState(error = failure?.message, errorCause = failure)
         }
     }
 
@@ -395,12 +406,13 @@ class CommunityViewModel(
         viewModelScope.launch {
             local.value = LocalState(busy = true)
             val result = groupSessionManager.removeMember(uid)
-            local.value = LocalState(error = result.exceptionOrNull()?.message)
+            val failure = result.exceptionOrNull()
+            local.value = LocalState(error = failure?.message, errorCause = failure)
         }
     }
 
     fun clearError() {
-        local.value = local.value.copy(error = null)
+        local.value = local.value.copy(error = null, errorCause = null)
     }
 }
 

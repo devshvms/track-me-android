@@ -9,6 +9,7 @@ import android.os.SystemClock
 import `in`.shvms.trackme.data.local.GroupSessionStore
 import `in`.shvms.trackme.analytics.AnalyticsManager
 import `in`.shvms.trackme.analytics.GroupJoinFailure
+import `in`.shvms.trackme.ui.localization.AppStrings
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -160,28 +161,19 @@ class GroupHttpException(
     val statusCode: Int,
     val code: String?,
     val retryAfterSeconds: Int? = null,
-) : Exception(formatMessage(statusCode, code, retryAfterSeconds)) {
-    companion object {
-        fun formatMessage(statusCode: Int, code: String?, retryAfterSeconds: Int? = null): String {
-            if (code == "JOIN_RATE_LIMITED") {
-                return "Too many join attempts. Please wait a few minutes and try again."
-            }
-            if (statusCode == 429 || code == "RATE_LIMITED") {
-                return when {
-                    retryAfterSeconds != null && retryAfterSeconds >= 3600 -> {
-                        val hours = (retryAfterSeconds + 3599) / 3600
-                        val unit = if (hours == 1) "hour" else "hours"
-                        "You've reached the daily group limit. Please try again in about $hours $unit."
-                    }
-                    retryAfterSeconds != null && retryAfterSeconds > 60 -> {
-                        val mins = (retryAfterSeconds + 59) / 60
-                        "Too many group requests recently. Please wait about $mins minutes and try again."
-                    }
-                    else -> "Too many group requests recently. Please wait a few minutes and try again."
-                }
-            }
-            return "Group request failed with HTTP $statusCode${code?.let { " ($it)" } ?: ""}"
+) : Exception("Group request failed with HTTP $statusCode${code?.let { " ($it)" } ?: ""}") {
+    fun formatLocalizedMessage(strings: AppStrings): String? {
+        if (code == "JOIN_RATE_LIMITED") {
+            return strings.groupJoinRateLimited
         }
+        if (statusCode == 429 || code == "RATE_LIMITED") {
+            return if (retryAfterSeconds != null && retryAfterSeconds >= 3600) {
+                strings.groupRateLimitDaily
+            } else {
+                strings.groupRateLimitShort
+            }
+        }
+        return null
     }
 }
 
