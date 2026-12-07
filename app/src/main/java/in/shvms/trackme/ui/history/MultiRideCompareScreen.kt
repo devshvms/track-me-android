@@ -63,7 +63,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import `in`.shvms.trackme.TrackMeApp
 import `in`.shvms.trackme.data.local.entity.RideWithPoints
 import androidx.compose.runtime.collectAsState
@@ -449,9 +448,20 @@ private fun UnifiedAggregateRidePreviewDialog(
                 )
                 if (share) {
                     withContext(Dispatchers.Main) {
-                        shareComparisonFile(context, file)
-                        isExporting = false
-                        onDismiss()
+                        runCatching {
+                            shareExportedArtifact(
+                                context = context,
+                                file = file,
+                                kind = kind,
+                                chooserTitle = strings.shareImage,
+                            )
+                        }.onSuccess {
+                            isExporting = false
+                            onDismiss()
+                        }.onFailure {
+                            isExporting = false
+                            exportFailure = ExportPreviewFailure.Save
+                        }
                     }
                 } else if (shouldUseGalleryDocumentPicker()) {
                     withContext(Dispatchers.Main) {
@@ -574,9 +584,20 @@ private fun UnifiedAggregateRidePreviewDialog(
                 }.onSuccess { file ->
                     if (share) {
                         withContext(Dispatchers.Main) {
-                            shareComparisonFile(context, file)
-                            isExporting = false
-                            onDismiss()
+                            runCatching {
+                                shareExportedArtifact(
+                                    context = context,
+                                    file = file,
+                                    kind = `in`.shvms.trackme.analytics.ExportArtifactKind.IMAGE,
+                                    chooserTitle = strings.shareImage,
+                                )
+                            }.onSuccess {
+                                isExporting = false
+                                onDismiss()
+                            }.onFailure {
+                                isExporting = false
+                                exportFailure = ExportPreviewFailure.Save
+                            }
                         }
                     } else if (shouldUseGalleryDocumentPicker()) {
                         withContext(Dispatchers.Main) {
@@ -845,16 +866,6 @@ private fun AggregateLegendPanel(
     }
 }
 
-
-private fun shareComparisonFile(context: Context, file: java.io.File) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "image/png"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(Intent.createChooser(intent, "TrackMe"))
-}
 
 private fun saveComparisonImage(context: Context, file: java.io.File): Boolean =
     saveImageToGallery(context, file, "Aggregate")

@@ -11,6 +11,7 @@ import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.ceil
 import kotlin.math.min
+import `in`.shvms.trackme.config.AppConfig
 import `in`.shvms.trackme.theme.BrandThemeConfig
 
 private const val MAX_COMPARISON_LEGEND_ROWS = 8
@@ -60,7 +61,7 @@ class ComparisonImageExporter(
 
     suspend fun export(snapshot: Bitmap, context: Context): File = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         require(!snapshot.isRecycled) { "snapshot cannot be recycled" }
-        val exportsDir = File(context.cacheDir, "trackme_exports")
+        val exportsDir = File(context.cacheDir, AppConfig.EXPORT_DIR_NAME)
         if (!exportsDir.exists()) exportsDir.mkdirs()
         val file = File(exportsDir, "TrackMe_Comparison_${UUID.randomUUID()}.png")
         val finalBitmap = snapshot.copy(Bitmap.Config.ARGB_8888, true)

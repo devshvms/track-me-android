@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.ui.history
 
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -28,16 +29,17 @@ import java.io.File
  * stated success metric, so the numerator has to mean what it says from the first day it is
  * collected; there is no retrofitting a baseline.
  */
-internal fun shareExportedArtifact(
+internal fun buildExportShareChooserIntent(
     context: Context,
     file: File,
     kind: ExportArtifactKind,
     chooserTitle: String,
-) {
+): Intent {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = if (kind == ExportArtifactKind.VIDEO) "video/mp4" else "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri(chooserTitle, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
@@ -57,11 +59,24 @@ internal fun shareExportedArtifact(
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0),
     )
 
-    AnalyticsManager.trackExportShareSheetOpened(kind)
-    context.startActivity(
-        Intent.createChooser(send, chooserTitle, callback.intentSender)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    return Intent.createChooser(send, chooserTitle, callback.intentSender)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+
+internal fun shareExportedArtifact(
+    context: Context,
+    file: File,
+    kind: ExportArtifactKind,
+    chooserTitle: String,
+) {
+    val chooser = buildExportShareChooserIntent(
+        context = context,
+        file = file,
+        kind = kind,
+        chooserTitle = chooserTitle,
     )
+    AnalyticsManager.trackExportShareSheetOpened(kind)
+    context.startActivity(chooser)
 }
 
 private const val SHARE_REQUEST_CODE_BASE = 4300

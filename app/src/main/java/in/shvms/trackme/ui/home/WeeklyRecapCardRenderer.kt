@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import androidx.core.content.res.ResourcesCompat
 import `in`.shvms.trackme.R
 import `in`.shvms.trackme.analytics.ExportArtifactKind
+import `in`.shvms.trackme.config.AppConfig
 import `in`.shvms.trackme.domain.UnitFormatter
 import `in`.shvms.trackme.domain.stats.WeeklyRecap
 import `in`.shvms.trackme.ui.history.shareExportedArtifact
@@ -181,7 +182,7 @@ object WeeklyRecapCardRenderer {
     }
 
     fun writePng(context: Context, bitmap: Bitmap, weekKey: String): File {
-        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val dir = File(context.cacheDir, AppConfig.EXPORT_DIR_NAME).apply { mkdirs() }
         val safeWeekKey = weekKey.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val file = File(dir, "trackme-recap-$safeWeekKey.png")
         FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

@@ -892,30 +892,34 @@ fun HomeScreen(
                 onDismiss = { app.consumeWeeklyRecap() },
                 onShareCard = {
                     coroutineScope.launch {
-                        val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            val bitmap = WeeklyRecapCardRenderer.render(
-                                context = context,
-                                recap = recap,
-                                strings = strings,
-                                imperial = imperialUnits == "imperial",
-                            )
-                            try {
-                                WeeklyRecapCardRenderer.writePng(context, bitmap, recap.weekKey)
-                            } finally {
-                                bitmap.recycle()
+                        runCatching {
+                            val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val bitmap = WeeklyRecapCardRenderer.render(
+                                    context = context,
+                                    recap = recap,
+                                    strings = strings,
+                                    imperial = imperialUnits == "imperial",
+                                )
+                                try {
+                                    WeeklyRecapCardRenderer.writePng(context, bitmap, recap.weekKey)
+                                } finally {
+                                    bitmap.recycle()
+                                }
                             }
+                            `in`.shvms.trackme.ui.history.shareExportedArtifact(
+                                context = context,
+                                file = file,
+                                kind = `in`.shvms.trackme.analytics.ExportArtifactKind.IMAGE,
+                                chooserTitle = strings.weeklyRecapTitle,
+                            )
+                            `in`.shvms.trackme.analytics.AnalyticsManager.trackRecapShared(
+                                weekKey = recap.weekKey,
+                                rideCount = recap.rideCount,
+                                distanceKm = recap.distanceMeters / 1000.0
+                            )
+                        }.onFailure {
+                            messenger.show(strings.exportFailed)
                         }
-                        `in`.shvms.trackme.ui.history.shareExportedArtifact(
-                            context = context,
-                            file = file,
-                            kind = `in`.shvms.trackme.analytics.ExportArtifactKind.IMAGE,
-                            chooserTitle = strings.weeklyRecapTitle,
-                        )
-                        `in`.shvms.trackme.analytics.AnalyticsManager.trackRecapShared(
-                            weekKey = recap.weekKey,
-                            rideCount = recap.rideCount,
-                            distanceKm = recap.distanceMeters / 1000.0
-                        )
                     }
                 }
             )
