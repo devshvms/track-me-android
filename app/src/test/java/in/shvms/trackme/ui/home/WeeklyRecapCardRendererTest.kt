@@ -2,6 +2,7 @@ package `in`.shvms.trackme.ui.home
 
 import android.app.Application
 import android.graphics.Bitmap
+import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import `in`.shvms.trackme.domain.stats.WeeklyRecap
 import `in`.shvms.trackme.ui.localization.getAppStrings
@@ -91,5 +92,39 @@ class WeeklyRecapCardRendererTest {
         assertTrue(file.exists())
         assertTrue(file.length() > 0)
         assertTrue(file.name.contains("2026-W45"))
+    }
+
+    @Test
+    fun writtenRecap_canBeSharedThroughConfiguredFileProvider() {
+        // Clear any stale FileProvider strategy from an earlier Robolectric temp cacheDir.
+        FileProvider().attachInfo(
+            context,
+            android.content.pm.ProviderInfo().apply {
+                authority = "${context.packageName}.provider"
+                packageName = context.packageName
+                grantUriPermissions = true
+            },
+        )
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val file = try {
+            WeeklyRecapCardRenderer.writePng(context, bitmap, "2026-W49")
+        } finally {
+            bitmap.recycle()
+        }
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+            assertEquals("content", uri.scheme)
+            assertEquals("${context.packageName}.provider", uri.authority)
+            assertEquals("/exports/trackme-recap-2026-W49.png", uri.path)
+            context.contentResolver.openInputStream(uri).use { stream ->
+                assertNotNull(stream)
+                assertEquals(137, stream!!.read()) // PNG signature
+                assertEquals(80, stream.read())
+                assertEquals(78, stream.read())
+                assertEquals(71, stream.read())
+            }
+        } finally {
+            file.delete()
+        }
     }
 }

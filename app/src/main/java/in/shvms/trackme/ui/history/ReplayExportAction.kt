@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -382,7 +381,7 @@ private fun startExport(
                         success = true,
                         durationMillis = elapsed,
                     )
-                    shareReplay(context, file)
+                    runCatching { shareReplay(context, file) }.onFailure { onFailure() }
                 }
                 .onFailure { error ->
                     `in`.shvms.trackme.analytics.AnalyticsManager.trackExportRendered(

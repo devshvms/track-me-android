@@ -56,7 +56,6 @@ import `in`.shvms.trackme.ui.components.captureOffscreenMap
 import `in`.shvms.trackme.ui.components.visibleBounds
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import androidx.compose.ui.graphics.toArgb
@@ -1027,14 +1026,20 @@ fun RideDetailScreen(
             val title = rideTitle?.ifEmpty { "TrackMe Ride" } ?: "TrackMe Ride"
             if (share) {
                 withContext(Dispatchers.Main) {
-                    shareExportedArtifact(
-                        context = context,
-                        file = imageFile,
-                        kind = kind,
-                        chooserTitle = strings.shareImage,
-                    )
-                    exportInProgress = false
-                    showExportDialog = false
+                    runCatching {
+                        shareExportedArtifact(
+                            context = context,
+                            file = imageFile,
+                            kind = kind,
+                            chooserTitle = strings.shareImage,
+                        )
+                    }.onSuccess {
+                        exportInProgress = false
+                        showExportDialog = false
+                    }.onFailure {
+                        exportInProgress = false
+                        exportFailure = ExportPreviewFailure.Save
+                    }
                 }
             } else if (shouldUseGalleryDocumentPicker()) {
                 withContext(Dispatchers.Main) {
