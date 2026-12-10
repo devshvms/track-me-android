@@ -7,6 +7,7 @@ import org.xml.sax.helpers.DefaultHandler
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.zip.GZIPInputStream
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.min
@@ -51,12 +52,12 @@ internal object DemoRideGpx {
             if (durationMillis > 0) distanceMeters / (durationMillis / 1_000.0) else 0.0
     }
 
-    private const val RESOURCE = "/demo_ride.gpx"
+    private const val RESOURCE = "/demo_ride.gpx.gz"
 
     val track: Track by lazy { parse(requireNotNull(openResource()) { "$RESOURCE missing from the APK" }) }
 
     private fun openResource(): InputStream? =
-        DemoRideGpx::class.java.getResourceAsStream(RESOURCE)
+        DemoRideGpx::class.java.getResourceAsStream(RESOURCE)?.let(::GZIPInputStream)
 
     /**
      * SAX rather than `android.util.Xml`: the latter is a stub in JVM unit tests and returns a null
