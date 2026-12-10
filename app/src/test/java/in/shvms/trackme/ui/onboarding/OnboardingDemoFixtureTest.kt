@@ -73,6 +73,21 @@ class OnboardingDemoFixtureTest {
         assertTrue(fixture.points.all { it.speed > 0f && it.accuracy in 3f..60f })
     }
 
+    @Test
+    fun compressedResource_replacesUncompressedGpxUnderFortyKilobytes() {
+        assertEquals(null, DemoRideGpx::class.java.getResourceAsStream("/demo_ride.gpx"))
+        val compressedBytes = requireNotNull(
+            DemoRideGpx::class.java.getResourceAsStream("/demo_ride.gpx.gz"),
+        ).use { it.readBytes() }
+        assertTrue(
+            "expected compressed demo_ride.gpx.gz < 40 KB, got ${compressedBytes.size}",
+            compressedBytes.size < 40_000,
+        )
+        assertTrue(DemoRideGpx.track.points.size >= 1_000)
+        assertTrue(DemoRideGpx.track.durationMillis > 0L)
+        assertTrue(DemoRideGpx.track.distanceMeters > 0.0)
+    }
+
     private fun haversineMeters(
         firstLatitude: Double,
         firstLongitude: Double,
