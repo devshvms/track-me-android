@@ -23,7 +23,7 @@ internal suspend fun coordinateRideEndFinalization(
     awaitPendingWrites: suspend () -> Unit,
     finalizeRide: (suspend () -> Unit)?,
     shouldStopLiveShare: () -> Boolean,
-    stopLiveShare: suspend () -> Unit,
+    stopLiveShare: suspend () -> Result<Unit>,
     onSaveFailure: (Throwable) -> Unit,
     onStopFailure: (Throwable) -> Unit = {},
 ): RideEndCoordinationResult {
@@ -43,7 +43,11 @@ internal suspend fun coordinateRideEndFinalization(
     if (shouldStopLiveShare()) {
         stopAttempted = true
         try {
-            stopLiveShare()
+            val stopResult = stopLiveShare()
+            stopResult.exceptionOrNull()?.let { err ->
+                stopError = err
+                onStopFailure(err)
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
