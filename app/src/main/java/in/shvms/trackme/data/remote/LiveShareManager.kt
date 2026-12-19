@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -68,16 +70,27 @@ internal data class ParsedLiveShareStartResponse(
     val notifiedWatchersCount: Int,
 )
 
-class LiveShareManager {
+class LiveShareManager internal constructor(
+    private val baseUrl: String,
+    private val tokenProvider: suspend (Boolean) -> String,
+) {
+    constructor() : this(
+        baseUrl = AppConfig.LIVE_SHARE_BASE_URL,
+        tokenProvider = { forceRefresh ->
+            FirebaseAuth.getInstance().currentUser
+                ?.getIdToken(forceRefresh)
+                ?.await()
+                ?.token
+                ?: throw Exception("You must be signed in to start live sharing.")
+        },
+    )
+
     private val _state = MutableStateFlow(LiveShareState())
     val state: StateFlow<LiveShareState> = _state.asStateFlow()
+    private val stopMutex = Mutex()
 
     private suspend fun firebaseIdToken(forceRefresh: Boolean = false): String {
-        return FirebaseAuth.getInstance().currentUser
-            ?.getIdToken(forceRefresh)
-            ?.await()
-            ?.token
-            ?: throw Exception("You must be signed in to start live sharing.")
+        return tokenProvider(forceRefresh)
     }
 
     private fun HttpURLConnection.setBearerToken(token: String) {
@@ -101,14 +114,14 @@ class LiveShareManager {
             val requestBody = buildStartRequestBody(durationMinutes, username, watcherUids, notifyWatchersOnEnd)
             var token = firebaseIdToken(forceRefresh = false)
             var response = executePost(
-                url = AppConfig.LIVE_SHARE_BASE_URL + AppConfig.LIVE_SHARE_START_ENDPOINT,
+                url = baseUrl + AppConfig.LIVE_SHARE_START_ENDPOINT,
                 token = token,
                 jsonBody = requestBody.toString(),
             )
             if (response.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
                 token = firebaseIdToken(forceRefresh = true)
                 response = executePost(
-                    url = AppConfig.LIVE_SHARE_BASE_URL + AppConfig.LIVE_SHARE_START_ENDPOINT,
+                    url = baseUrl + AppConfig.LIVE_SHARE_START_ENDPOINT,
                     token = token,
                     jsonBody = requestBody.toString(),
                 )
@@ -183,7 +196,10 @@ class LiveShareManager {
         }
 
         if (currentState.expiresAt != null && Instant.now().isAfter(currentState.expiresAt)) {
-            _state.value = currentState.copy(status = LiveShareStatus.EXPIRED)
+            stopSession(
+                reason = "Max ride duration reached, stopping.",
+                stopKind = LiveShareStopKind.EXPIRED,
+            )
             return@withContext Result.failure(Exception("Session expired"))
         }
 
@@ -202,7 +218,7 @@ class LiveShareManager {
             ).toString()
 
             val endpoint = String.format(AppConfig.LIVE_SHARE_LOCATION_ENDPOINT_TEMPLATE, activeSessionId)
-            val fullUrl = AppConfig.LIVE_SHARE_BASE_URL + endpoint
+            val fullUrl = baseUrl + endpoint
             var token = firebaseIdToken(forceRefresh = false)
             var response = executePost(fullUrl, token, requestBody)
             if (response.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
@@ -293,49 +309,51 @@ class LiveShareManager {
         notifyWatchersOnEndOverride: Boolean? = null,
         distanceKm: Double? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val currentState = _state.value
-        if (currentState.status != LiveShareStatus.ACTIVE || currentState.sessionId == null) {
-            _state.value = LiveShareState(status = LiveShareStatus.IDLE)
-            return@withContext Result.success(Unit)
-        }
-
-        val effectiveNotifyOnEnd = (notifyWatchersOnEndOverride ?: currentState.notifyWatchersOnEnd) &&
-            stopKind == LiveShareStopKind.RIDER_CONFIRMED
-
-        try {
-            val token = firebaseIdToken(forceRefresh = false)
-            val endpoint = String.format(AppConfig.LIVE_SHARE_STOP_ENDPOINT_TEMPLATE, currentState.sessionId)
-            val requestBody = buildStopRequestBody(
-                reason = reason,
-                stopKind = stopKind,
-                notifyWatchersOnEnd = effectiveNotifyOnEnd,
-                distanceKm = distanceKm,
-            ).toString()
-            val statusCode = executePost(AppConfig.LIVE_SHARE_BASE_URL + endpoint, token, requestBody).statusCode
-
-            val durationSecs = currentState.startedAt?.let {
-                java.time.Duration.between(it, Instant.now()).seconds
-            } ?: 0L
-
-            `in`.shvms.trackme.analytics.AnalyticsManager.trackLiveShareEnded(currentState.sessionId, durationSecs)
-            if (effectiveNotifyOnEnd && currentState.notifiedWatchersCount > 0) {
-                `in`.shvms.trackme.analytics.AnalyticsManager.trackTripAssuranceEndSent(
-                    stopKind = stopKind.wireValue,
-                    watcherCount = currentState.notifiedWatchersCount,
-                )
+        stopMutex.withLock {
+            val currentState = _state.value
+            if (currentState.status != LiveShareStatus.ACTIVE || currentState.sessionId == null) {
+                _state.value = LiveShareState(status = LiveShareStatus.IDLE)
+                return@withLock Result.success(Unit)
             }
 
-            // Regardless of backend response, we stop it locally
-            _state.value = LiveShareState(status = LiveShareStatus.IDLE)
+            val effectiveNotifyOnEnd = (notifyWatchersOnEndOverride ?: currentState.notifyWatchersOnEnd) &&
+                stopKind == LiveShareStopKind.RIDER_CONFIRMED
 
-            when (statusCode) {
-                HttpURLConnection.HTTP_OK -> Result.success(Unit)
-                HttpURLConnection.HTTP_UNAUTHORIZED -> Result.failure(LiveShareHttpException(statusCode))
-                else -> Result.failure(Exception("Failed to stop session on server: $statusCode"))
+            try {
+                val token = firebaseIdToken(forceRefresh = false)
+                val endpoint = String.format(AppConfig.LIVE_SHARE_STOP_ENDPOINT_TEMPLATE, currentState.sessionId)
+                val requestBody = buildStopRequestBody(
+                    reason = reason,
+                    stopKind = stopKind,
+                    notifyWatchersOnEnd = effectiveNotifyOnEnd,
+                    distanceKm = distanceKm,
+                ).toString()
+                val statusCode = executePost(baseUrl + endpoint, token, requestBody).statusCode
+
+                val durationSecs = currentState.startedAt?.let {
+                    java.time.Duration.between(it, Instant.now()).seconds
+                } ?: 0L
+
+                `in`.shvms.trackme.analytics.AnalyticsManager.trackLiveShareEnded(currentState.sessionId, durationSecs)
+                if (effectiveNotifyOnEnd && currentState.notifiedWatchersCount > 0) {
+                    `in`.shvms.trackme.analytics.AnalyticsManager.trackTripAssuranceEndSent(
+                        stopKind = stopKind.wireValue,
+                        watcherCount = currentState.notifiedWatchersCount,
+                    )
+                }
+
+                // Regardless of backend response, we stop it locally
+                _state.value = LiveShareState(status = LiveShareStatus.IDLE)
+
+                when (statusCode) {
+                    HttpURLConnection.HTTP_OK -> Result.success(Unit)
+                    HttpURLConnection.HTTP_UNAUTHORIZED -> Result.failure(LiveShareHttpException(statusCode))
+                    else -> Result.failure(Exception("Failed to stop session on server: $statusCode"))
+                }
+            } catch (e: Exception) {
+                _state.value = LiveShareState(status = LiveShareStatus.IDLE)
+                Result.failure(Exception(formatGracefulError(e)))
             }
-        } catch (e: Exception) {
-            _state.value = LiveShareState(status = LiveShareStatus.IDLE)
-            Result.failure(Exception(formatGracefulError(e)))
         }
     }
 

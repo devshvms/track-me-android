@@ -4,10 +4,20 @@ import `in`.shvms.trackme.ui.community.resolveGroupErrorMessage
 import `in`.shvms.trackme.ui.localization.AppStrings
 import `in`.shvms.trackme.ui.localization.SUPPORTED_LANGUAGE_CODES
 import `in`.shvms.trackme.ui.localization.getAppStrings
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetSocketAddress
+import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 class LiveShareManagerTest {
     @Test
@@ -374,5 +384,144 @@ class LiveShareManagerTest {
             assertNotEquals("Group daily limit fell back to English for $lang", enStrings.groupRateLimitDaily, dailyMsg)
             assertNotEquals("Group join limit fell back to English for $lang", enStrings.groupJoinRateLimited, joinMsg)
         }
+    }
+
+    @Test
+    fun stopSessionPostsRiderConfirmedPayloadAndResetsToIdle() = runBlocking {
+        val stopBodies = CopyOnWriteArrayList<JSONObject>()
+        val expiresAt = Instant.now().plusSeconds(3600).toString()
+        val server = startMockLiveShareServer(
+            sessionId = "sess-stop-1",
+            expiresAtIso = expiresAt,
+            stopBodies = stopBodies,
+        )
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val manager = LiveShareManager(baseUrl = baseUrl, tokenProvider = { "test-token" })
+
+            val startResult = manager.startSession(
+                durationMinutes = 60,
+                username = "Rider",
+                notifyWatchersOnEnd = true,
+            )
+            assertTrue(startResult.isSuccess)
+            assertEquals(LiveShareStatus.ACTIVE, manager.state.value.status)
+
+            val stopResult = manager.stopSession(
+                reason = "Ride ended by user.",
+                stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+                distanceKm = 4.2,
+            )
+            assertTrue(stopResult.isSuccess)
+            assertEquals(LiveShareStatus.IDLE, manager.state.value.status)
+            assertEquals(1, stopBodies.size)
+            assertEquals("rider_confirmed", stopBodies[0].getString("stopKind"))
+            assertTrue(stopBodies[0].getBoolean("notifyWatchersOnEnd"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun pushLocationAfterExpiryCallsStopSessionWithExpiredStopKind() = runBlocking {
+        val stopBodies = CopyOnWriteArrayList<JSONObject>()
+        val elapsedExpiry = Instant.now().minusSeconds(120).toString()
+        val server = startMockLiveShareServer(
+            sessionId = "sess-exp-1",
+            expiresAtIso = elapsedExpiry,
+            stopBodies = stopBodies,
+        )
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val manager = LiveShareManager(baseUrl = baseUrl, tokenProvider = { "test-token" })
+
+            val startResult = manager.startSession(
+                durationMinutes = 60,
+                username = "Rider",
+                notifyWatchersOnEnd = true,
+            )
+            assertTrue(startResult.isSuccess)
+            assertEquals(LiveShareStatus.ACTIVE, manager.state.value.status)
+
+            val pushResult = manager.pushLocation(
+                lat = 12.97,
+                lon = 77.59,
+                batteryLevel = 80,
+                speed = 20f,
+                heading = 90f,
+            )
+            assertTrue(pushResult.isFailure)
+            assertEquals(LiveShareStatus.IDLE, manager.state.value.status)
+            assertEquals(1, stopBodies.size)
+            assertEquals("expired", stopBodies[0].getString("stopKind"))
+            assertFalse(stopBodies[0].getBoolean("notifyWatchersOnEnd"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun concurrentStopSessionCallsDeduplicateToSingleHttpPost() = runBlocking {
+        val stopBodies = CopyOnWriteArrayList<JSONObject>()
+        val expiresAt = Instant.now().plusSeconds(3600).toString()
+        val server = startMockLiveShareServer(
+            sessionId = "sess-dedupe-1",
+            expiresAtIso = expiresAt,
+            stopBodies = stopBodies,
+            stopDelayMs = 150L,
+        )
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val manager = LiveShareManager(baseUrl = baseUrl, tokenProvider = { "test-token" })
+
+            assertTrue(manager.startSession(durationMinutes = 60, username = "Rider").isSuccess)
+
+            val results = listOf(
+                async { manager.stopSession(reason = "Watchdog", stopKind = LiveShareStopKind.EXPIRED) },
+                async { manager.stopSession(reason = "Manual", stopKind = LiveShareStopKind.RIDER_CONFIRMED) },
+                async { manager.stopSession(reason = "Service", stopKind = LiveShareStopKind.AUTO_DWELL_ENDED) },
+            ).awaitAll()
+
+            assertTrue(results.all { it.isSuccess })
+            assertEquals(LiveShareStatus.IDLE, manager.state.value.status)
+            assertEquals(1, stopBodies.size)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun startMockLiveShareServer(
+        sessionId: String,
+        expiresAtIso: String,
+        stopBodies: CopyOnWriteArrayList<JSONObject>,
+        stopDelayMs: Long = 0L,
+    ): HttpServer {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """
+                {
+                  "sessionId": "$sessionId",
+                  "shareLink": "https://trackme.shvms.in/live/$sessionId",
+                  "expiresAt": "$expiresAtIso",
+                  "notifiedWatchersCount": 1
+                }
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/$sessionId/stop") { exchange ->
+            val raw = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (stopDelayMs > 0L) Thread.sleep(stopDelayMs)
+            stopBodies.add(JSONObject(raw))
+            val body = """{"success":true,"message":"Sharing stopped"}""".toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        return server
     }
 }

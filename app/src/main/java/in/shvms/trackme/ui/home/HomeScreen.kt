@@ -49,8 +49,7 @@ import com.google.maps.android.compose.*
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.ContentCopy
 import `in`.shvms.trackme.data.remote.LiveShareStatus
-import java.time.Instant
-import java.time.Duration
+import `in`.shvms.trackme.domain.live.runLiveShareExpiryWatchdog
 import android.os.SystemClock
 import kotlinx.coroutines.delay
 import androidx.compose.animation.*
@@ -807,20 +806,18 @@ fun HomeScreen(
     // ride is still running. (The ride-end teardown lives in TrackingService; this is the other
     // trigger.) There is no countdown UI to feed any more — the share drawer on the ride HUD owns
     // live-share presentation now.
-    LaunchedEffect(uiState.liveShareState) {
-        if (uiState.liveShareState.status == LiveShareStatus.ACTIVE && uiState.liveShareState.expiresAt != null) {
-            while (true) {
-                val duration = Duration.between(Instant.now(), uiState.liveShareState.expiresAt)
-                if (duration.isNegative || duration.isZero) {
-                    viewModel.stopLiveShare(
-                        reason = "Max ride duration reached, stopping.",
-                        stopKind = `in`.shvms.trackme.data.remote.LiveShareStopKind.EXPIRED,
-                    )
-                    break
-                }
-                delay(1000)
-            }
-        }
+    val liveShare = uiState.liveShareState
+    LaunchedEffect(liveShare.status, liveShare.sessionId, liveShare.expiresAt) {
+        runLiveShareExpiryWatchdog(
+            initialState = liveShare,
+            currentStateProvider = { uiState.liveShareState },
+            onExpired = {
+                viewModel.stopLiveShare(
+                    reason = "Max ride duration reached, stopping.",
+                    stopKind = `in`.shvms.trackme.data.remote.LiveShareStopKind.EXPIRED,
+                )
+            },
+        )
     }
 
     // B1: surface the post-ride reveal once, when Home is composed after a good ride. Telemetry

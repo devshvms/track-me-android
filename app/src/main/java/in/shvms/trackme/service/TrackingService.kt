@@ -1601,13 +1601,9 @@ class TrackingService : Service() {
             // Location and pause callbacks persist asynchronously. Drain the ordered snapshot from
             // this ride before reading it back for final metrics, route metadata, and sync.
             pointWriteChain.awaitPending()
-            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE || liveShareManager.state.value.stopOnRideEnd) {
-                liveShareManager.stopSession(
-                    reason = "Ride ended by user.",
-                    stopKind = LiveShareStopKind.RIDER_CONFIRMED,
-                    distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
-                )
-            }
+            // Persist the finalized ride locally BEFORE waiting on the Live Share /stop network
+            // call so a slow request, offline failure, or background process kill cannot lose the
+            // finalized trip row. capturedLiveShareIntervals was already snapshotted synchronously.
             if (!preserveRideForRecovery) {
                 rideToProcess?.let { rideId ->
                     finalizeRide(
@@ -1623,6 +1619,13 @@ class TrackingService : Service() {
                         trackingV1Diagnostics = trackingV1Diagnostics,
                     )
                 }
+            }
+            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE || liveShareManager.state.value.stopOnRideEnd) {
+                liveShareManager.stopSession(
+                    reason = "Ride ended by user.",
+                    stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+                    distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
+                )
             }
 
             // §6.1.4 #22. Evaluated after the ride is finalized, so "is a ride active" is settled
@@ -1819,13 +1822,6 @@ class TrackingService : Service() {
 
         serviceScope.launch {
             pointWriteChain.awaitPending()
-            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE || liveShareManager.state.value.stopOnRideEnd) {
-                liveShareManager.stopSession(
-                    reason = "Ride auto-ended.",
-                    stopKind = LiveShareStopKind.AUTO_DWELL_ENDED,
-                    distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
-                )
-            }
             finalizeRide(
                 rideId = rideId,
                 finalDistance = finalDistance,
@@ -1840,6 +1836,13 @@ class TrackingService : Service() {
                 trackingV2Final = trackingV2Final,
                 trackingV1Diagnostics = trackingV1Diagnostics,
             )
+            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE || liveShareManager.state.value.stopOnRideEnd) {
+                liveShareManager.stopSession(
+                    reason = "Ride auto-ended.",
+                    stopKind = LiveShareStopKind.AUTO_DWELL_ENDED,
+                    distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
+                )
+            }
 
             enterStandbyMode(
                 anchorLat = result.dwellAnchorLat ?: lastLoc.latitude,
