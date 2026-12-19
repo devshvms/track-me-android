@@ -32,6 +32,7 @@ import `in`.shvms.trackme.data.local.entity.presentationLongitude
 import `in`.shvms.trackme.data.remote.LiveShareManager
 import `in`.shvms.trackme.data.remote.LiveShareStatus
 import `in`.shvms.trackme.data.remote.LiveShareStopKind
+import `in`.shvms.trackme.domain.live.coordinateRideEndFinalization
 import `in`.shvms.trackme.analytics.AnalyticsManager
 import `in`.shvms.trackme.utils.RideUtils
 import `in`.shvms.trackme.utils.StorageHealthMonitor
@@ -1598,35 +1599,54 @@ class TrackingService : Service() {
         }
 
         serviceScope.launch {
-            // Location and pause callbacks persist asynchronously. Drain the ordered snapshot from
-            // this ride before reading it back for final metrics, route metadata, and sync.
-            pointWriteChain.awaitPending()
-            // Persist the finalized ride locally BEFORE waiting on the Live Share /stop network
-            // call so a slow request, offline failure, or background process kill cannot lose the
-            // finalized trip row. capturedLiveShareIntervals was already snapshotted synchronously.
-            if (!preserveRideForRecovery) {
+            // Location and pause callbacks persist asynchronously. Drain the ordered snapshot and
+            // attempt local ride finalization BEFORE waiting on the Live Share /stop network call.
+            // If saving throws a non-cancellation error, surface SAVE_FAILED and still stop the
+            // ending Live Share session so viewers never hang indefinitely.
+            val finalizeAction: (suspend () -> Unit)? = if (!preserveRideForRecovery) {
                 rideToProcess?.let { rideId ->
-                    finalizeRide(
-                        rideId = rideId,
-                        finalDistance = finalDistance,
-                        finalDuration = finalDuration,
-                        finalElapsedDuration = finalElapsedDuration,
-                        discardNearEmptyRide = discardNearEmptyRide,
-                        pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
-                        liveShareIntervals = capturedLiveShareIntervals,
-                        trackingV2Live = trackingV2Live,
-                        trackingV2Final = trackingV2Final,
-                        trackingV1Diagnostics = trackingV1Diagnostics,
-                    )
+                    suspend {
+                        finalizeRide(
+                            rideId = rideId,
+                            finalDistance = finalDistance,
+                            finalDuration = finalDuration,
+                            finalElapsedDuration = finalElapsedDuration,
+                            discardNearEmptyRide = discardNearEmptyRide,
+                            pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
+                            liveShareIntervals = capturedLiveShareIntervals,
+                            trackingV2Live = trackingV2Live,
+                            trackingV2Final = trackingV2Final,
+                            trackingV1Diagnostics = trackingV1Diagnostics,
+                        )
+                    }
                 }
+            } else {
+                null
             }
-            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE || liveShareManager.state.value.stopOnRideEnd) {
-                liveShareManager.stopSession(
-                    reason = "Ride ended by user.",
-                    stopKind = LiveShareStopKind.RIDER_CONFIRMED,
-                    distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
-                )
-            }
+            coordinateRideEndFinalization(
+                awaitPendingWrites = { pointWriteChain.awaitPending() },
+                finalizeRide = finalizeAction,
+                shouldStopLiveShare = {
+                    liveShareManager.state.value.status == LiveShareStatus.ACTIVE ||
+                        liveShareManager.state.value.stopOnRideEnd
+                },
+                stopLiveShare = {
+                    liveShareManager.stopSession(
+                        reason = "Ride ended by user.",
+                        stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+                        distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
+                    )
+                },
+                onSaveFailure = { error ->
+                    val app = application as? TrackMeApp
+                    app?.errorLogger?.log("Ride finalization failed on manual stop")
+                    app?.errorLogger?.recordException(error)
+                    trackingManager.emitRideEndOutcome(RideEndOutcome.SAVE_FAILED)
+                },
+                onStopFailure = { error ->
+                    (application as? TrackMeApp)?.errorLogger?.recordException(error)
+                },
+            )
 
             // §6.1.4 #22. Evaluated after the ride is finalized, so "is a ride active" is settled
             // rather than being read mid-teardown. A rider who finishes first and stays in the
@@ -1821,28 +1841,45 @@ class TrackingService : Service() {
         setPersistedPausedSession(false)
 
         serviceScope.launch {
-            pointWriteChain.awaitPending()
-            finalizeRide(
-                rideId = rideId,
-                finalDistance = finalDistance,
-                finalDuration = finalDuration,
-                finalElapsedDuration = finalElapsedDuration,
-                discardNearEmptyRide = false,
-                pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
-                autoEndDwellMinutes = autoEndDwellMinutes,
-                wasGpsThrottledAtAutoEnd = wasGpsThrottledAtAutoEnd,
-                liveShareIntervals = capturedLiveShareIntervals,
-                trackingV2Live = trackingV2Live,
-                trackingV2Final = trackingV2Final,
-                trackingV1Diagnostics = trackingV1Diagnostics,
+            coordinateRideEndFinalization(
+                awaitPendingWrites = { pointWriteChain.awaitPending() },
+                finalizeRide = {
+                    finalizeRide(
+                        rideId = rideId,
+                        finalDistance = finalDistance,
+                        finalDuration = finalDuration,
+                        finalElapsedDuration = finalElapsedDuration,
+                        discardNearEmptyRide = false,
+                        pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
+                        autoEndDwellMinutes = autoEndDwellMinutes,
+                        wasGpsThrottledAtAutoEnd = wasGpsThrottledAtAutoEnd,
+                        liveShareIntervals = capturedLiveShareIntervals,
+                        trackingV2Live = trackingV2Live,
+                        trackingV2Final = trackingV2Final,
+                        trackingV1Diagnostics = trackingV1Diagnostics,
+                    )
+                },
+                shouldStopLiveShare = {
+                    liveShareManager.state.value.status == LiveShareStatus.ACTIVE ||
+                        liveShareManager.state.value.stopOnRideEnd
+                },
+                stopLiveShare = {
+                    liveShareManager.stopSession(
+                        reason = "Ride auto-ended.",
+                        stopKind = LiveShareStopKind.AUTO_DWELL_ENDED,
+                        distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
+                    )
+                },
+                onSaveFailure = { error ->
+                    val app = application as? TrackMeApp
+                    app?.errorLogger?.log("Ride finalization failed on auto-end")
+                    app?.errorLogger?.recordException(error)
+                    trackingManager.emitRideEndOutcome(RideEndOutcome.SAVE_FAILED)
+                },
+                onStopFailure = { error ->
+                    (application as? TrackMeApp)?.errorLogger?.recordException(error)
+                },
             )
-            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE || liveShareManager.state.value.stopOnRideEnd) {
-                liveShareManager.stopSession(
-                    reason = "Ride auto-ended.",
-                    stopKind = LiveShareStopKind.AUTO_DWELL_ENDED,
-                    distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
-                )
-            }
 
             enterStandbyMode(
                 anchorLat = result.dwellAnchorLat ?: lastLoc.latitude,

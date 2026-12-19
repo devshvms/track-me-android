@@ -26,6 +26,9 @@ enum class RideEndOutcome {
 
   /** Discarded at the user's request from the near-empty-ride prompt. */
   DISCARDED_BY_USER,
+
+  /** Finalization failed while ending the ride; raw points remain stored locally. */
+  SAVE_FAILED,
 }
 
 /** Process-local TASK-274 evidence. It is never persisted, synced, or used by release behavior. */

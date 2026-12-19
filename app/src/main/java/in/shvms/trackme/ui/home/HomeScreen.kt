@@ -432,6 +432,8 @@ fun HomeScreen(
                     messenger.show(strings.rideDiscardedNoGps, duration = SnackbarDuration.Long)
                 `in`.shvms.trackme.service.RideEndOutcome.DISCARDED_BY_USER ->
                     messenger.show(strings.rideDiscarded)
+                `in`.shvms.trackme.service.RideEndOutcome.SAVE_FAILED ->
+                    messenger.show(strings.rideSaveFailed, duration = SnackbarDuration.Long)
             }
         }
     }

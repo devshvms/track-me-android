@@ -924,6 +924,8 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val rideDiscardedNoGps: String =
         s("rideDiscardedNoGps", "Ride discarded — no GPS data was recorded.")
     val rideDiscarded: String = s("rideDiscarded", "Ride discarded.")
+    val rideSaveFailed: String =
+        s("rideSaveFailed", "Could not finish saving this ride. Your recorded points were kept locally.")
     val saveAnyway: String = s("saveAnyway", "Save anyway")
     val selectExpirationMode: String = s("selectExpirationMode", "Select expiration mode:")
     val autoStopWhenRideEnds: String = s("autoStopWhenRideEnds", "Stops when tracking finishes")
@@ -1588,6 +1590,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "Descartar",
             "rideDiscardedNoGps" to "Recorrido descartado: no se registraron datos de GPS.",
             "rideDiscarded" to "Recorrido descartado.",
+            "rideSaveFailed" to "No se pudo terminar de guardar este recorrido. Tus puntos registrados se conservaron localmente.",
             "saveAnyway" to "Guardar de todos modos",
             "liveShareAuthExpired" to "Tu sesión ha caducado. Vuelve a iniciar sesión para compartir tu ubicación.",
             "liveShareRateLimitShort" to "Se han creado demasiados enlaces en vivo recientemente. Espera unos minutos y vuelve a intentarlo.",
@@ -2480,6 +2483,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "Supprimer",
             "rideDiscardedNoGps" to "Trajet supprimé : aucune donnée GPS enregistrée.",
             "rideDiscarded" to "Trajet supprimé.",
+            "rideSaveFailed" to "Impossible de terminer l'enregistrement de ce trajet. Vos points enregistrés ont été conservés localement.",
             "saveAnyway" to "Enregistrer quand même",
             "liveShareAuthExpired" to "Votre session a expiré. Reconnectez-vous pour partager votre position.",
             "liveShareRateLimitShort" to "Trop de liens de partage en direct créés récemment. Patientez quelques minutes et réessayez.",
@@ -3372,6 +3376,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "Verwerfen",
             "rideDiscardedNoGps" to "Fahrt verworfen – keine GPS-Daten aufgezeichnet.",
             "rideDiscarded" to "Fahrt verworfen.",
+            "rideSaveFailed" to "Diese Fahrt konnte nicht fertig gespeichert werden. Deine aufgezeichneten Punkte wurden lokal behalten.",
             "saveAnyway" to "Trotzdem speichern",
             "liveShareAuthExpired" to "Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an, um Ihren Standort zu teilen.",
             "liveShareRateLimitShort" to "Zu viele Live-Freigabelinks in kurzer Zeit erstellt. Bitte warte ein paar Minuten und versuche es erneut.",
@@ -4264,6 +4269,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "हटाएं",
             "rideDiscardedNoGps" to "राइड हटाई गई — कोई GPS डेटा रिकॉर्ड नहीं हुआ।",
             "rideDiscarded" to "राइड हटाई गई।",
+            "rideSaveFailed" to "इस राइड को सहेजना पूरा नहीं हो सका। आपके रिकॉर्ड किए गए पॉइंट लोकली सुरक्षित रखे गए हैं।",
             "saveAnyway" to "फिर भी सहेजें",
             "liveShareAuthExpired" to "आपका साइन-इन समाप्त हो गया है। अपना स्थान साझा करने के लिए फिर से साइन इन करें।",
             "liveShareRateLimitShort" to "हाल ही में बहुत ज़्यादा लाइव शेयर लिंक बनाए गए हैं। कृपया कुछ मिनट रुकें और फिर से कोशिश करें।",
@@ -5156,6 +5162,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "破棄",
             "rideDiscardedNoGps" to "GPSデータが記録されなかったため、ライドを破棄しました。",
             "rideDiscarded" to "ライドを破棄しました。",
+            "rideSaveFailed" to "このライドの保存を完了できませんでした。記録されたポイントは端末に保持されています。",
             "saveAnyway" to "そのまま保存",
             "liveShareAuthExpired" to "サインインの有効期限が切れました。位置情報を共有するには、もう一度サインインしてください。",
             "liveShareRateLimitShort" to "短時間にライブ共有リンクを作成しすぎました。数分待ってからもう一度お試しください。",
@@ -6048,6 +6055,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "丢弃",
             "rideDiscardedNoGps" to "未记录到 GPS 数据，已放弃本次骑行。",
             "rideDiscarded" to "已放弃本次骑行。",
+            "rideSaveFailed" to "无法完成本次骑行的保存，已记录的轨迹点仍保留在本地。",
             "saveAnyway" to "仍然保存",
             "liveShareAuthExpired" to "您的登录已过期。请重新登录以共享位置。",
             "liveShareRateLimitShort" to "最近创建的实时分享链接过多。请等待几分钟后再试。",
