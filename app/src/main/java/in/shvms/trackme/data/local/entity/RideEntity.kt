@@ -155,6 +155,12 @@ data class RideEntity(
      * was active during this ride.
      */
     val liveShareIntervalsJson: String? = null,
+    /**
+     * TASK-418 / RIDE_EXPERIENCE_IMPLEMENTATION §3: versioned JSON payload for Run/Walk
+     * milestones, endurance PRs, and future rolling-window awards. Legacy `reveal*` fields stay
+     * populated only for outcomes their enum can express (never overload `revealMilestoneCount`).
+     */
+    val earnedAchievementsJson: String? = null,
     @Embedded
     val postRideCalculation: PostRideCalculation? = null
 )

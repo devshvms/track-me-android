@@ -47,7 +47,7 @@ android {
         minSdk = 24
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = (System.getenv("VERSION_CODE") ?: "135").toInt()
+        versionCode = (System.getenv("VERSION_CODE") ?: "136").toInt()
         versionName = "1.9.6"
         
         resValue("string", "google_maps_key", mapsApiKey)

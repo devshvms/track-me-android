@@ -613,6 +613,7 @@ class FirestoreSyncManager(
                 revealMilestoneCount = doc.getLong("revealMilestoneCount")?.toInt(),
                 liveShareMode = syncedLiveShareMode,
                 liveShareIntervalsJson = syncedLiveShareIntervalsJson,
+                earnedAchievementsJson = doc.getString("earnedAchievementsJson"),
                 postRideCalculation = calc
             )
             val reconstructedActiveDuration =
@@ -769,6 +770,7 @@ class FirestoreSyncManager(
                 "isBroadcasted" to rideWithPoints.ride.isBroadcasted,
                 "liveShareMode" to rideWithPoints.ride.liveShareMode,
                 "liveShareIntervalsJson" to rideWithPoints.ride.liveShareIntervalsJson,
+                "earnedAchievementsJson" to rideWithPoints.ride.earnedAchievementsJson,
                 RideChunking.CHUNK_COUNT_FIELD to chunkCount
             ) + dashboardCloudMetadata(rideWithPoints.ride, rideWithPoints.points.size)
 
