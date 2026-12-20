@@ -32,7 +32,6 @@ data class MapRenderBudget(
     val minRebuildIntervalMs: Long,
     val maxPolylinePoints: Int,
     val allowHeavyAnimations: Boolean,
-    val deferRecoverableExports: Boolean,
 )
 
 object MapPresentationPolicy {
@@ -43,37 +42,33 @@ object MapPresentationPolicy {
                 minRebuildIntervalMs = Long.MAX_VALUE,
                 maxPolylinePoints = 0,
                 allowHeavyAnimations = false,
-                deferRecoverableExports = thermalLevel == ThermalLevel.SEVERE || thermalLevel == ThermalLevel.CRITICAL,
             )
         }
         return when (thermalLevel) {
             ThermalLevel.NOMINAL -> MapRenderBudget(
                 shouldBuildGeometry = true,
                 minRebuildIntervalMs = 0L,
-                maxPolylinePoints = 2_000,
+                // Never drop points or cut corners at normal temperature.
+                maxPolylinePoints = Int.MAX_VALUE,
                 allowHeavyAnimations = true,
-                deferRecoverableExports = false,
             )
             ThermalLevel.MODERATE -> MapRenderBudget(
                 shouldBuildGeometry = true,
                 minRebuildIntervalMs = 1_000L,
                 maxPolylinePoints = 1_000,
                 allowHeavyAnimations = true,
-                deferRecoverableExports = false,
             )
             ThermalLevel.SEVERE -> MapRenderBudget(
                 shouldBuildGeometry = true,
                 minRebuildIntervalMs = 2_500L,
                 maxPolylinePoints = 400,
                 allowHeavyAnimations = false,
-                deferRecoverableExports = true,
             )
             ThermalLevel.CRITICAL -> MapRenderBudget(
                 shouldBuildGeometry = true,
                 minRebuildIntervalMs = 5_000L,
                 maxPolylinePoints = 200,
                 allowHeavyAnimations = false,
-                deferRecoverableExports = true,
             )
         }
     }

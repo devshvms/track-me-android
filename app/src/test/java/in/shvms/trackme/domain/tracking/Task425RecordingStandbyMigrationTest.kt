@@ -103,8 +103,10 @@ class Task425RecordingStandbyMigrationTest {
         val throttled = gate.update(trace + 5_000, isMapVisible = true, ThermalLevel.SEVERE, nowMillis = 2_000L)
         assertEquals(1, gate.rebuildCount)
         assertEquals(returned, throttled)
-        assertTrue(MapPresentationPolicy.budget(true, ThermalLevel.SEVERE).deferRecoverableExports)
-        assertFalse(MapPresentationPolicy.budget(true, ThermalLevel.NOMINAL).deferRecoverableExports)
+        assertFalse(MapPresentationPolicy.budget(true, ThermalLevel.SEVERE).allowHeavyAnimations)
+        assertTrue(MapPresentationPolicy.budget(true, ThermalLevel.NOMINAL).allowHeavyAnimations)
+        assertEquals(Int.MAX_VALUE, MapPresentationPolicy.budget(true, ThermalLevel.NOMINAL).maxPolylinePoints)
+        assertEquals(5_000, gate.update(trace, isMapVisible = true, ThermalLevel.NOMINAL, nowMillis = 5_000L, forceReturnFrame = true).size)
         assertEquals(ThermalLevel.CRITICAL, ThermalLevel.fromAndroidStatus(PowerManager.THERMAL_STATUS_CRITICAL))
     }
 

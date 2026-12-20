@@ -243,8 +243,8 @@ fun HomeScreen(
             isLifecycleVisible = when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_START,
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME,
-                -> true
                 androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                -> true
                 androidx.lifecycle.Lifecycle.Event.ON_STOP,
                 -> false
                 else -> isLifecycleVisible
@@ -263,6 +263,12 @@ fun HomeScreen(
     }
     var wasMapVisible by remember { mutableStateOf(false) }
     val isMapVisibleNow = isInteractiveMap && isLifecycleVisible
+    LaunchedEffect(isMapVisibleNow) {
+        app.trackingManager.setMapVisible(isMapVisibleNow)
+    }
+    val renderBudget = remember(isMapVisibleNow, thermalLevel) {
+        `in`.shvms.trackme.domain.tracking.MapPresentationPolicy.budget(isMapVisibleNow, thermalLevel)
+    }
     val displayedPathPoints = remember(uiState.pathPoints, isMapVisibleNow, thermalLevel) {
         val forceReturn = isMapVisibleNow && !wasMapVisible
         wasMapVisible = isMapVisibleNow
@@ -274,13 +280,14 @@ fun HomeScreen(
             forceReturnFrame = forceReturn,
         )
     }
-    val animationsEnabled = remember(context.contentResolver) {
+    val systemAnimationsEnabled = remember(context.contentResolver) {
         android.provider.Settings.Global.getFloat(
             context.contentResolver,
             android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
             1f,
         ) != 0f
     }
+    val animationsEnabled = systemAnimationsEnabled && renderBudget.allowHeavyAnimations
     BackHandler(enabled = presentationMode == HomePresentationMode.EXPLICIT_GROUP_MAP) {
         explicitGroupMap = false
     }
