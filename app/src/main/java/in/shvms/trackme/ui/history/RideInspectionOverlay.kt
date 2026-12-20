@@ -9,6 +9,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +60,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -92,6 +97,16 @@ import `in`.shvms.trackme.domain.live.LiveShareInterval
 import `in`.shvms.trackme.domain.live.LiveShareIntervals
 import `in`.shvms.trackme.domain.UnitFormatter
 import `in`.shvms.trackme.domain.processor.RouteRenderPlan
+import `in`.shvms.trackme.domain.route.RouteMarkerCluster
+import `in`.shvms.trackme.domain.route.RunWalkRouteOverlay
+import `in`.shvms.trackme.domain.model.RidePersona
+import androidx.compose.material3.AlertDialog
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import `in`.shvms.trackme.domain.stats.RideChartPauseInterval
 import `in`.shvms.trackme.domain.stats.RideChartReadModel
 import `in`.shvms.trackme.domain.stats.RideChartViewport
@@ -722,12 +737,42 @@ internal fun ExpandedRideMapDialog(
     imperial: Boolean,
     strings: AppStrings,
     onDismissWithCamera: (CameraPosition) -> Unit,
+    showRunWalkOverlay: Boolean = false,
+    ridePersona: RidePersona = RidePersona.AUTO,
+    pathMatchingEnabled: Boolean = false,
+    authoritativeTotalDistanceMeters: Double? = null,
+    rideStartMillis: Long = 0L,
+    onSelectScrubIndex: ((Int) -> Unit)? = null,
 ) {
     val cameraState = rememberCameraPositionState {
         position = initialCameraPosition
     }
     var mapType by remember { mutableStateOf(initialMapType) }
     var isTrafficEnabled by remember { mutableStateOf(initialTrafficEnabled) }
+    var activePassCluster by remember { mutableStateOf<RouteMarkerCluster?>(null) }
+    val density = LocalDensity.current.density
+    val isZoomedIn by remember(cameraState, showRunWalkOverlay) {
+        derivedStateOf { showRunWalkOverlay && cameraState.position.zoom >= 15.0f }
+    }
+    val runStrokeWidth = remember(ridePersona, isZoomedIn, density, showRunWalkOverlay) {
+        RunWalkRouteOverlay.strokeWidthPx(
+            if (showRunWalkOverlay) ridePersona else RidePersona.CAR_DRIVE,
+            isZoomedIn,
+            density,
+        )
+    }
+    val distanceClusters = remember(points, imperial, showRunWalkOverlay, isZoomedIn, authoritativeTotalDistanceMeters) {
+        if (!showRunWalkOverlay) {
+            emptyList()
+        } else {
+            val markers = RunWalkRouteOverlay.buildDistanceMarkers(
+                RunWalkRouteOverlay.fromEntities(points),
+                imperial = imperial,
+                authoritativeTotalDistanceMeters = authoritativeTotalDistanceMeters,
+            )
+            RunWalkRouteOverlay.clusterMarkers(markers, overviewScale = !isZoomedIn)
+        }
+    }
 
     Dialog(
         onDismissRequest = { onDismissWithCamera(cameraState.position) },
@@ -748,16 +793,64 @@ internal fun ExpandedRideMapDialog(
             ) {
                 renderPlan.solidRuns.forEach { run ->
                     if (run.size >= 2) {
+                        val runLatLngs = remember(run, showRunWalkOverlay, ridePersona, pathMatchingEnabled) {
+                            val displayRun = if (showRunWalkOverlay) {
+                                val dejittered = RunWalkRouteOverlay.dejitterDisplayCoordinates(run)
+                                RunWalkRouteOverlay.resolveDisplayPath(dejittered, ridePersona, pathMatchingEnabled)
+                            } else {
+                                run
+                            }
+                            displayRun.map { LatLng(it.latitude, it.longitude) }
+                        }
                         Polyline(
-                            points = run.map { LatLng(it.latitude, it.longitude) },
+                            points = runLatLngs,
                             color = TrackMeBlueDark,
-                            width = 10f,
+                            width = runStrokeWidth,
+                        )
+                    }
+                }
+                distanceClusters.forEach { cluster ->
+                    val markerPos = remember(cluster.latitude, cluster.longitude) {
+                        LatLng(cluster.latitude, cluster.longitude)
+                    }
+                    val selectedMarker = remember(cluster, scrubIndex) {
+                        scrubIndex?.let { idx -> cluster.markers.firstOrNull { it.rawIndex == idx } }
+                    }
+                    val isSelectedCluster = selectedMarker != null
+                    val shieldIcon = remember(cluster.label, isSelectedCluster, density) {
+                        createDistanceShieldBitmap(cluster.label, highlighted = isSelectedCluster, density = density)
+                    }
+                    val selectedBearing = selectedMarker?.bearingDegrees
+                    Marker(
+                        state = remember(markerPos) { MarkerState(position = markerPos) },
+                        title = cluster.label,
+                        snippet = selectedBearing?.let { formatBearingDegrees(it) },
+                        icon = shieldIcon,
+                        anchor = Offset(0.5f, 0.5f),
+                        onClick = {
+                            if (cluster.isMultiPass) {
+                                activePassCluster = cluster
+                            } else {
+                                onSelectScrubIndex?.invoke(cluster.markers.first().rawIndex.coerceIn(points.indices))
+                            }
+                            true
+                        },
+                    )
+                    if (selectedBearing != null) {
+                        val arrowIcon = remember(density) { createDirectionArrowBitmap(density) }
+                        Marker(
+                            state = remember(markerPos) { MarkerState(position = markerPos) },
+                            icon = arrowIcon,
+                            rotation = selectedBearing.toFloat(),
+                            flat = true,
+                            anchor = Offset(0.5f, 1.55f),
                         )
                     }
                 }
                 renderPlan.dottedJoins.forEach { join ->
+                    val joinLatLngs = remember(join) { join.map { LatLng(it.latitude, it.longitude) } }
                     Polyline(
-                        points = join.map { LatLng(it.latitude, it.longitude) },
+                        points = joinLatLngs,
                         color = TrackMeBlueDark.copy(alpha = 0.55f),
                         width = 8f,
                         pattern = listOf(Dot(), Gap(14f)),
@@ -829,6 +922,18 @@ internal fun ExpandedRideMapDialog(
                 leadingIcon = { Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
             )
+            if (activePassCluster != null) {
+                RoutePassPickerDialog(
+                    cluster = activePassCluster!!,
+                    rideStartMillis = rideStartMillis,
+                    imperial = imperial,
+                    strings = strings,
+                    onSelectRawIndex = { selectedIdx ->
+                        onSelectScrubIndex?.invoke(selectedIdx.coerceIn(points.indices))
+                    },
+                    onDismiss = { activePassCluster = null },
+                )
+            }
         }
     }
 }
@@ -843,4 +948,139 @@ internal fun formatInspectionDuration(durationMillis: Long): String {
     } else {
         String.format("%02d:%02d", minutes, seconds)
     }
+}
+
+/** TASK-420 (R2): crisp upright white numeral on contrasting route shield sized in dp. */
+internal fun createDistanceShieldBitmap(
+    label: String,
+    highlighted: Boolean = false,
+    density: Float = 2f,
+): BitmapDescriptor? = try {
+    val d = density.coerceAtLeast(1f)
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 12f * d
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    val textW = textPaint.measureText(label)
+    val padH = 7f * d
+    val height = (24f * d).toInt().coerceAtLeast(24)
+    val width = (textW + padH * 2f).toInt().coerceAtLeast(height)
+    val strokeW = 1.5f * d
+    val inset = strokeW * 0.75f
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val rect = RectF(inset, inset, width - inset, height - inset)
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (highlighted) android.graphics.Color.parseColor("#0891B2") else android.graphics.Color.parseColor("#0F172A")
+        style = Paint.Style.FILL
+    }
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = strokeW
+    }
+    canvas.drawRoundRect(rect, height / 2f, height / 2f, fillPaint)
+    canvas.drawRoundRect(rect, height / 2f, height / 2f, borderPaint)
+    val baseline = height / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(label, width / 2f, baseline, textPaint)
+    BitmapDescriptorFactory.fromBitmap(bitmap)
+} catch (_: Exception) {
+    null
+}
+
+/** TASK-420 (R2): directional chevron rotated to the selected pass's `bearingDegrees`. */
+internal fun createDirectionArrowBitmap(density: Float = 2f): BitmapDescriptor? = try {
+    val d = density.coerceAtLeast(1f)
+    val size = (18f * d).toInt().coerceAtLeast(18)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val path = android.graphics.Path().apply {
+        moveTo(size / 2f, size * 0.1f)
+        lineTo(size * 0.85f, size * 0.85f)
+        lineTo(size / 2f, size * 0.65f)
+        lineTo(size * 0.15f, size * 0.85f)
+        close()
+    }
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#0891B2")
+        style = Paint.Style.FILL
+    }
+    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 1.25f * d
+    }
+    canvas.drawPath(path, fill)
+    canvas.drawPath(path, stroke)
+    BitmapDescriptorFactory.fromBitmap(bitmap)
+} catch (_: Exception) {
+    null
+}
+
+internal fun formatBearingDegrees(bearingDegrees: Double): String {
+    val normalized = (((bearingDegrees % 360.0) + 360.0) % 360.0).toInt()
+    return "$normalized°"
+}
+
+/** TASK-420 (R2): time-ordered Pass Picker opened when tapping a colliding cluster like `"2 · 5"`. */
+@Composable
+internal fun RoutePassPickerDialog(
+    cluster: RouteMarkerCluster,
+    rideStartMillis: Long,
+    imperial: Boolean,
+    strings: AppStrings,
+    onSelectRawIndex: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val unitLabel = UnitFormatter.distanceUnitLabel(imperial)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.routePassesTitle) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                cluster.markers.forEach { marker ->
+                    val elapsed = (marker.timestampMillis - rideStartMillis).coerceAtLeast(0L)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectRawIndex(marker.rawIndex)
+                                onDismiss()
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${marker.unitNumber} $unitLabel · ${formatBearingDegrees(marker.bearingDegrees)}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${strings.elapsedTimeLabel} ${formatInspectionDuration(elapsed)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
+            }
+        },
+    )
 }

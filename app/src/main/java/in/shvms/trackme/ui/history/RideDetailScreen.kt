@@ -1,6 +1,8 @@
 package `in`.shvms.trackme.ui.history
 import `in`.shvms.trackme.domain.processor.RouteRenderPlan
 import `in`.shvms.trackme.data.remote.FeatureFlag
+import `in`.shvms.trackme.domain.route.RouteMarkerCluster
+import `in`.shvms.trackme.domain.route.RunWalkRouteOverlay
 import `in`.shvms.trackme.domain.stats.RideChartReadModel
 import `in`.shvms.trackme.domain.stats.RideChartViewport
 import `in`.shvms.trackme.TrackMeApp
@@ -455,6 +457,9 @@ fun RideDetailScreen(
                 ?.collectAsState(initial = appContext.featureFlagsManager.flags.value)
                 ?: remember { mutableStateOf(emptyMap()) }
             val rideInspectionEnabled = flagsMap[FeatureFlag.RX_RIDE_INSPECTION] == true
+            val routeMarkersEnabled = flagsMap[FeatureFlag.RX_ROUTE_MARKERS] == true
+            val pathMatchingEnabled = flagsMap[FeatureFlag.RX_PATH_MATCHING] == true
+            var activePassCluster by remember { mutableStateOf<RouteMarkerCluster?>(null) }
             var chartViewport by remember(rideId) { mutableStateOf(RideChartViewport.FULL) }
             var showAutoPauses by rememberSaveable(rideId) { mutableStateOf(true) }
             var expandedChart by remember { mutableStateOf(false) }
@@ -635,18 +640,91 @@ fun RideDetailScreen(
                             val renderPlan = remember(points, ridePersona) {
                                 RouteRenderPlan.build(points, ridePersona)
                             }
+                            val density = LocalDensity.current.density
+                            val showRunWalkOverlay = routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)
+                            val isZoomedIn by remember(cameraPositionState, showRunWalkOverlay) {
+                                derivedStateOf { showRunWalkOverlay && cameraPositionState.position.zoom >= 15.0f }
+                            }
+                            val runStrokeWidth = remember(ridePersona, isZoomedIn, density, showRunWalkOverlay) {
+                                RunWalkRouteOverlay.strokeWidthPx(
+                                    if (showRunWalkOverlay) ridePersona else RidePersona.CAR_DRIVE,
+                                    isZoomedIn,
+                                    density,
+                                )
+                            }
+                            val authoritativeTotalDist = ride.postRideCalculation?.distance
+                            val distanceClusters = remember(points, imperial, showRunWalkOverlay, isZoomedIn, authoritativeTotalDist) {
+                                if (!showRunWalkOverlay) {
+                                    emptyList()
+                                } else {
+                                    val markers = RunWalkRouteOverlay.buildDistanceMarkers(
+                                        RunWalkRouteOverlay.fromEntities(points),
+                                        imperial = imperial,
+                                        authoritativeTotalDistanceMeters = authoritativeTotalDist,
+                                    )
+                                    RunWalkRouteOverlay.clusterMarkers(markers, overviewScale = !isZoomedIn)
+                                }
+                            }
                             renderPlan.solidRuns.forEach { run ->
                                 if (run.size >= 2) {
+                                    val runLatLngs = remember(run, showRunWalkOverlay, ridePersona, pathMatchingEnabled) {
+                                        val displayRun = if (showRunWalkOverlay) {
+                                            val dejittered = RunWalkRouteOverlay.dejitterDisplayCoordinates(run)
+                                            RunWalkRouteOverlay.resolveDisplayPath(dejittered, ridePersona, pathMatchingEnabled)
+                                        } else {
+                                            run
+                                        }
+                                        displayRun.map { LatLng(it.latitude, it.longitude) }
+                                    }
                                     Polyline(
-                                        points = run.map { LatLng(it.latitude, it.longitude) },
+                                        points = runLatLngs,
                                         color = TrackMeBlueDark,
-                                        width = 10f
+                                        width = runStrokeWidth
+                                    )
+                                }
+                            }
+                            distanceClusters.forEach { cluster ->
+                                val markerPos = remember(cluster.latitude, cluster.longitude) {
+                                    LatLng(cluster.latitude, cluster.longitude)
+                                }
+                                val selectedMarker = remember(cluster, scrubIndex) {
+                                    scrubIndex?.let { idx -> cluster.markers.firstOrNull { it.rawIndex == idx } }
+                                }
+                                val isSelectedCluster = selectedMarker != null
+                                val shieldIcon = remember(cluster.label, isSelectedCluster, density) {
+                                    createDistanceShieldBitmap(cluster.label, highlighted = isSelectedCluster, density = density)
+                                }
+                                val selectedBearing = selectedMarker?.bearingDegrees
+                                Marker(
+                                    state = remember(markerPos) { MarkerState(position = markerPos) },
+                                    title = cluster.label,
+                                    snippet = selectedBearing?.let { formatBearingDegrees(it) },
+                                    icon = shieldIcon,
+                                    anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                                    onClick = {
+                                        if (cluster.isMultiPass) {
+                                            activePassCluster = cluster
+                                        } else {
+                                            scrubIndex = cluster.markers.first().rawIndex.coerceIn(points.indices)
+                                        }
+                                        true
+                                    },
+                                )
+                                if (selectedBearing != null) {
+                                    val arrowIcon = remember(density) { createDirectionArrowBitmap(density) }
+                                    Marker(
+                                        state = remember(markerPos) { MarkerState(position = markerPos) },
+                                        icon = arrowIcon,
+                                        rotation = selectedBearing.toFloat(),
+                                        flat = true,
+                                        anchor = androidx.compose.ui.geometry.Offset(0.5f, 1.55f),
                                     )
                                 }
                             }
                             renderPlan.dottedJoins.forEach { join ->
+                                val joinLatLngs = remember(join) { join.map { LatLng(it.latitude, it.longitude) } }
                                 Polyline(
-                                    points = join.map { LatLng(it.latitude, it.longitude) },
+                                    points = joinLatLngs,
                                     color = TrackMeBlueDark.copy(alpha = 0.55f),
                                     width = 8f,
                                     pattern = listOf(Dot(), Gap(14f)),
@@ -724,6 +802,19 @@ fun RideDetailScreen(
                             }
                         }
 
+                        if (activePassCluster != null) {
+                            RoutePassPickerDialog(
+                                cluster = activePassCluster!!,
+                                rideStartMillis = ride.startTime,
+                                imperial = imperial,
+                                strings = strings,
+                                onSelectRawIndex = { selectedIdx ->
+                                    scrubIndex = selectedIdx.coerceIn(points.indices)
+                                },
+                                onDismiss = { activePassCluster = null },
+                            )
+                        }
+
                         if (expandedMap && rideInspectionEnabled) {
                             val expandedRenderPlan = remember(points, ridePersona) {
                                 RouteRenderPlan.build(points, ridePersona)
@@ -753,6 +844,12 @@ fun RideDetailScreen(
                                     expandedMap = false
                                     cameraPositionState.moveSafely { CameraUpdateFactory.newCameraPosition(returnedCamera) }
                                 },
+                                showRunWalkOverlay = routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona),
+                                ridePersona = ridePersona,
+                                pathMatchingEnabled = pathMatchingEnabled,
+                                authoritativeTotalDistanceMeters = ride.postRideCalculation?.distance,
+                                rideStartMillis = ride.startTime,
+                                onSelectScrubIndex = { scrubIndex = it },
                             )
                         }
                     } else {
