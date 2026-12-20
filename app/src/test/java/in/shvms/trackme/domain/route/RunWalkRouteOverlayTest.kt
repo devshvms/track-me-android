@@ -40,8 +40,9 @@ class RunWalkRouteOverlayTest {
             val runOverview = RunWalkRouteOverlay.strokeWidthPx(RidePersona.RUN, isZoomedIn = false, density = density)
             val runZoomed = RunWalkRouteOverlay.strokeWidthPx(RidePersona.RUN, isZoomedIn = true, density = density)
             val car = RunWalkRouteOverlay.strokeWidthPx(RidePersona.CAR_DRIVE, isZoomedIn = true, density = density)
-            assertTrue("run overview ($runOverview) must be thinner than car ($car) at $density", runOverview < car)
-            assertTrue("run zoomed ($runZoomed) must be thinner than car ($car) at $density", runZoomed < car)
+            assertEquals(10f, car, 0.001f)
+            assertTrue("run overview ($runOverview) must be thinner than shipped 10px at $density", runOverview < 10f)
+            assertTrue("run zoomed ($runZoomed) must be thinner than shipped 10px at $density", runZoomed < 10f)
         }
     }
 

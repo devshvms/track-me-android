@@ -824,7 +824,7 @@ internal fun ExpandedRideMapDialog(
                     Marker(
                         state = remember(markerPos) { MarkerState(position = markerPos) },
                         title = cluster.label,
-                        snippet = selectedBearing?.let { "${cardinalDirection(it)} (${it.toInt()}°)" },
+                        snippet = selectedBearing?.let { formatBearingDegrees(it) },
                         icon = shieldIcon,
                         anchor = Offset(0.5f, 0.5f),
                         onClick = {
@@ -1019,11 +1019,9 @@ internal fun createDirectionArrowBitmap(density: Float = 2f): BitmapDescriptor? 
     null
 }
 
-internal fun cardinalDirection(bearingDegrees: Double): String {
-    val dirs = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
-    val normalized = ((bearingDegrees % 360.0) + 360.0) % 360.0
-    val idx = ((normalized + 22.5) / 45.0).toInt() % dirs.size
-    return dirs[idx]
+internal fun formatBearingDegrees(bearingDegrees: Double): String {
+    val normalized = (((bearingDegrees % 360.0) + 360.0) % 360.0).toInt()
+    return "$normalized°"
 }
 
 /** TASK-420 (R2): time-ordered Pass Picker opened when tapping a colliding cluster like `"2 · 5"`. */
@@ -1065,7 +1063,7 @@ internal fun RoutePassPickerDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "${marker.unitNumber} $unitLabel · ${cardinalDirection(marker.bearingDegrees)}",
+                                text = "${marker.unitNumber} $unitLabel · ${formatBearingDegrees(marker.bearingDegrees)}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )

@@ -698,7 +698,7 @@ fun RideDetailScreen(
                                 Marker(
                                     state = remember(markerPos) { MarkerState(position = markerPos) },
                                     title = cluster.label,
-                                    snippet = selectedBearing?.let { "${cardinalDirection(it)} (${it.toInt()}°)" },
+                                    snippet = selectedBearing?.let { formatBearingDegrees(it) },
                                     icon = shieldIcon,
                                     anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
                                     onClick = {

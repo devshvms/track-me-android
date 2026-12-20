@@ -79,19 +79,14 @@ internal object RunWalkRouteOverlay {
 
     /**
      * R1: density-aware stroke width in pixels for GoogleMap Polyline.
-     * Both Run/Walk and wheeled widths are defined in dp so Run/Walk stays strictly thinner
-     * across every screen density (2.0, 2.625, 3.0, 3.5+).
+     * Non-Run/Walk rides keep the shipped `10f` px line unchanged; Run/Walk stays strictly
+     * thinner (`< 10f` px) across every tested screen density (2.0, 2.625, 3.0, 3.5+).
      */
     fun strokeWidthPx(persona: RidePersona, isZoomedIn: Boolean, density: Float): Float {
         val safeDensity = density.coerceAtLeast(1f)
-        val dp = if (!isEligible(persona)) {
-            5.0f
-        } else if (isZoomedIn) {
-            3.6f
-        } else {
-            2.6f
-        }
-        return dp * safeDensity
+        if (!isEligible(persona)) return 10f
+        val dp = if (isZoomedIn) 2.8f else 2.2f
+        return (dp * safeDensity).coerceIn(4f, 9.0f)
     }
 
     /**
