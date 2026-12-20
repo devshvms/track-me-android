@@ -742,6 +742,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val zoomOutLabel: String = s("zoomOutLabel", "Zoom out")
     val movingTimeAxis: String = s("movingTimeAxis", "Moving time")
     val elapsedTimeLabel: String = s("elapsedTimeLabel", "Elapsed")
+    val routePassesTitle: String = s("routePassesTitle", "Select pass")
     val guest: String = s("guest", "Guest")
     val rideHistoryLocalOnly: String = s("rideHistoryLocalOnly", "Ride history is saved locally only.")
     val signInWithGoogle: String = s("signInWithGoogle", "Sign in with Google")
@@ -2053,6 +2054,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "zoomOutLabel" to "Alejar",
             "movingTimeAxis" to "Tiempo en movimiento",
             "elapsedTimeLabel" to "Transcurrido",
+            "routePassesTitle" to "Seleccionar paso",
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
@@ -2957,6 +2959,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "zoomOutLabel" to "Zoom arrière",
             "movingTimeAxis" to "Temps en mouvement",
             "elapsedTimeLabel" to "Écoulé",
+            "routePassesTitle" to "Choisir le passage",
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
@@ -3861,6 +3864,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "zoomOutLabel" to "Verkleinern",
             "movingTimeAxis" to "Bewegungszeit",
             "elapsedTimeLabel" to "Verstrichen",
+            "routePassesTitle" to "Durchgang wählen",
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
@@ -4765,6 +4769,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "zoomOutLabel" to "ज़ूम आउट",
             "movingTimeAxis" to "गति समय",
             "elapsedTimeLabel" to "बीता समय",
+            "routePassesTitle" to "पास चुनें",
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
@@ -5669,6 +5674,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "zoomOutLabel" to "縮小",
             "movingTimeAxis" to "移動時間",
             "elapsedTimeLabel" to "経過",
+            "routePassesTitle" to "通過を選択",
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
@@ -6573,4 +6579,5 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "zoomOutLabel" to "缩小",
             "movingTimeAxis" to "移动时间",
             "elapsedTimeLabel" to "经过",
+            "routePassesTitle" to "选择分段",
         ))

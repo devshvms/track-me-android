@@ -88,6 +88,17 @@ import `in`.shvms.trackme.domain.live.LiveShareInterval
 import `in`.shvms.trackme.domain.live.LiveShareIntervals
 import `in`.shvms.trackme.domain.UnitFormatter
 import `in`.shvms.trackme.domain.processor.RouteRenderPlan
+import `in`.shvms.trackme.domain.route.RouteMarkerCluster
+import `in`.shvms.trackme.domain.route.RunWalkRouteOverlay
+import `in`.shvms.trackme.domain.model.RidePersona
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import `in`.shvms.trackme.domain.stats.RideChartPauseInterval
 import `in`.shvms.trackme.domain.stats.RideChartReadModel
 import `in`.shvms.trackme.domain.stats.RideChartViewport
@@ -765,4 +776,93 @@ internal fun formatInspectionDuration(durationMillis: Long): String {
     } else {
         String.format("%02d:%02d", minutes, seconds)
     }
+}
+
+/** TASK-420 (R2): crisp upright white numeral on contrasting route shield for completed km/mi. */
+internal fun createDistanceShieldBitmap(label: String, highlighted: Boolean = false): BitmapDescriptor? = try {
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 24f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    val textW = textPaint.measureText(label)
+    val padH = 14f
+    val height = 40
+    val width = (textW + padH * 2f).toInt().coerceAtLeast(40)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val rect = RectF(2f, 2f, width - 2f, height - 2f)
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (highlighted) android.graphics.Color.parseColor("#0891B2") else android.graphics.Color.parseColor("#0F172A")
+        style = Paint.Style.FILL
+    }
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+    canvas.drawRoundRect(rect, height / 2f, height / 2f, fillPaint)
+    canvas.drawRoundRect(rect, height / 2f, height / 2f, borderPaint)
+    val baseline = height / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(label, width / 2f, baseline, textPaint)
+    BitmapDescriptorFactory.fromBitmap(bitmap)
+} catch (_: Exception) {
+    null
+}
+
+/** TASK-420 (R2): time-ordered Pass Picker opened when tapping a colliding cluster like `"2 · 5"`. */
+@Composable
+internal fun RoutePassPickerDialog(
+    cluster: RouteMarkerCluster,
+    rideStartMillis: Long,
+    imperial: Boolean,
+    strings: AppStrings,
+    onSelectRawIndex: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val unitLabel = UnitFormatter.distanceUnitLabel(imperial)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.routePassesTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                cluster.markers.forEach { marker ->
+                    val elapsed = (marker.timestampMillis - rideStartMillis).coerceAtLeast(0L)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectRawIndex(marker.rawIndex)
+                                onDismiss()
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${marker.unitNumber} $unitLabel",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${strings.elapsedTimeLabel} ${formatInspectionDuration(elapsed)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
+            }
+        },
+    )
 }
