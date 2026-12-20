@@ -1,0 +1,846 @@
+package `in`.shvms.trackme.ui.history
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.model.BitmapDescriptor
+import com.google.android.gms.maps.model.CameraPosition
+import com.google.android.gms.maps.model.Dot
+import com.google.android.gms.maps.model.Gap
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
+import com.google.android.gms.maps.model.MapStyleOptions
+import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapProperties
+import com.google.maps.android.compose.MapType
+import com.google.maps.android.compose.MapUiSettings
+import com.google.maps.android.compose.Marker
+import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.Polyline
+import com.google.maps.android.compose.rememberCameraPositionState
+import `in`.shvms.trackme.data.local.entity.GPSPointEntity
+import `in`.shvms.trackme.data.local.entity.presentationLatitude
+import `in`.shvms.trackme.data.local.entity.presentationLongitude
+import `in`.shvms.trackme.domain.live.LiveShareInterval
+import `in`.shvms.trackme.domain.live.LiveShareIntervals
+import `in`.shvms.trackme.domain.UnitFormatter
+import `in`.shvms.trackme.domain.processor.RouteRenderPlan
+import `in`.shvms.trackme.domain.stats.RideChartPauseInterval
+import `in`.shvms.trackme.domain.stats.RideChartReadModel
+import `in`.shvms.trackme.domain.stats.RideChartViewport
+import `in`.shvms.trackme.domain.stats.RidePauseKind
+import `in`.shvms.trackme.theme.ChartAltitude
+import `in`.shvms.trackme.theme.ChartSpeed
+import `in`.shvms.trackme.theme.TrackMeBlueDark
+import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
+import `in`.shvms.trackme.ui.components.moveSafely
+import `in`.shvms.trackme.ui.home.components.MapLayerHorizontalDrawerButton
+import `in`.shvms.trackme.ui.localization.AppStrings
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+private val AutoPauseStripColor = Color(0xFF64748B)
+private val ManualPauseColor = Color(0xFFF59E0B)
+private val UnknownPauseColor = Color(0xFF94A3B8)
+
+internal fun pauseIntervalLabel(kind: RidePauseKind, strings: AppStrings): String = when (kind) {
+    RidePauseKind.AUTO -> strings.autoPauseLabel
+    RidePauseKind.MANUAL -> strings.manualPauseLabel
+    RidePauseKind.UNKNOWN -> strings.unknownPauseLabel
+    RidePauseKind.NONE -> ""
+}
+
+@Composable
+internal fun RideChartControlsBar(
+    viewport: RideChartViewport,
+    showAutoPauses: Boolean,
+    hasAutoPauses: Boolean,
+    onToggleAutoPauses: () -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onReset: () -> Unit,
+    onExpand: (() -> Unit)?,
+    strings: AppStrings,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (hasAutoPauses) {
+            FilterChip(
+                selected = showAutoPauses,
+                onClick = onToggleAutoPauses,
+                label = {
+                    Text(
+                        text = strings.showAutoPauses,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(
+            onClick = onZoomOut,
+            enabled = viewport.isZoomed,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(Icons.Default.Remove, contentDescription = strings.zoomOutLabel)
+        }
+        IconButton(
+            onClick = onZoomIn,
+            enabled = viewport.span > RideChartViewport.MIN_SPAN + 0.001f,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(Icons.Default.Add, contentDescription = strings.zoomInLabel)
+        }
+        if (viewport.isZoomed) {
+            TextButton(onClick = onReset) {
+                Text(
+                    text = strings.fullRide,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+        if (onExpand != null) {
+            IconButton(
+                onClick = onExpand,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(Icons.Default.Fullscreen, contentDescription = strings.expandChart)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RideInspectorSummaryRow(
+    readModel: RideChartReadModel,
+    scrubIndex: Int,
+    distanceText: String,
+    isLiveWindow: Boolean,
+    showAutoPauses: Boolean,
+    strings: AppStrings,
+    modifier: Modifier = Modifier,
+    onFocusPause: ((RideChartPauseInterval) -> Unit)? = null,
+) {
+    val clamped = scrubIndex.coerceIn(0, (readModel.samples.size - 1).coerceAtLeast(0))
+    val elapsedMs = readModel.elapsedMillisForRawIndex(clamped)
+    val movingMs = readModel.movingMillisForRawIndex(clamped)
+    val pause = readModel.pauseIntervalContaining(clamped)?.takeIf {
+        it.kind != RidePauseKind.AUTO || showAutoPauses
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "${strings.elapsedTimeLabel}: ${formatInspectionDuration(elapsedMs)}  ·  ${strings.movingTimeAxis}: ${formatInspectionDuration(movingMs)}  ·  $distanceText",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (pause != null || isLiveWindow) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (pause != null) {
+                    val chipColor = when (pause.kind) {
+                        RidePauseKind.MANUAL -> ManualPauseColor
+                        RidePauseKind.AUTO -> AutoPauseStripColor
+                        RidePauseKind.UNKNOWN -> UnknownPauseColor
+                        RidePauseKind.NONE -> AutoPauseStripColor
+                    }
+                    val label = if (pause.elapsedDurationMillis > 0L) {
+                        "${pauseIntervalLabel(pause.kind, strings)} · ${formatInspectionDuration(pause.elapsedDurationMillis)}"
+                    } else {
+                        pauseIntervalLabel(pause.kind, strings)
+                    }
+                    Surface(
+                        color = chipColor.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(50),
+                        modifier = if (onFocusPause != null) {
+                            Modifier.clickable { onFocusPause(pause) }
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = chipColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                if (isLiveWindow) {
+                    Surface(
+                        color = Color(0xFF06B6D4).copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Text(
+                            text = strings.liveChartScrubLive,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF0891B2),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Plot-width-bounded chart backed by [RideChartReadModel].
+ * Renders at most [RideChartReadModel.MAX_PLOT_BUCKETS] segments regardless of trace duration
+ * (keeping 1h / 8h 1 Hz traces smooth), draws strict 3-way pause strips, labels moving time on
+ * the horizontal axis, and preserves exact raw sample selection across zoom and expand.
+ */
+@Composable
+internal fun RideBoundedInspectionChart(
+    points: List<GPSPointEntity>,
+    readModel: RideChartReadModel,
+    viewport: RideChartViewport,
+    onViewportChange: ((RideChartViewport) -> Unit)? = null,
+    showAutoPauses: Boolean,
+    usesPace: Boolean,
+    minSpeed: Float,
+    maxSpeed: Float,
+    minAlt: Float,
+    maxAlt: Float,
+    speedColor: Color,
+    altColor: Color,
+    scrubIndex: Int,
+    onScrub: (Int) -> Unit,
+    imperial: Boolean,
+    liveShareIntervals: List<LiveShareInterval>,
+    strings: AppStrings,
+    modifier: Modifier = Modifier,
+) {
+    if (!readModel.isPlottable || readModel.samples.isEmpty() || points.isEmpty()) return
+
+    val speedRange = if (maxSpeed == minSpeed) 1f else (maxSpeed - minSpeed)
+    val altRange = if (maxAlt == minAlt) 1f else (maxAlt - minAlt)
+    val scrubLineColor = MaterialTheme.colorScheme.onSurface
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelSmall.copy(
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = FontWeight.Bold,
+    )
+    val axisStyle = MaterialTheme.typography.labelSmall.copy(
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    val (domainLo, domainHi) = remember(readModel, viewport) { readModel.domainFor(viewport) }
+    val domainSpan = (domainHi - domainLo).coerceAtLeast(1f)
+    val visiblePauses = remember(readModel, showAutoPauses) {
+        readModel.visiblePauseIntervals(showAutoPauses)
+    }
+
+    val startMoving = remember(readModel, domainLo) {
+        readModel.movingMillisForRawIndex(readModel.nearestRawIndexForVisualX(domainLo))
+    }
+    val endMoving = remember(readModel, domainHi) {
+        readModel.movingMillisForRawIndex(readModel.nearestRawIndexForVisualX(domainHi))
+    }
+
+    val currentViewportState = rememberUpdatedState(viewport)
+    val currentDomainLoState = rememberUpdatedState(domainLo)
+    val currentDomainHiState = rememberUpdatedState(domainHi)
+    val currentVisiblePausesState = rememberUpdatedState(visiblePauses)
+    val currentPointsState = rememberUpdatedState(points)
+    val currentOnScrubState = rememberUpdatedState(onScrub)
+    val currentOnViewportChangeState = rememberUpdatedState(onViewportChange)
+    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
+    var lastTapX by remember { mutableStateOf(0f) }
+
+    val modelMaxIndex = (readModel.samples.size - 1).coerceAtLeast(0)
+    val safeScrubForSemantics = scrubIndex.coerceIn(0, modelMaxIndex)
+
+    Column(modifier = modifier) {
+        Card(
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .semantics {
+                    val activePause = readModel.pauseIntervalContaining(safeScrubForSemantics)
+                        ?.takeIf { it.kind != RidePauseKind.AUTO || showAutoPauses }
+                    val pauseDesc = activePause?.let {
+                        ", ${pauseIntervalLabel(it.kind, strings)} ${formatInspectionDuration(it.elapsedDurationMillis)}"
+                    } ?: ""
+                    contentDescription = buildChartAccessibilityDescription(points, imperial) + pauseDesc
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = safeScrubForSemantics.toFloat(),
+                        range = 0f..modelMaxIndex.toFloat(),
+                        steps = (readModel.samples.size - 2).coerceAtLeast(0),
+                    )
+                    stateDescription = "${strings.elapsedTimeLabel} ${formatInspectionDuration(readModel.elapsedMillisForRawIndex(safeScrubForSemantics))}" + pauseDesc
+                    setProgress { value ->
+                        onScrub(value.toInt().coerceIn(0, points.lastIndex))
+                        true
+                    }
+                },
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val plotWidthPx = constraints.maxWidth.coerceAtLeast(RideChartReadModel.MIN_PLOT_BUCKETS)
+                val buckets = remember(readModel, viewport, plotWidthPx) {
+                    readModel.buildBuckets(viewport, plotWidthPx)
+                }
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(readModel) {
+                            awaitEachGesture {
+                                val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                var localViewport = currentViewportState.value
+                                var multiTouchUsed = false
+                                var horizontalDragLocked = false
+                                var verticalDragYielded = false
+                                val touchSlop = viewConfiguration.touchSlop.coerceAtLeast(6f)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    val vpCallback = currentOnViewportChangeState.value
+                                    if (pressedCount >= 2 && vpCallback != null) {
+                                        multiTouchUsed = true
+                                        val zoom = event.calculateZoom()
+                                        val pan = event.calculatePan()
+                                        val w = size.width.coerceAtLeast(1).toFloat()
+                                        val nextSpan = (localViewport.span / zoom.coerceAtLeast(0.5f))
+                                            .coerceIn(RideChartViewport.MIN_SPAN, 1f)
+                                        val deltaFrac = -(pan.x / w) * localViewport.span
+                                        localViewport = if (zoom != 1f) {
+                                            val mid = (localViewport.startFraction + localViewport.endFraction) * 0.5f
+                                            val lo = (mid - nextSpan * 0.5f + deltaFrac).coerceIn(0f, 1f - nextSpan)
+                                            RideChartViewport(lo, lo + nextSpan)
+                                        } else {
+                                            localViewport.panBy(deltaFrac)
+                                        }
+                                        vpCallback(localViewport)
+                                        event.changes.forEach { it.consume() }
+                                    } else if (!multiTouchUsed && !verticalDragYielded && pressedCount == 1) {
+                                        val change = event.changes.first()
+                                        val dx = change.position.x - firstDown.position.x
+                                        val dy = change.position.y - firstDown.position.y
+                                        if (!horizontalDragLocked && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                                            if (abs(dx) > abs(dy)) {
+                                                horizontalDragLocked = true
+                                            } else {
+                                                verticalDragYielded = true
+                                            }
+                                        }
+                                        if (horizontalDragLocked) {
+                                            val lo = currentDomainLoState.value
+                                            val hi = currentDomainHiState.value
+                                            val span = (hi - lo).coerceAtLeast(1f)
+                                            val maxPtsIdx = (currentPointsState.value.size - 1).coerceAtLeast(0)
+                                            val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                            val targetX = lo + frac * span
+                                            currentOnScrubState.value(
+                                                readModel.nearestRawIndexForVisualX(targetX).coerceIn(0, maxPtsIdx)
+                                            )
+                                            change.consume()
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+
+                                if (!multiTouchUsed && !horizontalDragLocked && !verticalDragYielded) {
+                                    val lo = currentDomainLoState.value
+                                    val hi = currentDomainHiState.value
+                                    val span = (hi - lo).coerceAtLeast(1f)
+                                    val maxPtsIdx = (currentPointsState.value.size - 1).coerceAtLeast(0)
+                                    val frac = (firstDown.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    val targetX = lo + frac * span
+                                    val hitPause = currentVisiblePausesState.value.firstOrNull { p ->
+                                        targetX in p.startVisualX..max(p.endVisualX, p.startVisualX + span * 0.02f)
+                                    }
+                                    val nowMs = firstDown.uptimeMillis
+                                    val isDoubleTap = (nowMs - lastTapTimeMs) in 1L..320L && abs(firstDown.position.x - lastTapX) < 36f
+                                    lastTapTimeMs = nowMs
+                                    lastTapX = firstDown.position.x
+                                    val vpCallback = currentOnViewportChangeState.value
+                                    if (isDoubleTap && vpCallback != null && readModel.maxVisualX > 0f) {
+                                        if (hitPause != null) {
+                                            val pad = (hitPause.endVisualX - hitPause.startVisualX).coerceAtLeast(readModel.maxVisualX * 0.01f) * 0.5f
+                                            vpCallback(
+                                                currentViewportState.value.focusInterval(
+                                                    start = (hitPause.startVisualX - pad) / readModel.maxVisualX,
+                                                    end = (hitPause.endVisualX + pad) / readModel.maxVisualX,
+                                                )
+                                            )
+                                        } else {
+                                            val half = (currentViewportState.value.span * 0.25f).coerceAtLeast(RideChartViewport.MIN_SPAN * 0.5f)
+                                            val centerFrac = targetX / readModel.maxVisualX
+                                            vpCallback(currentViewportState.value.focusInterval(centerFrac - half, centerFrac + half))
+                                        }
+                                    }
+                                    if (hitPause != null) {
+                                        currentOnScrubState.value(hitPause.startRawIndex.coerceIn(0, maxPtsIdx))
+                                    } else {
+                                        currentOnScrubState.value(readModel.nearestRawIndexForVisualX(targetX).coerceIn(0, maxPtsIdx))
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    val width = size.width
+                    val height = size.height
+                    val topPadding = 32f
+                    val bottomPadding = 16f
+                    val usableHeight = (height - topPadding - bottomPadding).coerceAtLeast(1f)
+
+                // Live Share intervals
+                if (liveShareIntervals.isNotEmpty() && readModel.samples.size >= 2) {
+                    val firstTs = readModel.samples.first().timestampMillis
+                    val lastTs = readModel.samples.last().timestampMillis
+                    val liveCyan = Color(0xFF06B6D4)
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    liveShareIntervals.forEach { interval ->
+                        if (interval.endMillis > firstTs && interval.startMillis < lastTs) {
+                            val vStart = readModel.visualXForTimestamp(interval.startMillis.coerceIn(firstTs, lastTs))
+                            val vEnd = readModel.visualXForTimestamp(interval.endMillis.coerceIn(firstTs, lastTs))
+                            if (vEnd >= domainLo && vStart <= domainHi) {
+                                val xStart = ((vStart - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                val xEnd = ((vEnd - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                val bandW = (xEnd - xStart).coerceAtLeast(3f)
+                                drawRect(liveCyan.copy(alpha = 0.14f), Offset(xStart, 0f), Size(bandW, height))
+                                drawRect(liveCyan.copy(alpha = 0.85f), Offset(xStart, 0f), Size(bandW, 4f))
+                                drawLine(liveCyan.copy(alpha = 0.7f), Offset(xStart, 0f), Offset(xStart, height), strokeWidth = 2f, pathEffect = dashEffect)
+                                drawLine(liveCyan.copy(alpha = 0.7f), Offset(xStart + bandW, 0f), Offset(xStart + bandW, height), strokeWidth = 2f, pathEffect = dashEffect)
+                            }
+                        }
+                    }
+                }
+
+                // GPS signal gaps (> 25s outside explicit pauses)
+                val gapDash = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+                readModel.gapIntervals.forEach { gap ->
+                    if (gap.endVisualX >= domainLo && gap.startVisualX <= domainHi) {
+                        val x1 = ((gap.startVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                        val x2 = ((gap.endVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                        drawRect(Color.Red.copy(alpha = 0.10f), Offset(x1, 0f), Size((x2 - x1).coerceAtLeast(2f), height))
+                        drawLine(Color.Red.copy(alpha = 0.45f), Offset(x1, 0f), Offset(x1, height), strokeWidth = 1.5f, pathEffect = gapDash)
+                    }
+                }
+
+                // Strict 3-way pause strips (only AUTO is hidden when showAutoPauses == false)
+                val manualDash = PathEffect.dashPathEffect(floatArrayOf(8f, 4f), 0f)
+                visiblePauses.forEach { pause ->
+                    if (pause.endVisualX >= domainLo && pause.startVisualX <= domainHi) {
+                        val x1 = ((pause.startVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                        val x2 = ((pause.endVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                        val stripW = (x2 - x1).coerceAtLeast(4f)
+                        when (pause.kind) {
+                            RidePauseKind.AUTO -> {
+                                drawRect(AutoPauseStripColor.copy(alpha = 0.24f), Offset(x1, 0f), Size(stripW, height))
+                                drawRect(AutoPauseStripColor.copy(alpha = 0.85f), Offset(x1, height - 6f), Size(stripW, 6f))
+                            }
+                            RidePauseKind.MANUAL -> {
+                                drawRect(ManualPauseColor.copy(alpha = 0.18f), Offset(x1, 0f), Size(stripW, height))
+                                drawLine(ManualPauseColor, Offset(x1, 0f), Offset(x1, height), strokeWidth = 2.5f, pathEffect = manualDash)
+                            }
+                            RidePauseKind.UNKNOWN -> {
+                                drawRect(UnknownPauseColor.copy(alpha = 0.20f), Offset(x1, 0f), Size(stripW, height))
+                                drawLine(UnknownPauseColor, Offset(x1, 0f), Offset(x1, height), 2f)
+                            }
+                            RidePauseKind.NONE -> Unit
+                        }
+                    }
+                }
+
+                // Plot-width-bounded metric curves (altitude preserves min/max peak envelope per bucket)
+                if (buckets.size >= 2) {
+                    val speedPath = Path()
+                    val altPath = Path()
+                    for (i in buckets.indices) {
+                        val b = buckets[i]
+                        val x = ((b.visualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                        val sVal = effortValue(b.speedMps, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
+                        val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
+                        val aY = topPadding + usableHeight - (((b.altitude - minAlt) / altRange) * usableHeight)
+                        if (b.maxAltitude > b.minAltitude) {
+                            val aMinY = topPadding + usableHeight - (((b.minAltitude - minAlt) / altRange) * usableHeight)
+                            val aMaxY = topPadding + usableHeight - (((b.maxAltitude - minAlt) / altRange) * usableHeight)
+                            drawLine(altColor.copy(alpha = 0.55f), Offset(x, aMaxY), Offset(x, aMinY), strokeWidth = 2.0f)
+                        }
+                        if (i == 0) {
+                            speedPath.moveTo(x, sY)
+                            altPath.moveTo(x, aY)
+                        } else {
+                            speedPath.lineTo(x, sY)
+                            altPath.lineTo(x, aY)
+                        }
+                    }
+                    drawPath(speedPath, color = speedColor, style = Stroke(width = 3.5f))
+                    drawPath(altPath, color = altColor, style = Stroke(width = 3.0f))
+                }
+
+                // Scrubber indicator aligned with raw sample timestamp and bounded by the read model
+                val visualXCount = readModel.visualX.size
+                if (visualXCount > 0 && readModel.samples.size == visualXCount) {
+                    val safeModelIdx = scrubIndex.coerceIn(0, visualXCount - 1)
+                    val scrubVisualX = readModel.visualX[safeModelIdx]
+                    val rawIdx = readModel.samples[safeModelIdx].rawIndex
+                    val p = points.getOrNull(rawIdx) ?: points.getOrNull(safeModelIdx)
+                    if (p != null && scrubVisualX in domainLo..domainHi) {
+                        val scrubX = ((scrubVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                        drawLine(scrubLineColor, Offset(scrubX, 0f), Offset(scrubX, height), strokeWidth = 3.5f)
+                        val sVal = effortValue(p.speed, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
+                        val aVal = p.altitude.toFloat()
+                        val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
+                        val aY = topPadding + usableHeight - (((aVal - minAlt) / altRange) * usableHeight)
+
+                        drawCircle(speedColor, 8f, Offset(scrubX, sY))
+                        drawCircle(Color.White, 4f, Offset(scrubX, sY))
+                        val sText = if (usesPace) {
+                            UnitFormatter.pace(p.speed.toDouble(), imperial)
+                        } else {
+                            UnitFormatter.speed(p.speed.toDouble(), imperial)
+                        }
+                        val sLayout = textMeasurer.measure(sText, style = labelStyle.copy(color = Color.White))
+                        val sW = sLayout.size.width + 16f
+                        val sH = sLayout.size.height + 8f
+                        val sX = if (scrubX + 12f + sW < width) scrubX + 12f else (scrubX - 12f - sW).coerceAtLeast(4f)
+                        drawRoundRect(speedColor.copy(alpha = 0.88f), Offset(sX, (sY - sH - 4f).coerceAtLeast(4f)), Size(sW, sH), CornerRadius(4f, 4f))
+                        drawText(sLayout, topLeft = Offset(sX + 8f, (sY - sH).coerceAtLeast(8f)))
+
+                        drawCircle(altColor, 7f, Offset(scrubX, aY))
+                        drawCircle(Color.White, 3.5f, Offset(scrubX, aY))
+                        val aLayout = textMeasurer.measure(String.format("%.0f m", aVal), style = labelStyle.copy(color = Color.White))
+                        val aW = aLayout.size.width + 16f
+                        val aH = aLayout.size.height + 8f
+                        val aX = if (scrubX + 12f + aW < width) scrubX + 12f else (scrubX - 12f - aW).coerceAtLeast(4f)
+                        drawRoundRect(altColor.copy(alpha = 0.88f), Offset(aX, (aY + 6f).coerceAtMost(height - aH - 4f)), Size(aW, aH), CornerRadius(4f, 4f))
+                        drawText(aLayout, topLeft = Offset(aX + 8f, (aY + 10f).coerceAtMost(height - aH)))
+                    }
+                }
+            }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(formatInspectionDuration(startMoving), style = axisStyle)
+            Text(strings.movingTimeAxis, style = axisStyle)
+            Text(formatInspectionDuration(endMoving), style = axisStyle)
+        }
+    }
+}
+
+@Composable
+internal fun ExpandedRideChartDialog(
+    points: List<GPSPointEntity>,
+    readModel: RideChartReadModel,
+    viewport: RideChartViewport,
+    onViewportChange: (RideChartViewport) -> Unit,
+    showAutoPauses: Boolean,
+    onToggleAutoPauses: () -> Unit,
+    usesPace: Boolean,
+    minSpeed: Float,
+    maxSpeed: Float,
+    minAlt: Float,
+    maxAlt: Float,
+    scrubIndex: Int,
+    onScrub: (Int) -> Unit,
+    distanceTextAt: (Int) -> String,
+    imperial: Boolean,
+    liveShareIntervals: List<LiveShareInterval>,
+    strings: AppStrings,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = strings.chartTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = strings.cancel)
+                    }
+                }
+                RideChartControlsBar(
+                    viewport = viewport,
+                    showAutoPauses = showAutoPauses,
+                    hasAutoPauses = readModel.autoPauseIntervals.isNotEmpty(),
+                    onToggleAutoPauses = onToggleAutoPauses,
+                    onZoomIn = { onViewportChange(viewport.zoomIn(readModel.fractionForRawIndex(scrubIndex))) },
+                    onZoomOut = { onViewportChange(viewport.zoomOut(readModel.fractionForRawIndex(scrubIndex))) },
+                    onReset = { onViewportChange(RideChartViewport.FULL) },
+                    onExpand = null,
+                    strings = strings,
+                )
+                RideBoundedInspectionChart(
+                    points = points,
+                    readModel = readModel,
+                    viewport = viewport,
+                    onViewportChange = onViewportChange,
+                    showAutoPauses = showAutoPauses,
+                    usesPace = usesPace,
+                    minSpeed = minSpeed,
+                    maxSpeed = maxSpeed,
+                    minAlt = minAlt,
+                    maxAlt = maxAlt,
+                    speedColor = ChartSpeed,
+                    altColor = ChartAltitude,
+                    scrubIndex = scrubIndex,
+                    onScrub = onScrub,
+                    imperial = imperial,
+                    liveShareIntervals = liveShareIntervals,
+                    strings = strings,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+                val safeIdx = scrubIndex.coerceIn(points.indices)
+                RideInspectorSummaryRow(
+                    readModel = readModel,
+                    scrubIndex = safeIdx,
+                    distanceText = distanceTextAt(safeIdx),
+                    isLiveWindow = LiveShareIntervals.containsTimestamp(liveShareIntervals, points[safeIdx].timestamp),
+                    showAutoPauses = showAutoPauses,
+                    strings = strings,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ExpandedRideMapDialog(
+    points: List<GPSPointEntity>,
+    bounds: LatLngBounds,
+    initialCameraPosition: CameraPosition,
+    renderPlan: RouteRenderPlan,
+    mapStyle: MapStyleOptions?,
+    initialMapType: MapType,
+    initialTrafficEnabled: Boolean,
+    pauseCircleIcon: BitmapDescriptor?,
+    finishFlagIcon: BitmapDescriptor?,
+    scrubIcon: BitmapDescriptor?,
+    scrubIndex: Int?,
+    imperial: Boolean,
+    strings: AppStrings,
+    onDismissWithCamera: (CameraPosition) -> Unit,
+) {
+    val cameraState = rememberCameraPositionState {
+        position = initialCameraPosition
+    }
+    var mapType by remember { mutableStateOf(initialMapType) }
+    var isTrafficEnabled by remember { mutableStateOf(initialTrafficEnabled) }
+
+    Dialog(
+        onDismissRequest = { onDismissWithCamera(cameraState.position) },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            GoogleMap(
+                modifier = Modifier.fillMaxSize(),
+                cameraPositionState = cameraState,
+                properties = MapProperties(
+                    mapType = mapType,
+                    isTrafficEnabled = isTrafficEnabled,
+                    mapStyleOptions = mapStyle,
+                    latLngBoundsForCameraTarget = remember(bounds) { routeCameraBounds(bounds) },
+                    minZoomPreference = remember(bounds) { minZoomForRoute(bounds) },
+                ),
+                uiSettings = MapUiSettings(zoomControlsEnabled = false),
+            ) {
+                renderPlan.solidRuns.forEach { run ->
+                    if (run.size >= 2) {
+                        Polyline(
+                            points = run.map { LatLng(it.latitude, it.longitude) },
+                            color = TrackMeBlueDark,
+                            width = 10f,
+                        )
+                    }
+                }
+                renderPlan.dottedJoins.forEach { join ->
+                    Polyline(
+                        points = join.map { LatLng(it.latitude, it.longitude) },
+                        color = TrackMeBlueDark.copy(alpha = 0.55f),
+                        width = 8f,
+                        pattern = listOf(Dot(), Gap(14f)),
+                    )
+                }
+                renderPlan.pauseMarkers.forEach { loc ->
+                    val pos = remember(loc.latitude, loc.longitude) { LatLng(loc.latitude, loc.longitude) }
+                    Marker(
+                        state = remember(pos) { MarkerState(position = pos) },
+                        title = strings.statusPaused,
+                        snippet = "${strings.speed}: ${UnitFormatter.speed(0.0, imperial)}",
+                        icon = pauseCircleIcon,
+                        anchor = Offset(0.5f, 0.5f),
+                    )
+                }
+                if (points.isNotEmpty()) {
+                    val lastPt = points.last()
+                    val finishPos = remember(lastPt.presentationLatitude, lastPt.presentationLongitude) {
+                        LatLng(lastPt.presentationLatitude, lastPt.presentationLongitude)
+                    }
+                    Marker(
+                        state = remember(finishPos) { MarkerState(position = finishPos) },
+                        title = strings.mapFinish,
+                        snippet = strings.whenRideEnds,
+                        icon = finishFlagIcon,
+                        anchor = Offset(0.5f, 0.5f),
+                    )
+                }
+                if (scrubIndex != null && scrubIndex in points.indices) {
+                    val p = points[scrubIndex]
+                    val scrubPos = remember(p.presentationLatitude, p.presentationLongitude) {
+                        LatLng(p.presentationLatitude, p.presentationLongitude)
+                    }
+                    Marker(
+                        state = remember(scrubPos) { MarkerState(position = scrubPos) },
+                        title = strings.scrub,
+                        snippet = "${strings.speed}: ${UnitFormatter.speed(p.speed.toDouble(), imperial)}",
+                        icon = scrubIcon,
+                        anchor = Offset(0.5f, 0.5f),
+                    )
+                }
+            }
+            TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                shadowElevation = 4.dp,
+                modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+            ) {
+                IconButton(onClick = { onDismissWithCamera(cameraState.position) }) {
+                    Icon(Icons.Default.Close, contentDescription = strings.cancel)
+                }
+            }
+            Box(modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+                MapLayerHorizontalDrawerButton(
+                    currentMapType = mapType,
+                    onMapTypeSelected = { mapType = it },
+                    isTrafficEnabled = isTrafficEnabled,
+                    onTrafficToggle = { isTrafficEnabled = !isTrafficEnabled },
+                )
+            }
+            AssistChip(
+                onClick = {
+                    if (points.size > 1) {
+                        cameraState.moveSafely { CameraUpdateFactory.newLatLngBounds(bounds, 100) }
+                    }
+                },
+                label = { Text(strings.fullRide) },
+                leadingIcon = { Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+            )
+        }
+    }
+}
+
+internal fun formatInspectionDuration(durationMillis: Long): String {
+    val totalSeconds = (durationMillis / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format("%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format("%02d:%02d", minutes, seconds)
+    }
+}
