@@ -32,6 +32,7 @@ class ShareCardTest {
         placeStart = "Nagavara", placeFinish = "Nagavara",
         dateLine = "SUN 20 DEC",
         badges = listOf(ShareCardBadge("first_10k", "First 10 km", null), ShareCardBadge("longest_distance", "Longest run", "Previous best 8.2 km")),
+        riderCondition = "Rainy",
         elevation = ElevationProfile(listOf(0.1f, 0.5f), 84.0),
         splits = listOf(SplitBar(1f, 1f, isFastest = true, isPartial = false)),
         rideLink = "https://trackme.shvms.in/r/abc123def456",
@@ -40,12 +41,13 @@ class ShareCardTest {
     private fun card(choices: ShareCardChoices = ShareCardChoices(), from: ShareCardFacts = facts) = ShareCardContent.of(from, choices)
 
     @Test
-    fun `defaults show the route, date and leading badge but never the place`() {
+    fun `defaults show the route, date, leading badge and written condition but never the place`() {
         val card = card()
         assertEquals(route, card.route)
         assertNull(card.placeLine)
         assertEquals("SUN 20 DEC", card.dateLine)
         assertEquals("first_10k", card.badge?.key)
+        assertEquals("Rainy", card.conditionLine)
         assertEquals(listOf("10.0 km", "1:00:45", "6:04 /km"), card.figures.map { it.value })
         assertEquals("https://trackme.shvms.in/r/abc123def456?utm_source=share_card", card.link)
     }
@@ -101,11 +103,30 @@ class ShareCardTest {
     }
 
     @Test
-    fun `one badge at most, the chosen one when it still exists`() {
+    fun `one badge at most, and a chosen one that is gone is never replaced by another`() {
         assertEquals("longest_distance", card(ShareCardChoices(badgeKey = "longest_distance")).badge?.key)
-        assertEquals("first_10k", card(ShareCardChoices(badgeKey = "gone")).badge?.key)
+        // The rider chose "longest run", then trimmed the ride so that it no longer is.
+        val trimmed = card(ShareCardChoices(badgeKey = "longest_distance"), facts.copy(badges = facts.badges.take(1)))
+        assertNull(trimmed.badge)
+        assertEquals(false, trimmed.telemetryProperties["badge"])
         assertNull(card(ShareCardChoices(showBadge = false)).badge)
         assertNull(card(from = facts.copy(badges = emptyList())).badge)
+    }
+
+    @Test
+    fun `the rider's condition has its own choice and shows only when they wrote one`() {
+        for (composition in ShareCardComposition.entries) for (size in ShareCardSize.entries) {
+            val choices = ShareCardChoices(composition, size)
+            assertEquals("Rainy", card(choices).conditionLine)
+            assertNull(card(choices.copy(showCondition = false)).conditionLine)
+        }
+        // Independent both ways: hiding it hides nothing else, and hiding everything else keeps it.
+        assertEquals(card().copy(conditionLine = null), card(ShareCardChoices(showCondition = false)))
+        val onlyCondition = card(ShareCardChoices(showRoute = false, showDate = false, showBadge = false))
+        assertEquals("Rainy", onlyCondition.conditionLine)
+        for (unwritten in listOf(null, "", "  \n")) assertNull(card(from = facts.copy(riderCondition = unwritten)).conditionLine)
+        assertEquals("Rainy", card(from = facts.copy(riderCondition = " Rainy\n")).conditionLine)
+        assertFalse(card().telemetryProperties.values.contains("Rainy"))
     }
 
     @Test

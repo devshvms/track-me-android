@@ -35,7 +35,12 @@ internal data class ShareCardChoices(
     val place: PlaceReference = PlaceReference.OFF,
     val showDate: Boolean = true,
     val showBadge: Boolean = true,
-    /** Which award, when an activity earned several. Null means the leading one. */
+    /** The rider's own words about the conditions. Separate from every other choice. */
+    val showCondition: Boolean = true,
+    /**
+     * Which award, when an activity earned several. Null means the leading one. A chosen award that
+     * the activity no longer holds shows no badge, never a different one the rider did not pick.
+     */
     val badgeKey: String? = null,
     /** In the rider's order. */
     val fields: List<ShareCardField> = listOf(ShareCardField.DISTANCE, ShareCardField.MOVING_TIME, ShareCardField.EFFORT),
@@ -69,6 +74,8 @@ internal data class ShareCardFacts(
     val dateLine: String,
     /** Only awards the stored activity still supports, leading one first. */
     val badges: List<ShareCardBadge>,
+    /** What the rider wrote about the conditions, such as "Rainy". Never inferred, null when they didn't. */
+    val riderCondition: String?,
     val elevation: ElevationProfile?,
     val splits: List<SplitBar>,
     /** `artifactDeepLink(ride)`. Identifies the activity, so it travels only with the route. */
@@ -91,6 +98,8 @@ internal data class ShareCardContent(
     val placeLine: String?,
     val dateLine: String?,
     val badge: ShareCardBadge?,
+    /** To be labelled as the rider's observation, not as a measurement. */
+    val conditionLine: String?,
     val elevation: ElevationProfile?,
     val splits: List<SplitBar>,
     val link: String,
@@ -122,7 +131,8 @@ internal data class ShareCardContent(
                 dateLine = facts.dateLine.takeIf { choices.showDate },
                 badge = facts.badges
                     .takeIf { choices.showBadge }
-                    ?.let { badges -> badges.firstOrNull { it.key == choices.badgeKey } ?: badges.firstOrNull() },
+                    ?.firstOrNull { choices.badgeKey == null || it.key == choices.badgeKey },
+                conditionLine = facts.riderCondition?.trim()?.takeIf { choices.showCondition && it.isNotEmpty() },
                 elevation = facts.elevation,
                 splits = facts.splits,
                 link = shareCardLink(facts.rideLink.takeIf { route != null }),
