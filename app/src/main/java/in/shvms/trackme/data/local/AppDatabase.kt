@@ -3,10 +3,13 @@ package `in`.shvms.trackme.data.local
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import `in`.shvms.trackme.data.local.dao.RideDao
+import `in`.shvms.trackme.data.local.dao.RideGroupDao
 import `in`.shvms.trackme.data.local.dao.HomeDashboardDao
 import `in`.shvms.trackme.data.local.entity.GPSPointEntity
 import `in`.shvms.trackme.data.local.entity.PauseOriginConverters
 import `in`.shvms.trackme.data.local.entity.RideEntity
+import `in`.shvms.trackme.data.local.entity.RideGroupEntity
+import `in`.shvms.trackme.data.local.entity.RideGroupLegEntity
 import androidx.room.TypeConverters
 
 import androidx.room.migration.Migration
@@ -14,16 +17,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
-        RideEntity::class, 
-        GPSPointEntity::class
-    ], 
-    version = 23,
+        RideEntity::class,
+        GPSPointEntity::class,
+        RideGroupEntity::class,
+        RideGroupLegEntity::class
+    ],
+    version = 24,
     exportSchema = false
 )
 @TypeConverters(PauseOriginConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun rideDao(): RideDao
     abstract fun homeDashboardDao(): HomeDashboardDao
+    abstract fun rideGroupDao(): RideGroupDao
 
     companion object {
         val MIGRATION_19_20 = object : Migration(19, 20) {
@@ -61,6 +67,49 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL("ALTER TABLE `rides` ADD COLUMN `liveShareMode` TEXT")
                 database.execSQL("ALTER TABLE `rides` ADD COLUMN `liveShareIntervalsJson` TEXT")
+            }
+        }
+
+        /**
+         * TASK-418 / SCOPE_1.9.6 §10.2: single additive schema step for `earnedAchievementsJson`
+         * on `rides` plus `ride_groups` and `ride_group_legs` for reversible ride joins.
+         */
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `rides` ADD COLUMN `earnedAchievementsJson` TEXT")
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ride_groups` (
+                        `groupId` TEXT NOT NULL,
+                        `schemaVersion` INTEGER NOT NULL,
+                        `persona` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `isSynced` INTEGER NOT NULL,
+                        `seamsJson` TEXT NOT NULL,
+                        `title` TEXT,
+                        PRIMARY KEY(`groupId`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ride_group_legs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `groupId` TEXT NOT NULL,
+                        `sourceRideId` TEXT NOT NULL,
+                        `legOrder` INTEGER NOT NULL,
+                        FOREIGN KEY(`groupId`) REFERENCES `ride_groups`(`groupId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ride_group_legs_groupId` ON `ride_group_legs` (`groupId`)"
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_ride_group_legs_sourceRideId` ON `ride_group_legs` (`sourceRideId`)"
+                )
             }
         }
         val MIGRATION_2_3 = object : Migration(2, 3) {

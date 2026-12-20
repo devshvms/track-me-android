@@ -2752,7 +2752,9 @@ class TrackingService : Service() {
             `in`.shvms.trackme.analytics.AnalyticsManager.trackRideCompleted(
                 rideId = rideId.toString(),
                 durationSeconds = activeTimeMs / 1000L,
-                distanceKm = resolvedDistance / 1000.0
+                distanceKm = resolvedDistance / 1000.0,
+                persona = finishedRide.persona,
+                sourceKind = finishedRide.source,
             )
 
             // A1: shared good-ride hook. Fold the just-saved ride into the aggregate store.

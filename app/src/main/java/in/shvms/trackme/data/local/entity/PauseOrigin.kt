@@ -14,6 +14,11 @@ enum class PauseOrigin {
     MANUAL;
 
     companion object {
+        /**
+         * Strict exact-token wire parser shared with iOS `PauseOriginWire.normalize`:
+         * accepts only exact `"AUTO"` or `"MANUAL"`. Whitespace-padded, lowercase, empty,
+         * `"UNKNOWN"`, or unrecognized values return `null`.
+         */
         fun fromStoredValue(value: String?): PauseOrigin? =
             entries.firstOrNull { it.name == value }
     }
@@ -33,6 +38,17 @@ internal class PauseOriginConverters {
  */
 val GPSPointEntity.isExplicitAutoPause: Boolean
     get() = isPaused && pauseOrigin != PauseOrigin.MANUAL
+
+/**
+ * TASK-418 / RIDE_EXPERIENCE_IMPLEMENTATION §1 — strict 3-way pause classification for Ride Details.
+ * Only an explicitly recorded [PauseOrigin.AUTO] sample qualifies for hiding under "Show auto-pauses".
+ */
+val GPSPointEntity.isConfirmedAutoPause: Boolean
+    get() = isPaused && pauseOrigin == PauseOrigin.AUTO
+
+/** Legacy or unrecognized pause origin (`null` stored value) — rendered as "Pause", never hidden. */
+val GPSPointEntity.isUnknownPauseOrigin: Boolean
+    get() = isPaused && pauseOrigin == null
 
 val GPSPointEntity.isManualPauseBoundary: Boolean
     get() = pauseOrigin == PauseOrigin.MANUAL

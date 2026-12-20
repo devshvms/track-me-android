@@ -281,15 +281,52 @@ object AnalyticsManager {
     }
 
     // distance_km is Double for cross-platform type parity (decision_log 2026-07-20 — no
-    // Float/Double fragmentation in PostHog).
-    fun trackRideCompleted(rideId: String, durationSeconds: Long, distanceKm: Double) {
+    // Float/Double fragmentation in PostHog). TASK-418 adds coarse `persona` and `source_kind`
+    // only (zero coordinates, place names, or route data).
+    internal fun rideCompletedProperties(
+        rideId: String,
+        durationSeconds: Long,
+        distanceKm: Double,
+        persona: String = "auto",
+        sourceKind: String = "recorded",
+    ): Map<String, Any> = mapOf(
+        "ride_id" to rideId,
+        "duration_seconds" to durationSeconds,
+        "distance_km" to distanceKm,
+        "persona" to normalizeRidePersona(persona),
+        "source_kind" to normalizeRideSourceKind(sourceKind),
+    )
+
+    internal fun normalizeRidePersona(raw: String?): String = when (raw?.trim()?.uppercase()) {
+        "WALK" -> "walk"
+        "RUN" -> "run"
+        "CYCLING" -> "cycling"
+        "BIKE_DRIVE" -> "bike_drive"
+        "CAR_DRIVE" -> "car_drive"
+        else -> "auto"
+    }
+
+    internal fun normalizeRideSourceKind(raw: String?): String = when (raw?.trim()?.uppercase()) {
+        "IMPORTED" -> "imported"
+        else -> "recorded"
+    }
+
+    fun trackRideCompleted(
+        rideId: String,
+        durationSeconds: Long,
+        distanceKm: Double,
+        persona: String = "auto",
+        sourceKind: String = "recorded",
+    ) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture(
             "ride_completed",
-            properties = mapOf(
-                "ride_id" to rideId,
-                "duration_seconds" to durationSeconds,
-                "distance_km" to distanceKm
+            properties = rideCompletedProperties(
+                rideId = rideId,
+                durationSeconds = durationSeconds,
+                distanceKm = distanceKm,
+                persona = persona,
+                sourceKind = sourceKind,
             )
         )
     }
