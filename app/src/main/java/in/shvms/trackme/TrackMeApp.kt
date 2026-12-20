@@ -239,6 +239,8 @@ class TrackMeApp : Application() {
         }
 
         preferencesManager = AppPreferencesManager(this)
+        // TASK-425 (G8): versioned one-time split strictly AFTER OnboardingGate.resolve() above.
+        preferencesManager.migrateHandsFreePrefsIfNeeded()
         featureFlagsManager = `in`.shvms.trackme.data.remote.FeatureFlagsManager(this)
         featureFlagsManager.startRemoteSync()
         ageSignalManager = `in`.shvms.trackme.data.AgeSignalManager(this)

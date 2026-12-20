@@ -52,11 +52,30 @@ class AppPreferencesManager(private val context: Context) {
     )
     val lastStartedPersona: StateFlow<RidePersona> = _lastStartedPersona.asStateFlow()
 
-    // TASK-369: Continuous trip chaining & auto-start/end rides
+    // TASK-369 + TASK-425 (G8): Continuous trip chaining split into auto-complete & standby keys.
+    // Call `migrateHandsFreePrefsIfNeeded()` strictly after `OnboardingGate.resolve()`.
     private val _autoTripChainingEnabled = MutableStateFlow(prefs.getBoolean("auto_trip_chaining_enabled", false))
     val autoTripChainingEnabled: StateFlow<Boolean> = _autoTripChainingEnabled.asStateFlow()
 
-    private val _autoEndDwellMinutes = MutableStateFlow(prefs.getInt("auto_end_dwell_minutes", 10))
+    private val _autoCompleteRideEnabled = MutableStateFlow(
+        prefs.getBoolean(
+            HandsFreePreferencesMigration.KEY_AUTO_COMPLETE_ENABLED,
+            prefs.getBoolean("auto_trip_chaining_enabled", false),
+        )
+    )
+    val autoCompleteRideEnabled: StateFlow<Boolean> = _autoCompleteRideEnabled.asStateFlow()
+
+    private val _standbyAutoStartEnabled = MutableStateFlow(
+        prefs.getBoolean(
+            HandsFreePreferencesMigration.KEY_STANDBY_AUTO_START_ENABLED,
+            prefs.getBoolean("auto_trip_chaining_enabled", false),
+        )
+    )
+    val standbyAutoStartEnabled: StateFlow<Boolean> = _standbyAutoStartEnabled.asStateFlow()
+
+    private val _autoEndDwellMinutes = MutableStateFlow(
+        prefs.getInt("auto_end_dwell_minutes", HandsFreePreferencesMigration.DEFAULT_UNSET_DWELL_MINUTES)
+    )
     val autoEndDwellMinutes: StateFlow<Int> = _autoEndDwellMinutes.asStateFlow()
 
     private val _autoEndCropDwellEnabled = MutableStateFlow(prefs.getBoolean("auto_end_crop_dwell_enabled", true))
@@ -77,9 +96,35 @@ class AppPreferencesManager(private val context: Context) {
 
     init { updateProcessLocale(_appLanguage.value) }
 
+    /** TASK-425 (G8): run strictly after `OnboardingGate.resolve()`. */
+    fun migrateHandsFreePrefsIfNeeded(): HandsFreePreferencesMigration.Result {
+        val result = HandsFreePreferencesMigration.migrateIfNeeded(prefs)
+        _autoCompleteRideEnabled.value = result.autoCompleteEnabled
+        _standbyAutoStartEnabled.value = result.standbyAutoStartEnabled
+        _autoEndDwellMinutes.value = result.autoEndDwellMinutes
+        _autoEndCropDwellEnabled.value = result.autoEndCropDwellEnabled
+        return result
+    }
+
+    fun setAutoCompleteRideEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(HandsFreePreferencesMigration.KEY_AUTO_COMPLETE_ENABLED, enabled).apply()
+        _autoCompleteRideEnabled.value = enabled
+    }
+
+    fun setStandbyAutoStartEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(HandsFreePreferencesMigration.KEY_STANDBY_AUTO_START_ENABLED, enabled).apply()
+        _standbyAutoStartEnabled.value = enabled
+    }
+
     fun setAutoTripChainingEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean("auto_trip_chaining_enabled", enabled).apply()
+        prefs.edit()
+            .putBoolean("auto_trip_chaining_enabled", enabled)
+            .putBoolean(HandsFreePreferencesMigration.KEY_AUTO_COMPLETE_ENABLED, enabled)
+            .putBoolean(HandsFreePreferencesMigration.KEY_STANDBY_AUTO_START_ENABLED, enabled)
+            .apply()
         _autoTripChainingEnabled.value = enabled
+        _autoCompleteRideEnabled.value = enabled
+        _standbyAutoStartEnabled.value = enabled
     }
 
     fun setAutoEndDwellMinutes(minutes: Int) {
