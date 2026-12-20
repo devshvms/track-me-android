@@ -1,5 +1,12 @@
 package `in`.shvms.trackme.ui.history
 import `in`.shvms.trackme.domain.processor.RouteRenderPlan
+import `in`.shvms.trackme.data.remote.FeatureFlag
+import `in`.shvms.trackme.domain.stats.RideChartReadModel
+import `in`.shvms.trackme.domain.stats.RideChartViewport
+import `in`.shvms.trackme.TrackMeApp
+import `in`.shvms.trackme.analytics.AnalyticsManager
+import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.filled.Fullscreen
 
 import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
 import `in`.shvms.trackme.ui.components.rememberMessenger
@@ -443,6 +450,26 @@ fun RideDetailScreen(
                 else allPoints.subList(trim.startIndex, trim.endIndex + 1)
             }
             var scrubIndex by rememberSaveable(rideId) { mutableStateOf<Int?>(null) }
+            val appContext = LocalContext.current.applicationContext as? TrackMeApp
+            val flagsMap by appContext?.featureFlagsManager?.flags
+                ?.collectAsState(initial = appContext.featureFlagsManager.flags.value)
+                ?: remember { mutableStateOf(emptyMap()) }
+            val rideInspectionEnabled = flagsMap[FeatureFlag.RX_RIDE_INSPECTION] == true
+            var chartViewport by remember(rideId) { mutableStateOf(RideChartViewport.FULL) }
+            var showAutoPauses by rememberSaveable(rideId) { mutableStateOf(true) }
+            var expandedChart by remember { mutableStateOf(false) }
+            var expandedMap by remember { mutableStateOf(false) }
+            val chartReadModel by produceState(
+                initialValue = remember(points) {
+                    if (points.size <= 512) RideChartReadModel.fromEntities(points) else RideChartReadModel.empty()
+                },
+                key1 = points,
+                key2 = rideInspectionEnabled,
+            ) {
+                if (rideInspectionEnabled && points.size > 512) {
+                    value = withContext(Dispatchers.Default) { RideChartReadModel.fromEntities(points) }
+                }
+            }
             
             var columnScrollEnabled by remember { mutableStateOf(true) }
             val scrollState = rememberScrollState()
@@ -666,6 +693,57 @@ fun RideDetailScreen(
                                 onTrafficToggle = { isTrafficEnabled = !isTrafficEnabled }
                             )
                         }
+
+                        if (rideInspectionEnabled) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        AnalyticsManager.trackRideDetailExpanded("map")
+                                        expandedMap = true
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(Icons.Default.Fullscreen, contentDescription = strings.expandMap)
+                                }
+                            }
+                        }
+
+                        if (expandedMap && rideInspectionEnabled) {
+                            val expandedRenderPlan = remember(points, ridePersona) {
+                                RouteRenderPlan.build(points, ridePersona)
+                            }
+                            val expandedScrubIcon = remember(pointerBitmap) {
+                                try {
+                                    BitmapDescriptorFactory.fromBitmap(pointerBitmap)
+                                } catch (e: Exception) {
+                                    null
+                                }
+                            }
+                            ExpandedRideMapDialog(
+                                points = points,
+                                bounds = bounds,
+                                initialCameraPosition = cameraPositionState.position,
+                                renderPlan = expandedRenderPlan,
+                                mapStyle = mapStyle,
+                                initialMapType = mapType,
+                                initialTrafficEnabled = isTrafficEnabled,
+                                pauseCircleIcon = pauseCircleIcon,
+                                finishFlagIcon = finishFlagIcon,
+                                scrubIcon = expandedScrubIcon,
+                                scrubIndex = scrubIndex,
+                                imperial = imperial,
+                                strings = strings,
+                                onDismissWithCamera = { returnedCamera ->
+                                    expandedMap = false
+                                    cameraPositionState.moveSafely { CameraUpdateFactory.newCameraPosition(returnedCamera) }
+                                },
+                            )
+                        }
                     } else {
                         Text("No GPS data available", modifier = Modifier.align(Alignment.Center))
                     }
@@ -821,47 +899,136 @@ fun RideDetailScreen(
                         }
                     }
 
-                    CombinedMetricLineChart(
-                        points = points,
-                        usesPace = chartUsesPace,
-                        minSpeed = minSpeed,
-                        maxSpeed = maxSpeed,
-                        minAlt = minAlt,
-                        maxAlt = maxAlt,
-                        // C1: chart hues encode data series, not brand or state.
-                        speedColor = ChartSpeed,
-                        altColor = ChartAltitude,
-                        scrubIndex = (scrubIndex ?: points.lastIndex).coerceIn(points.indices),
-                        onScrub = { scrubIndex = it },
-                        imperial = imperial,
-                        liveShareIntervals = chartLiveIntervals,
-                        liveScrubBadgeText = strings.liveChartScrubLive,
-                        modifier = Modifier.fillMaxWidth().height(160.dp).padding(horizontal = 16.dp)
-                    )
-                    
-                    Spacer(modifier = Modifier.height(16.dp))
-
                     val indexToShow = (scrubIndex ?: points.lastIndex).coerceIn(points.indices)
                     val elapsedMs = points[indexToShow].timestamp - ride.startTime
                     val elapsedFormatted = formatDuration(elapsedMs)
                     val authoritativeDistKm = ((ride.postRideCalculation?.distance ?: 0.0) / 1000.0).toFloat()
                     val lastCumDist = cumulativeDistances.lastOrNull()?.takeIf { it > 0.01f } ?: 1f
-                    val distKm = if (points[indexToShow].cumulativeDistanceMeters != null) {
-                        (points[indexToShow].cumulativeDistanceMeters!! / 1000.0).toFloat()
-                    } else if (scrubIndex == null || scrubIndex == points.size - 1) {
-                        authoritativeDistKm
-                    } else {
-                        (cumulativeDistances[indexToShow] / lastCumDist) * authoritativeDistKm
+                    val distAtIndex: (Int) -> String = { idx ->
+                        val km = if (points[idx].cumulativeDistanceMeters != null) {
+                            (points[idx].cumulativeDistanceMeters!! / 1000.0).toFloat()
+                        } else if (idx == points.size - 1) {
+                            authoritativeDistKm
+                        } else {
+                            (cumulativeDistances[idx] / lastCumDist) * authoritativeDistKm
+                        }
+                        `in`.shvms.trackme.domain.UnitFormatter.rideDistance(km * 1000.0, imperial)
                     }
-                    
-                    Text(
-                        text = "${strings.durationShortLabel}: $elapsedFormatted  |  ${strings.distanceShortLabel}: ${`in`.shvms.trackme.domain.UnitFormatter.rideDistance(distKm * 1000.0, imperial)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
+
+                    if (rideInspectionEnabled && chartReadModel.isPlottable) {
+                        RideChartControlsBar(
+                            viewport = chartViewport,
+                            showAutoPauses = showAutoPauses,
+                            hasAutoPauses = chartReadModel.autoPauseIntervals.isNotEmpty(),
+                            onToggleAutoPauses = {
+                                showAutoPauses = !showAutoPauses
+                                AnalyticsManager.trackAutoPauseToggled(showAutoPauses)
+                            },
+                            onZoomIn = {
+                                chartViewport = chartViewport.zoomIn(chartReadModel.fractionForRawIndex(indexToShow))
+                            },
+                            onZoomOut = {
+                                chartViewport = chartViewport.zoomOut(chartReadModel.fractionForRawIndex(indexToShow))
+                            },
+                            onReset = { chartViewport = RideChartViewport.FULL },
+                            onExpand = {
+                                AnalyticsManager.trackRideDetailExpanded("chart")
+                                expandedChart = true
+                            },
+                            strings = strings,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        RideBoundedInspectionChart(
+                            points = points,
+                            readModel = chartReadModel,
+                            viewport = chartViewport,
+                            onViewportChange = { chartViewport = it },
+                            showAutoPauses = showAutoPauses,
+                            usesPace = chartUsesPace,
+                            minSpeed = minSpeed,
+                            maxSpeed = maxSpeed,
+                            minAlt = minAlt,
+                            maxAlt = maxAlt,
+                            speedColor = ChartSpeed,
+                            altColor = ChartAltitude,
+                            scrubIndex = indexToShow,
+                            onScrub = { scrubIndex = it },
+                            imperial = imperial,
+                            liveShareIntervals = chartLiveIntervals,
+                            strings = strings,
+                            modifier = Modifier.fillMaxWidth().height(190.dp).padding(horizontal = 16.dp),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        RideInspectorSummaryRow(
+                            readModel = chartReadModel,
+                            scrubIndex = indexToShow,
+                            distanceText = distAtIndex(indexToShow),
+                            isLiveWindow = LiveShareIntervals.containsTimestamp(chartLiveIntervals, points[indexToShow].timestamp),
+                            showAutoPauses = showAutoPauses,
+                            strings = strings,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        if (expandedChart) {
+                            ExpandedRideChartDialog(
+                                points = points,
+                                readModel = chartReadModel,
+                                viewport = chartViewport,
+                                onViewportChange = { chartViewport = it },
+                                showAutoPauses = showAutoPauses,
+                                onToggleAutoPauses = {
+                                    showAutoPauses = !showAutoPauses
+                                    AnalyticsManager.trackAutoPauseToggled(showAutoPauses)
+                                },
+                                usesPace = chartUsesPace,
+                                minSpeed = minSpeed,
+                                maxSpeed = maxSpeed,
+                                minAlt = minAlt,
+                                maxAlt = maxAlt,
+                                scrubIndex = indexToShow,
+                                onScrub = { scrubIndex = it },
+                                distanceTextAt = distAtIndex,
+                                imperial = imperial,
+                                liveShareIntervals = chartLiveIntervals,
+                                strings = strings,
+                                onDismiss = { expandedChart = false },
+                            )
+                        }
+                    } else {
+                        CombinedMetricLineChart(
+                            points = points,
+                            usesPace = chartUsesPace,
+                            minSpeed = minSpeed,
+                            maxSpeed = maxSpeed,
+                            minAlt = minAlt,
+                            maxAlt = maxAlt,
+                            // C1: chart hues encode data series, not brand or state.
+                            speedColor = ChartSpeed,
+                            altColor = ChartAltitude,
+                            scrubIndex = indexToShow,
+                            onScrub = { scrubIndex = it },
+                            imperial = imperial,
+                            liveShareIntervals = chartLiveIntervals,
+                            liveScrubBadgeText = strings.liveChartScrubLive,
+                            modifier = Modifier.fillMaxWidth().height(160.dp).padding(horizontal = 16.dp)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        val distKm = if (points[indexToShow].cumulativeDistanceMeters != null) {
+                            (points[indexToShow].cumulativeDistanceMeters!! / 1000.0).toFloat()
+                        } else if (scrubIndex == null || scrubIndex == points.size - 1) {
+                            authoritativeDistKm
+                        } else {
+                            (cumulativeDistances[indexToShow] / lastCumDist) * authoritativeDistKm
+                        }
+                        Text(
+                            text = "${strings.durationShortLabel}: $elapsedFormatted  |  ${strings.distanceShortLabel}: ${`in`.shvms.trackme.domain.UnitFormatter.rideDistance(distKm * 1000.0, imperial)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
                     
                     
                     Spacer(modifier = Modifier.height(16.dp))

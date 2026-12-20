@@ -731,6 +731,17 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val helpDiagnosticNotificationPermission: String = s("helpDiagnosticNotificationPermission", "Notification permission")
     val helpDiagnosticBatteryOptimization: String = s("helpDiagnosticBatteryOptimization", "Battery optimization")
     val helpDiagnosticSignedIn: String = s("helpDiagnosticSignedIn", "Signed in")
+    val showAutoPauses: String = s("showAutoPauses", "Show auto-pauses")
+    val autoPauseLabel: String = s("autoPauseLabel", "Auto-pause")
+    val manualPauseLabel: String = s("manualPauseLabel", "Manual stop")
+    val unknownPauseLabel: String = s("unknownPauseLabel", "Pause")
+    val fullRide: String = s("fullRide", "Full ride")
+    val expandChart: String = s("expandChart", "Expand chart")
+    val expandMap: String = s("expandMap", "Expand map")
+    val zoomInLabel: String = s("zoomInLabel", "Zoom in")
+    val zoomOutLabel: String = s("zoomOutLabel", "Zoom out")
+    val movingTimeAxis: String = s("movingTimeAxis", "Moving time")
+    val elapsedTimeLabel: String = s("elapsedTimeLabel", "Elapsed")
     val guest: String = s("guest", "Guest")
     val rideHistoryLocalOnly: String = s("rideHistoryLocalOnly", "Ride history is saved locally only.")
     val signInWithGoogle: String = s("signInWithGoogle", "Sign in with Google")
@@ -2031,6 +2042,17 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "Permiso de notificaciones",
             "helpDiagnosticBatteryOptimization" to "Optimización de batería",
             "helpDiagnosticSignedIn" to "Sesión iniciada",
+            "showAutoPauses" to "Mostrar autopausas",
+            "autoPauseLabel" to "Autopausa",
+            "manualPauseLabel" to "Parada manual",
+            "unknownPauseLabel" to "Pausa",
+            "fullRide" to "Recorrido completo",
+            "expandChart" to "Ampliar gráfico",
+            "expandMap" to "Ampliar mapa",
+            "zoomInLabel" to "Acercar",
+            "zoomOutLabel" to "Alejar",
+            "movingTimeAxis" to "Tiempo en movimiento",
+            "elapsedTimeLabel" to "Transcurrido",
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
@@ -2924,6 +2946,17 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "Autorisation de notifications",
             "helpDiagnosticBatteryOptimization" to "Optimisation de la batterie",
             "helpDiagnosticSignedIn" to "Session ouverte",
+            "showAutoPauses" to "Afficher les pauses auto",
+            "autoPauseLabel" to "Pause auto",
+            "manualPauseLabel" to "Arrêt manuel",
+            "unknownPauseLabel" to "Pause",
+            "fullRide" to "Trajet complet",
+            "expandChart" to "Agrandir le graphique",
+            "expandMap" to "Agrandir la carte",
+            "zoomInLabel" to "Zoom avant",
+            "zoomOutLabel" to "Zoom arrière",
+            "movingTimeAxis" to "Temps en mouvement",
+            "elapsedTimeLabel" to "Écoulé",
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
@@ -3817,6 +3850,17 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "Benachrichtigungsberechtigung",
             "helpDiagnosticBatteryOptimization" to "Akkuoptimierung",
             "helpDiagnosticSignedIn" to "Angemeldet",
+            "showAutoPauses" to "Auto-Pausen anzeigen",
+            "autoPauseLabel" to "Auto-Pause",
+            "manualPauseLabel" to "Manueller Stopp",
+            "unknownPauseLabel" to "Pause",
+            "fullRide" to "Ganze Tour",
+            "expandChart" to "Diagramm vergrößern",
+            "expandMap" to "Karte vergrößern",
+            "zoomInLabel" to "Vergrößern",
+            "zoomOutLabel" to "Verkleinern",
+            "movingTimeAxis" to "Bewegungszeit",
+            "elapsedTimeLabel" to "Verstrichen",
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
@@ -4710,6 +4754,17 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "सूचना अनुमति",
             "helpDiagnosticBatteryOptimization" to "बैटरी अनुकूलन",
             "helpDiagnosticSignedIn" to "साइन इन",
+            "showAutoPauses" to "ऑटो-पॉज़ दिखाएँ",
+            "autoPauseLabel" to "ऑटो-पॉज़",
+            "manualPauseLabel" to "मैनुअल स्टॉप",
+            "unknownPauseLabel" to "पॉज़",
+            "fullRide" to "पूरी राइड",
+            "expandChart" to "चार्ट बड़ा करें",
+            "expandMap" to "मैप बड़ा करें",
+            "zoomInLabel" to "ज़ूम इन",
+            "zoomOutLabel" to "ज़ूम आउट",
+            "movingTimeAxis" to "गति समय",
+            "elapsedTimeLabel" to "बीता समय",
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
@@ -5603,6 +5658,17 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "通知の権限",
             "helpDiagnosticBatteryOptimization" to "バッテリー最適化",
             "helpDiagnosticSignedIn" to "サインイン済み",
+            "showAutoPauses" to "自動一時停止を表示",
+            "autoPauseLabel" to "自動一時停止",
+            "manualPauseLabel" to "手動停止",
+            "unknownPauseLabel" to "一時停止",
+            "fullRide" to "全体表示",
+            "expandChart" to "グラフを拡大",
+            "expandMap" to "地図を拡大",
+            "zoomInLabel" to "拡大",
+            "zoomOutLabel" to "縮小",
+            "movingTimeAxis" to "移動時間",
+            "elapsedTimeLabel" to "経過",
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
@@ -6496,4 +6562,15 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "通知权限",
             "helpDiagnosticBatteryOptimization" to "电池优化",
             "helpDiagnosticSignedIn" to "已登录",
+            "showAutoPauses" to "显示自动暂停",
+            "autoPauseLabel" to "自动暂停",
+            "manualPauseLabel" to "手动停止",
+            "unknownPauseLabel" to "暂停",
+            "fullRide" to "全程",
+            "expandChart" to "展开图表",
+            "expandMap" to "展开地图",
+            "zoomInLabel" to "放大",
+            "zoomOutLabel" to "缩小",
+            "movingTimeAxis" to "移动时间",
+            "elapsedTimeLabel" to "经过",
         ))

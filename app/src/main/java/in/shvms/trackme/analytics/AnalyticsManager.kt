@@ -228,6 +228,26 @@ object AnalyticsManager {
         PostHog.capture("help_opened")
     }
 
+    /** TASK-419 / SCOPE_1.9.6 §6 — coarse UI surface only; zero location/route data. */
+    internal fun rideDetailExpandedProperties(surface: String): Map<String, Any> {
+        val normalized = if (surface == "map") "map" else "chart"
+        return mapOf("surface" to normalized)
+    }
+
+    fun trackRideDetailExpanded(surface: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture("ride_detail_expanded", properties = rideDetailExpandedProperties(surface))
+    }
+
+    /** TASK-419 / SCOPE_1.9.6 §6 — toggle state only; zero location/route data. */
+    internal fun autoPauseToggledProperties(shown: Boolean): Map<String, Any> =
+        mapOf("shown" to shown)
+
+    fun trackAutoPauseToggled(shown: Boolean) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture("auto_pause_toggled", properties = autoPauseToggledProperties(shown))
+    }
+
     fun trackSupportContactStarted(faqExpandedCount: Int) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture("support_contact_started", properties = mapOf("faq_expanded_count" to faqExpandedCount))
