@@ -36,10 +36,26 @@ class RunWalkRouteOverlayTest {
         assertFalse(RunWalkRouteOverlay.isEligible(RidePersona.CAR_DRIVE))
         assertFalse(RunWalkRouteOverlay.isEligible(RidePersona.AUTO))
 
-        assertTrue(
-            RunWalkRouteOverlay.strokeWidthPx(RidePersona.RUN, isZoomedIn = false, density = 2f) <
-                RunWalkRouteOverlay.strokeWidthPx(RidePersona.CAR_DRIVE, isZoomedIn = false, density = 2f)
+        listOf(2.0f, 2.625f, 3.0f, 3.5f).forEach { density ->
+            val runOverview = RunWalkRouteOverlay.strokeWidthPx(RidePersona.RUN, isZoomedIn = false, density = density)
+            val runZoomed = RunWalkRouteOverlay.strokeWidthPx(RidePersona.RUN, isZoomedIn = true, density = density)
+            val car = RunWalkRouteOverlay.strokeWidthPx(RidePersona.CAR_DRIVE, isZoomedIn = true, density = density)
+            assertTrue("run overview ($runOverview) must be thinner than car ($car) at $density", runOverview < car)
+            assertTrue("run zoomed ($runZoomed) must be thinner than car ($car) at $density", runZoomed < car)
+        }
+    }
+
+    @Test
+    fun `legacy ride without checkpoints scales raw haversine to official distance`() {
+        val walk = straightWalk(lengthMeters = 5_090, stepMeters = 10.0).map {
+            it.copy(cumulativeDistanceMeters = null)
+        }
+        val markers = RunWalkRouteOverlay.buildDistanceMarkers(
+            walk,
+            imperial = false,
+            authoritativeTotalDistanceMeters = 4_800.0,
         )
+        assertEquals(listOf(1, 2, 3, 4), markers.map { it.unitNumber })
     }
 
     @Test

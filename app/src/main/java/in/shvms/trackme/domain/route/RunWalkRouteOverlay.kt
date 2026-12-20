@@ -79,13 +79,19 @@ internal object RunWalkRouteOverlay {
 
     /**
      * R1: density-aware stroke width in pixels for GoogleMap Polyline.
-     * Run/Walk draws noticeably thinner than wheels so parallel footpaths stay distinct.
+     * Both Run/Walk and wheeled widths are defined in dp so Run/Walk stays strictly thinner
+     * across every screen density (2.0, 2.625, 3.0, 3.5+).
      */
     fun strokeWidthPx(persona: RidePersona, isZoomedIn: Boolean, density: Float): Float {
         val safeDensity = density.coerceAtLeast(1f)
-        if (!isEligible(persona)) return 10f
-        val dp = if (isZoomedIn) 3.8f else 2.8f
-        return (dp * safeDensity).coerceIn(4f, 16f)
+        val dp = if (!isEligible(persona)) {
+            5.0f
+        } else if (isZoomedIn) {
+            3.6f
+        } else {
+            2.6f
+        }
+        return dp * safeDensity
     }
 
     /**
@@ -150,10 +156,11 @@ internal object RunWalkRouteOverlay {
     fun buildDistanceMarkers(
         samples: List<RouteOverlaySample>,
         imperial: Boolean = false,
+        authoritativeTotalDistanceMeters: Double? = null,
     ): List<RouteDistanceMarker> {
         if (samples.size < 2) return emptyList()
         val unitMeters = if (imperial) METERS_PER_MILE else METERS_PER_KM
-        val cumDist = canonicalCumulativeDistances(samples)
+        val cumDist = canonicalCumulativeDistances(samples, authoritativeTotalDistanceMeters)
         val total = cumDist.lastOrNull() ?: return emptyList()
         val maxCompleted = floor(total / unitMeters).toInt()
         if (maxCompleted <= 0) return emptyList()
@@ -246,7 +253,10 @@ internal object RunWalkRouteOverlay {
             )
         }
 
-    fun canonicalCumulativeDistances(samples: List<RouteOverlaySample>): DoubleArray {
+    fun canonicalCumulativeDistances(
+        samples: List<RouteOverlaySample>,
+        authoritativeTotalDistanceMeters: Double? = null,
+    ): DoubleArray {
         val result = DoubleArray(samples.size)
         val hasCheckpoints = samples.count { it.cumulativeDistanceMeters != null } >= max(2, samples.size / 2)
         if (hasCheckpoints) {
@@ -267,6 +277,13 @@ internal object RunWalkRouteOverlay {
                 running += haversineMeters(prev.latitude, prev.longitude, curr.latitude, curr.longitude)
             }
             result[i] = running
+        }
+        val official = authoritativeTotalDistanceMeters?.takeIf { it.isFinite() && it >= 0.0 }
+        if (official != null && running > 0.0) {
+            val scale = official / running
+            for (i in result.indices) {
+                result[i] = (result[i] * scale).coerceAtMost(official)
+            }
         }
         return result
     }
