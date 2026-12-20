@@ -886,6 +886,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val retry: String = s("retry", "Retry")
     val exportRetryMessage: String = s("exportRetryMessage", "Map capture failed. Check that the preview is ready, then retry.")
     val notEnoughGpsDataForExport: String = s("notEnoughGpsDataForExport", "Not enough GPS data to create a share image.")
+    val routeHiddenTooShortToTrim: String = s("routeHiddenTooShortToTrim", "Route hidden: too short to trim")
     val mapStyle: String = s("mapStyle", "Map Style:")
     val routeColor: String = s("routeColor", "Route Color:")
     val statsOverlay: String = s("statsOverlay", "Stats Overlay:")
@@ -1792,6 +1793,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "retry" to "Reintentar",
             "exportRetryMessage" to "No se pudo capturar el mapa. Comprueba la vista previa y reintenta.",
             "notEnoughGpsDataForExport" to "No hay suficientes datos GPS para crear una imagen para compartir.",
+            "routeHiddenTooShortToTrim" to "Ruta oculta: demasiado corta para recortar",
             "totalDistance" to "Distancia Total",
             "elevationGain" to "Ganancia de Altitud",
             "signOut" to "Cerrar Sesión",
@@ -2697,6 +2699,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "retry" to "Réessayer",
             "exportRetryMessage" to "La capture de la carte a échoué. Vérifiez l’aperçu, puis réessayez.",
             "notEnoughGpsDataForExport" to "Pas assez de données GPS pour créer une image à partager.",
+            "routeHiddenTooShortToTrim" to "Parcours masqué : trop court pour être rogné",
             "totalDistance" to "Distance Totale",
             "elevationGain" to "Gain d'altitude",
             "signOut" to "Se déconnecter",
@@ -3602,6 +3605,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "retry" to "Erneut versuchen",
             "exportRetryMessage" to "Die Kartenaufnahme ist fehlgeschlagen. Prüfen Sie die Vorschau und versuchen Sie es erneut.",
             "notEnoughGpsDataForExport" to "Nicht genügend GPS-Daten für ein teilbares Bild.",
+            "routeHiddenTooShortToTrim" to "Strecke ausgeblendet: zu kurz zum Kürzen",
             "totalDistance" to "Gesamtdistanz",
             "elevationGain" to "Höhengewinn",
             "signOut" to "Abmelden",
@@ -4507,6 +4511,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "retry" to "फिर कोशिश करें",
             "exportRetryMessage" to "मैप कैप्चर विफल हुआ। प्रीव्यू तैयार है या नहीं जांचकर फिर कोशिश करें।",
             "notEnoughGpsDataForExport" to "शेयर इमेज बनाने के लिए पर्याप्त GPS डेटा नहीं है।",
+            "routeHiddenTooShortToTrim" to "मार्ग छिपाया गया: ट्रिम करने के लिए बहुत छोटा है",
             "totalDistance" to "कुल दूरी",
             "elevationGain" to "कुल ऊंचाई",
             "signOut" to "साइन आउट",
@@ -5412,6 +5417,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "retry" to "再試行",
             "exportRetryMessage" to "地図のキャプチャに失敗しました。プレビューを確認して再試行してください。",
             "notEnoughGpsDataForExport" to "共有画像を作成するにはGPSデータが不足しています。",
+            "routeHiddenTooShortToTrim" to "ルート非表示：短すぎてトリミングできません",
             "totalDistance" to "総走行距離",
             "elevationGain" to "獲得標高",
             "signOut" to "サインアウト",
@@ -6317,6 +6323,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "retry" to "重试",
             "exportRetryMessage" to "地图捕获失败。请确认预览已准备好后重试。",
             "notEnoughGpsDataForExport" to "GPS 数据不足，无法创建分享图片。",
+            "routeHiddenTooShortToTrim" to "路线已隐藏：太短无法裁剪",
             "totalDistance" to "总距离",
             "elevationGain" to "累计爬升",
             "signOut" to "退出登录",

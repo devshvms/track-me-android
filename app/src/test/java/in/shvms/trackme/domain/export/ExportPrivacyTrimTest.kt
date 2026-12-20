@@ -26,11 +26,28 @@ class ExportPrivacyTrimTest {
     }
 
     @Test
-    fun shortRouteRemainsAvailableForGracefulExport() {
-        val points = listOf(point(0), point(1), point(2))
+    fun shortRouteIsHiddenWhenTrimOnAndPreservedWhenTrimOff() {
+        val points = listOf(point(0), point(1), point(2)) // 200 m <= 400 m
 
-        assertEquals(points, trimGpsPointsForExport(points, trimMeters = 200.0) { _, _ -> 100.0 })
-        assertEquals(points, trimGpsPointsForExport(points, trimMeters = 0.0) { _, _ -> 100.0 })
+        val hidden = trimGpsPointsWithOutcome(points, trimMeters = 200.0) { _, _ -> 100.0 }
+        assertEquals(emptyList<GPSPointEntity>(), hidden.points)
+        assertEquals(true, hidden.hiddenTooShortToTrim)
+        assertEquals(emptyList<GPSPointEntity>(), trimGpsPointsForExport(points, trimMeters = 200.0) { _, _ -> 100.0 })
+
+        // Trim off preserves the route verbatim
+        val untrimmed = trimGpsPointsWithOutcome(points, trimMeters = 0.0) { _, _ -> 100.0 }
+        assertEquals(points, untrimmed.points)
+        assertEquals(false, untrimmed.hiddenTooShortToTrim)
+
+        // Exact 400 m boundary is hidden when trim is 200 m
+        val exactly400 = (0..4).map(::point)
+        assertEquals(true, trimGpsPointsWithOutcome(exactly400, trimMeters = 200.0) { _, _ -> 100.0 }.hiddenTooShortToTrim)
+
+        // Above 400 m trims both ends cleanly
+        val above400 = (0..5).map(::point)
+        val ok = trimGpsPointsWithOutcome(above400, trimMeters = 200.0) { _, _ -> 100.0 }
+        assertEquals(false, ok.hiddenTooShortToTrim)
+        assertEquals(listOf(above400[2], above400[3]), ok.points)
     }
 
     @Test

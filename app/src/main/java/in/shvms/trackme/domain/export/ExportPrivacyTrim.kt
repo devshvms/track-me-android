@@ -17,18 +17,26 @@ internal fun gpsDistanceMeters(from: GPSPointEntity, to: GPSPointEntity): Double
     return earthRadius * 2.0 * atan2(sqrt(h), sqrt(1.0 - h))
 }
 
+internal data class PrivacyTrimResult(
+    val points: List<GPSPointEntity>,
+    val hiddenTooShortToTrim: Boolean,
+)
+
 /**
- * Returns a presentation-only route with a distance trim at each end.
+ * TASK-431 — trims a presentation-only route at each end.
  *
- * The stored ride and its GPS points are never mutated. Sparse/short routes that cannot retain
- * two points after trimming are returned unchanged so export remains graceful.
+ * The stored ride and its GPS points are never mutated. When trim is enabled (`trimMeters > 0`)
+ * and the route is `<= trimMeters * 2` (400 m or less for the default 200 m trim), the route
+ * cannot be trimmed safely, so this returns an empty list with `hiddenTooShortToTrim = true`
+ * rather than leaking the rider's exact start and finish.
  */
-internal fun trimGpsPointsForExport(
+internal fun trimGpsPointsWithOutcome(
     points: List<GPSPointEntity>,
     trimMeters: Double,
     distanceMeters: (GPSPointEntity, GPSPointEntity) -> Double = ::gpsDistanceMeters
-): List<GPSPointEntity> {
-    if (points.size < 2 || trimMeters <= 0.0) return points
+): PrivacyTrimResult {
+    if (trimMeters <= 0.0) return PrivacyTrimResult(points, hiddenTooShortToTrim = false)
+    if (points.size < 2) return PrivacyTrimResult(emptyList(), hiddenTooShortToTrim = points.isNotEmpty())
 
     val segmentDistances = DoubleArray(points.lastIndex)
     var totalMeters = 0.0
@@ -38,7 +46,9 @@ internal fun trimGpsPointsForExport(
         totalMeters += segment
     }
 
-    if (totalMeters <= trimMeters * 2.0) return points
+    if (totalMeters <= trimMeters * 2.0) {
+        return PrivacyTrimResult(emptyList(), hiddenTooShortToTrim = true)
+    }
 
     var startIndex = 0
     var startMeters = 0.0
@@ -54,5 +64,15 @@ internal fun trimGpsPointsForExport(
         endIndex--
     }
 
-    return if (startIndex < endIndex) points.subList(startIndex, endIndex + 1) else points
+    return if (startIndex < endIndex) {
+        PrivacyTrimResult(points.subList(startIndex, endIndex + 1), hiddenTooShortToTrim = false)
+    } else {
+        PrivacyTrimResult(emptyList(), hiddenTooShortToTrim = true)
+    }
 }
+
+internal fun trimGpsPointsForExport(
+    points: List<GPSPointEntity>,
+    trimMeters: Double,
+    distanceMeters: (GPSPointEntity, GPSPointEntity) -> Double = ::gpsDistanceMeters
+): List<GPSPointEntity> = trimGpsPointsWithOutcome(points, trimMeters, distanceMeters).points
