@@ -57,8 +57,8 @@ internal data class ShareCardRoute(
     val runIntensities: List<List<Float>>? = null,
     val fastestSegment: List<RouteCoordinate>? = null,
     /**
-     * Whether both ends were really cut back. `trimGpsPointsForExport` returns a route of 400 m or
-     * less **unchanged**, which would print the rider's exact start and finish.
+     * Whether both ends were really cut back. When trim is on, `trimGpsPointsForExport` returns
+     * empty points for a route of 400 m or less (and `trimGpsPointsWithOutcome` flags it hidden).
      */
     val endsTrimmed: Boolean,
 )

@@ -170,7 +170,9 @@ internal object ExportTemplateAggregate {
         link: String?,
     ): TemplateContent {
         val itinerary: Itinerary? = AggregateSelection.itinerary(legs)
-        val totalMeters = legs.sumOf { it.distanceMeters }
+        // TASK-431: keep every selected ride's official distance in the total even when privacy
+        // trim hides a short (<= 400 m) ride's route line and omits it from geocodable legs.
+        val totalMeters = routes.sumOf { it.ride.ride.postRideCalculation?.distance ?: 0.0 }
         val (runs, joins, palette) = geometry(routes)
         val coverage = coverageLine(legs, strings, locale)
         // The same formatter the single-ride hero uses: an aggregate total must not read in a

@@ -305,7 +305,10 @@ fun RideDetailScreen(
     var mapInstance by remember { mutableStateOf<com.google.android.gms.maps.GoogleMap?>(null) }
 
     val exportCanRender = remember(rideWithPoints?.points) {
-        trimGpsPointsForExport(rideWithPoints?.points.orEmpty(), AppConfig.PRIVACY_TRIM_METERS).size >= 2
+        rideWithPoints?.points.orEmpty().size >= 2
+    }
+    val routeHiddenWhenTrimmed = remember(rideWithPoints?.points) {
+        trimGpsPointsWithOutcome(rideWithPoints?.points.orEmpty(), AppConfig.PRIVACY_TRIM_METERS).hiddenTooShortToTrim
     }
 
     LaunchedEffect(rideId) {
@@ -1592,6 +1595,7 @@ fun RideDetailScreen(
             initialPrivacyTrim = true,
             templates = templatesSupport,
             canExport = exportCanRender,
+            routeHiddenWhenTrimmed = routeHiddenWhenTrimmed,
             isExporting = exportInProgress,
             errorMessage = when (exportFailure) {
                 ExportPreviewFailure.Render -> strings.exportRetryMessage

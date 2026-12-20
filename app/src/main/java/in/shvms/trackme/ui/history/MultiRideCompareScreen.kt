@@ -174,8 +174,9 @@ fun MultiRideCompareScreen(
     val cameraPositionState = rememberCameraPositionState {
         if (bounds != null) position = initialRouteCamera(allLatLngs, bounds)
     }
+    val hasExportableRide = remember(routes) { routes.any { it.ride.points.size >= 2 } }
     val openPreview = {
-        if (visibleRoutes.isEmpty()) {
+        if (!hasExportableRide) {
             messenger.show(strings.compareRidesMapNotReady)
         } else {
             showPreview = true
@@ -219,7 +220,8 @@ fun MultiRideCompareScreen(
                         properties = MapProperties(isTrafficEnabled = false, mapStyleOptions = mapStyle),
                         uiSettings = MapUiSettings(zoomControlsEnabled = false, compassEnabled = false)
                     ) {
-                        visibleRoutes.forEachIndexed { index, route ->
+                        routes.forEachIndexed { index, route ->
+                            if (route.points.isEmpty()) return@forEachIndexed
                             val routeColor = comparisonRouteColors[index % comparisonRouteColors.size]
                             val latLngs = route.points.map { LatLng(it.presentationLatitude, it.presentationLongitude) }
                             Polyline(points = latLngs, color = Color(routeColor), width = 8f)
@@ -293,7 +295,7 @@ fun MultiRideCompareScreen(
             }
             Button(
                 onClick = openPreview,
-                enabled = visibleRoutes.isNotEmpty(),
+                enabled = hasExportableRide,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             ) {
                 Icon(Icons.Default.Share, contentDescription = null)
@@ -306,7 +308,6 @@ fun MultiRideCompareScreen(
     if (showPreview) {
         UnifiedAggregateRidePreviewDialog(
             routes = routes,
-            visibleRoutes = visibleRoutes,
             onDismiss = { showPreview = false }
         )
     }
@@ -315,7 +316,6 @@ fun MultiRideCompareScreen(
 @Composable
 private fun UnifiedAggregateRidePreviewDialog(
     routes: List<ComparisonRoute>,
-    visibleRoutes: List<ComparisonRoute>,
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -338,26 +338,25 @@ private fun UnifiedAggregateRidePreviewDialog(
     val unitSystem by app.preferencesManager.unitSystem.collectAsState()
     val imperial = unitSystem == "imperial"
     val locale = java.util.Locale.getDefault()
-    var placedLegs by remember(visibleRoutes) { mutableStateOf<List<SelectionLeg>?>(null) }
-    val plainLegs = remember(visibleRoutes) { ExportTemplateAggregate.legs(visibleRoutes) }
+    var placedLegs by remember(routes) { mutableStateOf<List<SelectionLeg>?>(null) }
+    val plainLegs = remember(routes) { ExportTemplateAggregate.legs(routes) }
     val availableTemplates = remember(plainLegs) { ExportTemplateAggregate.available(plainLegs) }
-    val aggregateDateLine = remember(visibleRoutes, locale, strings) {
+    val aggregateDateLine = remember(routes, locale, strings) {
         val monthFormat = java.text.SimpleDateFormat(
             android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMy"), locale,
         )
-        ExportTemplateAggregate.dateLine(visibleRoutes, strings, locale) { monthFormat.format(java.util.Date(it)) }
+        ExportTemplateAggregate.dateLine(routes, strings, locale) { monthFormat.format(java.util.Date(it)) }
     }
 
     /** The selection as the chosen options describe it: trimmed or whole, named or not. */
-    fun templateRoutes(privacyTrim: Boolean): List<ComparisonRoute> = visibleRoutes
+    fun templateRoutes(privacyTrim: Boolean): List<ComparisonRoute> = routes
         .map { route -> if (privacyTrim) route else route.copy(points = route.ride.points) }
-        .filter { it.points.isNotEmpty() }
 
     fun templateLegs(place: PlaceReference): List<SelectionLeg> =
         if (place == PlaceReference.OFF) plainLegs else placedLegs ?: plainLegs
 
-    val templatesSupport = remember(visibleRoutes, plainLegs, placedLegs, availableTemplates, imperial, strings, aggregateDateLine) {
-        if (availableTemplates.isEmpty() || visibleRoutes.isEmpty()) {
+    val templatesSupport = remember(routes, plainLegs, placedLegs, availableTemplates, imperial, strings, aggregateDateLine) {
+        if (availableTemplates.isEmpty() || routes.isEmpty()) {
             null
         } else {
             ExportTemplatesSupport(
@@ -381,7 +380,7 @@ private fun UnifiedAggregateRidePreviewDialog(
                     // single-ride path was careful to avoid.
                     if (placedLegs == null) {
                         scope.launch {
-                            placedLegs = ExportTemplateAggregate.legsWithPlaces(visibleRoutes, androidGeocoder(context))
+                            placedLegs = ExportTemplateAggregate.legsWithPlaces(routes, androidGeocoder(context))
                         }
                     }
                 },
@@ -446,7 +445,7 @@ private fun UnifiedAggregateRidePreviewDialog(
                     imperial = imperial,
                     dateLine = aggregateDateLine,
                 ) ?: error("aggregate template render returned no bitmap")
-                writeTemplatePng(context, bitmap, visibleRoutes.first().ride.ride.id, choice.id).also { bitmap.recycle() }
+                writeTemplatePng(context, bitmap, routes.first().ride.ride.id, choice.id).also { bitmap.recycle() }
             }.onSuccess { file ->
                 `in`.shvms.trackme.analytics.AnalyticsManager.trackExportRendered(
                     kind = kind,
@@ -531,7 +530,11 @@ private fun UnifiedAggregateRidePreviewDialog(
         val (exportWidth, exportHeight) = settings.exportSize
         val exportRoutes = routes
             .map { route -> if (settings.privacyTrim) route else route.copy(points = route.ride.points) }
-            .filter { it.points.isNotEmpty() }
+        if (exportRoutes.none { it.points.isNotEmpty() }) {
+            isExporting = false
+            messenger.show(strings.compareRidesMapNotReady)
+            return
+        }
         val exportConnectors = comparisonConnectors(exportRoutes)
         val exportMarkerSize = ExportRenderScale.markerSize(exportWidth)
         val exportStroke = ExportRenderScale.routeStroke(exportWidth)
@@ -548,6 +551,7 @@ private fun UnifiedAggregateRidePreviewDialog(
                 settings.mapStyle(context)?.let { exportMap.setMapStyle(it) }
                 val allPoints = mutableListOf<LatLng>()
                 exportRoutes.forEachIndexed { index, route ->
+                    if (route.points.isEmpty()) return@forEachIndexed
                     val routeColor = comparisonRouteColors[index % comparisonRouteColors.size]
                     val latLngs = route.points.map { LatLng(it.presentationLatitude, it.presentationLongitude) }
                     allPoints += latLngs
@@ -662,7 +666,9 @@ private fun UnifiedAggregateRidePreviewDialog(
         initialShowLegend = true,
         initialShowSequence = true,
         showAggregateControls = true,
-        canExport = visibleRoutes.isNotEmpty(),
+        canExport = routes.any { it.ride.points.size >= 2 },
+        routeHiddenWhenTrimmed = routes.any { it.points.isEmpty() && it.ride.points.size >= 2 },
+        blockCustomExportWhenHidden = routes.all { it.points.isEmpty() },
         templates = templatesSupport,
         isExporting = isExporting,
         errorMessage = when (exportFailure) {
@@ -679,7 +685,7 @@ private fun UnifiedAggregateRidePreviewDialog(
             routes.map { route ->
                 if (settings.privacyTrim) route else route.copy(points = route.ride.points)
             }
-        }.filter { it.points.isNotEmpty() }
+        }
         val previewConnectors = remember(previewRoutes) { comparisonConnectors(previewRoutes) }
         val allLatLngs = remember(previewRoutes) {
             previewRoutes.flatMap { route -> route.points.map { LatLng(it.presentationLatitude, it.presentationLongitude) } }
@@ -773,6 +779,7 @@ private fun UnifiedAggregateRidePreviewDialog(
                         previewFrameWidthPx = previewWidthPx
                     }
                     previewRoutes.forEachIndexed { index, route ->
+                        if (route.points.isEmpty()) return@forEachIndexed
                         val routeColor = comparisonRouteColors[index % comparisonRouteColors.size]
                         val latLngs = route.points.map { LatLng(it.presentationLatitude, it.presentationLongitude) }
                         Polyline(points = latLngs, color = Color(routeColor), width = previewStroke)
