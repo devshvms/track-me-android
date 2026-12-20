@@ -2,12 +2,14 @@ package `in`.shvms.trackme.analytics
 
 import `in`.shvms.trackme.data.local.entity.GPSPointEntity
 import `in`.shvms.trackme.data.local.entity.PauseOrigin
+import `in`.shvms.trackme.data.local.entity.PauseOriginConverters
 import `in`.shvms.trackme.data.local.entity.isConfirmedAutoPause
 import `in`.shvms.trackme.data.local.entity.isExplicitAutoPause
 import `in`.shvms.trackme.data.local.entity.isManualPauseBoundary
 import `in`.shvms.trackme.data.local.entity.isUnknownPauseOrigin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,5 +84,20 @@ class Task418FoundationTest {
         assertFalse(legacyUnknown.isManualPauseBoundary)
         // Legacy helper kept intact for pre-TASK-419 callers
         assertTrue(legacyUnknown.isExplicitAutoPause)
+    }
+
+    @Test
+    fun `PauseOrigin fromStoredValue and converter reject malformed values identically to iOS`() {
+        val converter = PauseOriginConverters()
+        assertEquals(PauseOrigin.AUTO, PauseOrigin.fromStoredValue("AUTO"))
+        assertEquals(PauseOrigin.MANUAL, PauseOrigin.fromStoredValue("MANUAL"))
+        assertEquals(PauseOrigin.AUTO, converter.fromStoredValue("AUTO"))
+        assertEquals(PauseOrigin.MANUAL, converter.fromStoredValue("MANUAL"))
+
+        val malformed = listOf(null, "", " ", " AUTO ", "MANUAL\n", "auto", "manual", "UNKNOWN", "BOGUS")
+        malformed.forEach { raw ->
+            assertNull("Expected null for PauseOrigin.fromStoredValue($raw)", PauseOrigin.fromStoredValue(raw))
+            assertNull("Expected null for converter.fromStoredValue($raw)", converter.fromStoredValue(raw))
+        }
     }
 }

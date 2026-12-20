@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,17 +74,31 @@ class FeatureFlagsManager internal constructor(
         listenerRegistration = firestore
             .collection(COLLECTION_CONFIG)
             .document(DOCUMENT_FEATURE_FLAGS)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
                     Log.w(TAG, "Feature flags listen failed; retaining cached values", error)
                     return@addSnapshotListener
                 }
-                if (snapshot != null && snapshot.exists()) {
-                    applyRemoteDocument(snapshot.data)
-                } else {
-                    clearRemoteOverrides()
+                if (snapshot == null) {
+                    Log.w(TAG, "Feature flags snapshot was null; retaining cached values")
+                    return@addSnapshotListener
                 }
+                handleSnapshot(
+                    exists = snapshot.exists(),
+                    isFromCache = snapshot.metadata.isFromCache,
+                    data = snapshot.data,
+                )
             }
+    }
+
+    internal fun handleSnapshot(exists: Boolean, isFromCache: Boolean, data: Map<String, Any?>?) {
+        if (exists) {
+            applyRemoteDocument(data, recordSyncTimestamp = !isFromCache)
+        } else if (!isFromCache) {
+            clearRemoteOverrides()
+        } else {
+            Log.d(TAG, "Ignoring cache-only missing feature_flags snapshot; retaining persisted overrides")
+        }
     }
 
     fun stopRemoteSync() {
@@ -91,7 +106,7 @@ class FeatureFlagsManager internal constructor(
         listenerRegistration = null
     }
 
-    internal fun applyRemoteDocument(raw: Map<String, Any?>?) {
+    internal fun applyRemoteDocument(raw: Map<String, Any?>?, recordSyncTimestamp: Boolean = true) {
         val resolved = parseFeatureFlagPayload(raw)
         val editor = prefs.edit()
         FeatureFlag.entries.forEach { flag ->
@@ -102,7 +117,9 @@ class FeatureFlagsManager internal constructor(
                 editor.remove(flag.key)
             }
         }
-        editor.putLong(KEY_LAST_SYNC_MILLIS, clockMillis())
+        if (recordSyncTimestamp) {
+            editor.putLong(KEY_LAST_SYNC_MILLIS, clockMillis())
+        }
         editor.apply()
         _flags.value = resolved
     }

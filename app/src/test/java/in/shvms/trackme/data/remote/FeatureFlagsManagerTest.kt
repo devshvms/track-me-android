@@ -92,6 +92,50 @@ class FeatureFlagsManagerTest {
     }
 
     @Test
+    fun `offline relaunch with persisted override ignores empty cache snapshot and clears only on server-confirmed deletion`() {
+        val prefs = context.getSharedPreferences(FeatureFlagsManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val first = FeatureFlagsManager(prefs, clockMillis = { 1_700_000_000_000L })
+        first.handleSnapshot(
+            exists = true,
+            isFromCache = false,
+            data = mapOf(
+                FeatureFlag.RX_JOIN_RIDES.key to true,
+                FeatureFlag.RX_RIDE_INSPECTION.key to true,
+            ),
+        )
+        assertTrue(first.isEnabled(FeatureFlag.RX_JOIN_RIDES))
+        assertTrue(first.isEnabled(FeatureFlag.RX_RIDE_INSPECTION))
+        assertEquals(1_700_000_000_000L, first.lastRemoteSyncEpochMillis())
+
+        // Offline relaunch reads persisted overrides before any server snapshot arrives.
+        val restarted = FeatureFlagsManager(prefs, clockMillis = { 1_700_000_005_000L })
+        assertTrue(restarted.isEnabled(FeatureFlag.RX_JOIN_RIDES))
+        assertTrue(restarted.isEnabled(FeatureFlag.RX_RIDE_INSPECTION))
+
+        // Empty Firestore cache reports missing doc: must NOT clear persisted overrides or timestamp.
+        restarted.handleSnapshot(exists = false, isFromCache = true, data = null)
+        assertTrue(restarted.isEnabled(FeatureFlag.RX_JOIN_RIDES))
+        assertTrue(restarted.isEnabled(FeatureFlag.RX_RIDE_INSPECTION))
+        assertEquals(1_700_000_000_000L, restarted.lastRemoteSyncEpochMillis())
+
+        val afterCacheMissRestart = FeatureFlagsManager(prefs, clockMillis = { 1_700_000_006_000L })
+        assertTrue(afterCacheMissRestart.isEnabled(FeatureFlag.RX_JOIN_RIDES))
+        assertTrue(afterCacheMissRestart.isEnabled(FeatureFlag.RX_RIDE_INSPECTION))
+
+        // Real server-confirmed deletion clears overrides and persists cleared state.
+        restarted.handleSnapshot(exists = false, isFromCache = false, data = null)
+        assertFalse(restarted.isEnabled(FeatureFlag.RX_JOIN_RIDES))
+        assertFalse(restarted.isEnabled(FeatureFlag.RX_RIDE_INSPECTION))
+        assertEquals(1_700_000_005_000L, restarted.lastRemoteSyncEpochMillis())
+
+        val afterServerDeleteRestart = FeatureFlagsManager(prefs, clockMillis = { 1_700_000_010_000L })
+        assertFalse(afterServerDeleteRestart.isEnabled(FeatureFlag.RX_JOIN_RIDES))
+        assertFalse(afterServerDeleteRestart.isEnabled(FeatureFlag.RX_RIDE_INSPECTION))
+
+        assertTrue(context.getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE).all.isEmpty())
+    }
+
+    @Test
     fun `feature flags remain decoupled from telemetry delivery suppression`() {
         val prefs = context.getSharedPreferences(FeatureFlagsManager.PREFS_NAME, Context.MODE_PRIVATE)
         val manager = FeatureFlagsManager(prefs)
@@ -110,5 +154,7 @@ class FeatureFlagsManagerTest {
         assertFalse(sourceText!!.contains("TelemetryEnvironment"))
         assertFalse(sourceText.contains("AnalyticsManager"))
         assertFalse(sourceText.contains("telemetry_settings"))
+        assertTrue(sourceText.contains("MetadataChanges.INCLUDE"))
+        assertTrue(sourceText.contains("snapshot.metadata.isFromCache"))
     }
 }

@@ -14,6 +14,11 @@ enum class PauseOrigin {
     MANUAL;
 
     companion object {
+        /**
+         * Strict exact-token wire parser shared with iOS `PauseOriginWire.normalize`:
+         * accepts only exact `"AUTO"` or `"MANUAL"`. Whitespace-padded, lowercase, empty,
+         * `"UNKNOWN"`, or unrecognized values return `null`.
+         */
         fun fromStoredValue(value: String?): PauseOrigin? =
             entries.firstOrNull { it.name == value }
     }
