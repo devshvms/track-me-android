@@ -459,17 +459,28 @@ fun RideDetailScreen(
             var showAutoPauses by rememberSaveable(rideId) { mutableStateOf(true) }
             var expandedChart by remember { mutableStateOf(false) }
             var expandedMap by remember { mutableStateOf(false) }
-            val chartReadModel by produceState(
-                initialValue = remember(points) {
-                    if (points.size <= 512) RideChartReadModel.fromEntities(points) else RideChartReadModel.empty()
-                },
-                key1 = points,
-                key2 = rideInspectionEnabled,
-            ) {
-                if (rideInspectionEnabled && points.size > 512) {
-                    value = withContext(Dispatchers.Default) { RideChartReadModel.fromEntities(points) }
+            val syncChartReadModel = remember(points, ride.startTime, rideInspectionEnabled) {
+                if (rideInspectionEnabled && points.size <= 512) {
+                    RideChartReadModel.fromEntities(points, rideStartMillis = ride.startTime)
+                } else {
+                    null
                 }
             }
+            val asyncChartReadModel by produceState<RideChartReadModel?>(
+                initialValue = null,
+                key1 = points,
+                key2 = ride.startTime,
+                key3 = rideInspectionEnabled,
+            ) {
+                value = if (rideInspectionEnabled && points.size > 512) {
+                    withContext(Dispatchers.Default) {
+                        RideChartReadModel.fromEntities(points, rideStartMillis = ride.startTime)
+                    }
+                } else {
+                    null
+                }
+            }
+            val chartReadModel = syncChartReadModel ?: asyncChartReadModel ?: RideChartReadModel.empty()
             
             var columnScrollEnabled by remember { mutableStateOf(true) }
             val scrollState = rememberScrollState()
@@ -968,6 +979,16 @@ fun RideDetailScreen(
                             showAutoPauses = showAutoPauses,
                             strings = strings,
                             modifier = Modifier.padding(horizontal = 16.dp),
+                            onFocusPause = { pause ->
+                                if (chartReadModel.maxVisualX > 0f) {
+                                    val pad = (pause.endVisualX - pause.startVisualX)
+                                        .coerceAtLeast(chartReadModel.maxVisualX * 0.01f) * 0.5f
+                                    chartViewport = chartViewport.focusInterval(
+                                        start = (pause.startVisualX - pad) / chartReadModel.maxVisualX,
+                                        end = (pause.endVisualX + pad) / chartReadModel.maxVisualX,
+                                    )
+                                }
+                            },
                         )
                         if (expandedChart) {
                             ExpandedRideChartDialog(

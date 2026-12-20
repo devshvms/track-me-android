@@ -8,8 +8,10 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,8 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +103,7 @@ import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
 import `in`.shvms.trackme.ui.components.moveSafely
 import `in`.shvms.trackme.ui.home.components.MapLayerHorizontalDrawerButton
 import `in`.shvms.trackme.ui.localization.AppStrings
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -149,14 +154,14 @@ internal fun RideChartControlsBar(
         IconButton(
             onClick = onZoomOut,
             enabled = viewport.isZoomed,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(Icons.Default.Remove, contentDescription = strings.zoomOutLabel)
         }
         IconButton(
             onClick = onZoomIn,
             enabled = viewport.span > RideChartViewport.MIN_SPAN + 0.001f,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(Icons.Default.Add, contentDescription = strings.zoomInLabel)
         }
@@ -172,7 +177,7 @@ internal fun RideChartControlsBar(
         if (onExpand != null) {
             IconButton(
                 onClick = onExpand,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(Icons.Default.Fullscreen, contentDescription = strings.expandChart)
             }
@@ -189,6 +194,7 @@ internal fun RideInspectorSummaryRow(
     showAutoPauses: Boolean,
     strings: AppStrings,
     modifier: Modifier = Modifier,
+    onFocusPause: ((RideChartPauseInterval) -> Unit)? = null,
 ) {
     val clamped = scrubIndex.coerceIn(0, (readModel.samples.size - 1).coerceAtLeast(0))
     val elapsedMs = readModel.elapsedMillisForRawIndex(clamped)
@@ -230,6 +236,11 @@ internal fun RideInspectorSummaryRow(
                     Surface(
                         color = chipColor.copy(alpha = 0.18f),
                         shape = RoundedCornerShape(50),
+                        modifier = if (onFocusPause != null) {
+                            Modifier.clickable { onFocusPause(pause) }
+                        } else {
+                            Modifier
+                        },
                     ) {
                         Text(
                             text = label,
@@ -286,7 +297,7 @@ internal fun RideBoundedInspectionChart(
     strings: AppStrings,
     modifier: Modifier = Modifier,
 ) {
-    if (!readModel.isPlottable || points.isEmpty()) return
+    if (!readModel.isPlottable || readModel.samples.isEmpty() || points.isEmpty()) return
 
     val speedRange = if (maxSpeed == minSpeed) 1f else (maxSpeed - minSpeed)
     val altRange = if (maxAlt == minAlt) 1f else (maxAlt - minAlt)
@@ -313,6 +324,19 @@ internal fun RideBoundedInspectionChart(
         readModel.movingMillisForRawIndex(readModel.nearestRawIndexForVisualX(domainHi))
     }
 
+    val currentViewportState = rememberUpdatedState(viewport)
+    val currentDomainLoState = rememberUpdatedState(domainLo)
+    val currentDomainHiState = rememberUpdatedState(domainHi)
+    val currentVisiblePausesState = rememberUpdatedState(visiblePauses)
+    val currentPointsState = rememberUpdatedState(points)
+    val currentOnScrubState = rememberUpdatedState(onScrub)
+    val currentOnViewportChangeState = rememberUpdatedState(onViewportChange)
+    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
+    var lastTapX by remember { mutableStateOf(0f) }
+
+    val modelMaxIndex = (readModel.samples.size - 1).coerceAtLeast(0)
+    val safeScrubForSemantics = scrubIndex.coerceIn(0, modelMaxIndex)
+
     Column(modifier = modifier) {
         Card(
             shape = RoundedCornerShape(8.dp),
@@ -320,89 +344,133 @@ internal fun RideBoundedInspectionChart(
                 .fillMaxWidth()
                 .weight(1f)
                 .semantics {
-                    val activePause = readModel.pauseIntervalContaining(scrubIndex)
+                    val activePause = readModel.pauseIntervalContaining(safeScrubForSemantics)
                         ?.takeIf { it.kind != RidePauseKind.AUTO || showAutoPauses }
                     val pauseDesc = activePause?.let {
                         ", ${pauseIntervalLabel(it.kind, strings)} ${formatInspectionDuration(it.elapsedDurationMillis)}"
                     } ?: ""
                     contentDescription = buildChartAccessibilityDescription(points, imperial) + pauseDesc
                     progressBarRangeInfo = ProgressBarRangeInfo(
-                        current = scrubIndex.coerceIn(points.indices).toFloat(),
-                        range = 0f..points.lastIndex.toFloat(),
-                        steps = (points.size - 2).coerceAtLeast(0),
+                        current = safeScrubForSemantics.toFloat(),
+                        range = 0f..modelMaxIndex.toFloat(),
+                        steps = (readModel.samples.size - 2).coerceAtLeast(0),
                     )
-                    stateDescription = "${strings.elapsedTimeLabel} ${formatInspectionDuration(readModel.elapsedMillisForRawIndex(scrubIndex))}" + pauseDesc
+                    stateDescription = "${strings.elapsedTimeLabel} ${formatInspectionDuration(readModel.elapsedMillisForRawIndex(safeScrubForSemantics))}" + pauseDesc
                     setProgress { value ->
-                        onScrub(value.toInt().coerceIn(points.indices))
+                        onScrub(value.toInt().coerceIn(0, points.lastIndex))
                         true
                     }
                 },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(readModel, domainLo, domainHi, visiblePauses, onScrub, onViewportChange, viewport) {
-                        awaitEachGesture {
-                            val firstDown = awaitFirstDown(requireUnconsumed = false)
-                            var currentViewport = viewport
-                            var multiTouchUsed = false
-                            var dragMoved = false
-                            do {
-                                val event = awaitPointerEvent()
-                                val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount >= 2 && onViewportChange != null) {
-                                    multiTouchUsed = true
-                                    val zoom = event.calculateZoom()
-                                    val pan = event.calculatePan()
-                                    val w = size.width.coerceAtLeast(1).toFloat()
-                                    val nextSpan = (currentViewport.span / zoom.coerceAtLeast(0.5f))
-                                        .coerceIn(RideChartViewport.MIN_SPAN, 1f)
-                                    val deltaFrac = -(pan.x / w) * currentViewport.span
-                                    currentViewport = if (zoom != 1f) {
-                                        val mid = (currentViewport.startFraction + currentViewport.endFraction) * 0.5f
-                                        val lo = (mid - nextSpan * 0.5f + deltaFrac).coerceIn(0f, 1f - nextSpan)
-                                        RideChartViewport(lo, lo + nextSpan)
-                                    } else {
-                                        currentViewport.panBy(deltaFrac)
-                                    }
-                                    onViewportChange(currentViewport)
-                                    event.changes.forEach { it.consume() }
-                                } else if (!multiTouchUsed && pressedCount == 1) {
-                                    val change = event.changes.first()
-                                    if ((change.position - firstDown.position).getDistance() > 6f) {
-                                        dragMoved = true
-                                        val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                        val targetX = domainLo + frac * domainSpan
-                                        onScrub(readModel.nearestRawIndexForVisualX(targetX).coerceIn(points.indices))
-                                        change.consume()
-                                    }
-                                }
-                            } while (event.changes.any { it.pressed })
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val plotWidthPx = constraints.maxWidth.coerceAtLeast(RideChartReadModel.MIN_PLOT_BUCKETS)
+                val buckets = remember(readModel, viewport, plotWidthPx) {
+                    readModel.buildBuckets(viewport, plotWidthPx)
+                }
 
-                            if (!multiTouchUsed && !dragMoved) {
-                                val frac = (firstDown.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                val targetX = domainLo + frac * domainSpan
-                                val hitPause = visiblePauses.firstOrNull { p ->
-                                    targetX in p.startVisualX..max(p.endVisualX, p.startVisualX + domainSpan * 0.02f)
-                                }
-                                if (hitPause != null) {
-                                    onScrub(hitPause.startRawIndex.coerceIn(points.indices))
-                                } else {
-                                    onScrub(readModel.nearestRawIndexForVisualX(targetX).coerceIn(points.indices))
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(readModel) {
+                            awaitEachGesture {
+                                val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                var localViewport = currentViewportState.value
+                                var multiTouchUsed = false
+                                var horizontalDragLocked = false
+                                var verticalDragYielded = false
+                                val touchSlop = viewConfiguration.touchSlop.coerceAtLeast(6f)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    val vpCallback = currentOnViewportChangeState.value
+                                    if (pressedCount >= 2 && vpCallback != null) {
+                                        multiTouchUsed = true
+                                        val zoom = event.calculateZoom()
+                                        val pan = event.calculatePan()
+                                        val w = size.width.coerceAtLeast(1).toFloat()
+                                        val nextSpan = (localViewport.span / zoom.coerceAtLeast(0.5f))
+                                            .coerceIn(RideChartViewport.MIN_SPAN, 1f)
+                                        val deltaFrac = -(pan.x / w) * localViewport.span
+                                        localViewport = if (zoom != 1f) {
+                                            val mid = (localViewport.startFraction + localViewport.endFraction) * 0.5f
+                                            val lo = (mid - nextSpan * 0.5f + deltaFrac).coerceIn(0f, 1f - nextSpan)
+                                            RideChartViewport(lo, lo + nextSpan)
+                                        } else {
+                                            localViewport.panBy(deltaFrac)
+                                        }
+                                        vpCallback(localViewport)
+                                        event.changes.forEach { it.consume() }
+                                    } else if (!multiTouchUsed && !verticalDragYielded && pressedCount == 1) {
+                                        val change = event.changes.first()
+                                        val dx = change.position.x - firstDown.position.x
+                                        val dy = change.position.y - firstDown.position.y
+                                        if (!horizontalDragLocked && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                                            if (abs(dx) > abs(dy)) {
+                                                horizontalDragLocked = true
+                                            } else {
+                                                verticalDragYielded = true
+                                            }
+                                        }
+                                        if (horizontalDragLocked) {
+                                            val lo = currentDomainLoState.value
+                                            val hi = currentDomainHiState.value
+                                            val span = (hi - lo).coerceAtLeast(1f)
+                                            val maxPtsIdx = (currentPointsState.value.size - 1).coerceAtLeast(0)
+                                            val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                            val targetX = lo + frac * span
+                                            currentOnScrubState.value(
+                                                readModel.nearestRawIndexForVisualX(targetX).coerceIn(0, maxPtsIdx)
+                                            )
+                                            change.consume()
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+
+                                if (!multiTouchUsed && !horizontalDragLocked && !verticalDragYielded) {
+                                    val lo = currentDomainLoState.value
+                                    val hi = currentDomainHiState.value
+                                    val span = (hi - lo).coerceAtLeast(1f)
+                                    val maxPtsIdx = (currentPointsState.value.size - 1).coerceAtLeast(0)
+                                    val frac = (firstDown.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    val targetX = lo + frac * span
+                                    val hitPause = currentVisiblePausesState.value.firstOrNull { p ->
+                                        targetX in p.startVisualX..max(p.endVisualX, p.startVisualX + span * 0.02f)
+                                    }
+                                    val nowMs = firstDown.uptimeMillis
+                                    val isDoubleTap = (nowMs - lastTapTimeMs) in 1L..320L && abs(firstDown.position.x - lastTapX) < 36f
+                                    lastTapTimeMs = nowMs
+                                    lastTapX = firstDown.position.x
+                                    val vpCallback = currentOnViewportChangeState.value
+                                    if (isDoubleTap && vpCallback != null && readModel.maxVisualX > 0f) {
+                                        if (hitPause != null) {
+                                            val pad = (hitPause.endVisualX - hitPause.startVisualX).coerceAtLeast(readModel.maxVisualX * 0.01f) * 0.5f
+                                            vpCallback(
+                                                currentViewportState.value.focusInterval(
+                                                    start = (hitPause.startVisualX - pad) / readModel.maxVisualX,
+                                                    end = (hitPause.endVisualX + pad) / readModel.maxVisualX,
+                                                )
+                                            )
+                                        } else {
+                                            val half = (currentViewportState.value.span * 0.25f).coerceAtLeast(RideChartViewport.MIN_SPAN * 0.5f)
+                                            val centerFrac = targetX / readModel.maxVisualX
+                                            vpCallback(currentViewportState.value.focusInterval(centerFrac - half, centerFrac + half))
+                                        }
+                                    }
+                                    if (hitPause != null) {
+                                        currentOnScrubState.value(hitPause.startRawIndex.coerceIn(0, maxPtsIdx))
+                                    } else {
+                                        currentOnScrubState.value(readModel.nearestRawIndexForVisualX(targetX).coerceIn(0, maxPtsIdx))
+                                    }
                                 }
                             }
                         }
-                    }
-            ) {
-                val width = size.width
-                val height = size.height
-                val topPadding = 32f
-                val bottomPadding = 16f
-                val usableHeight = (height - topPadding - bottomPadding).coerceAtLeast(1f)
-
-                val plotWidthPx = width.toInt().coerceAtLeast(RideChartReadModel.MIN_PLOT_BUCKETS)
-                val buckets = readModel.buildBuckets(viewport, plotWidthPx, includeRawIndex = scrubIndex)
+                ) {
+                    val width = size.width
+                    val height = size.height
+                    val topPadding = 32f
+                    val bottomPadding = 16f
+                    val usableHeight = (height - topPadding - bottomPadding).coerceAtLeast(1f)
 
                 // Live Share intervals
                 if (liveShareIntervals.isNotEmpty() && readModel.samples.size >= 2) {
@@ -463,7 +531,7 @@ internal fun RideBoundedInspectionChart(
                     }
                 }
 
-                // Plot-width-bounded metric curves
+                // Plot-width-bounded metric curves (altitude preserves min/max peak envelope per bucket)
                 if (buckets.size >= 2) {
                     val speedPath = Path()
                     val altPath = Path()
@@ -473,6 +541,11 @@ internal fun RideBoundedInspectionChart(
                         val sVal = effortValue(b.speedMps, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
                         val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
                         val aY = topPadding + usableHeight - (((b.altitude - minAlt) / altRange) * usableHeight)
+                        if (b.maxAltitude > b.minAltitude) {
+                            val aMinY = topPadding + usableHeight - (((b.minAltitude - minAlt) / altRange) * usableHeight)
+                            val aMaxY = topPadding + usableHeight - (((b.maxAltitude - minAlt) / altRange) * usableHeight)
+                            drawLine(altColor.copy(alpha = 0.55f), Offset(x, aMaxY), Offset(x, aMinY), strokeWidth = 2.0f)
+                        }
                         if (i == 0) {
                             speedPath.moveTo(x, sY)
                             altPath.moveTo(x, aY)
@@ -485,41 +558,46 @@ internal fun RideBoundedInspectionChart(
                     drawPath(altPath, color = altColor, style = Stroke(width = 3.0f))
                 }
 
-                // Scrubber indicator aligned with raw sample timestamp
-                val safeScrub = scrubIndex.coerceIn(points.indices)
-                val scrubVisualX = readModel.visualX[safeScrub]
-                if (scrubVisualX in domainLo..domainHi) {
-                    val scrubX = ((scrubVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
-                    drawLine(scrubLineColor, Offset(scrubX, 0f), Offset(scrubX, height), strokeWidth = 3.5f)
-                    val p = points[safeScrub]
-                    val sVal = effortValue(p.speed, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
-                    val aVal = p.altitude.toFloat()
-                    val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
-                    val aY = topPadding + usableHeight - (((aVal - minAlt) / altRange) * usableHeight)
+                // Scrubber indicator aligned with raw sample timestamp and bounded by the read model
+                val visualXCount = readModel.visualX.size
+                if (visualXCount > 0 && readModel.samples.size == visualXCount) {
+                    val safeModelIdx = scrubIndex.coerceIn(0, visualXCount - 1)
+                    val scrubVisualX = readModel.visualX[safeModelIdx]
+                    val rawIdx = readModel.samples[safeModelIdx].rawIndex
+                    val p = points.getOrNull(rawIdx) ?: points.getOrNull(safeModelIdx)
+                    if (p != null && scrubVisualX in domainLo..domainHi) {
+                        val scrubX = ((scrubVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                        drawLine(scrubLineColor, Offset(scrubX, 0f), Offset(scrubX, height), strokeWidth = 3.5f)
+                        val sVal = effortValue(p.speed, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
+                        val aVal = p.altitude.toFloat()
+                        val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
+                        val aY = topPadding + usableHeight - (((aVal - minAlt) / altRange) * usableHeight)
 
-                    drawCircle(speedColor, 8f, Offset(scrubX, sY))
-                    drawCircle(Color.White, 4f, Offset(scrubX, sY))
-                    val sText = if (usesPace) {
-                        UnitFormatter.pace(p.speed.toDouble(), imperial)
-                    } else {
-                        UnitFormatter.speed(p.speed.toDouble(), imperial)
+                        drawCircle(speedColor, 8f, Offset(scrubX, sY))
+                        drawCircle(Color.White, 4f, Offset(scrubX, sY))
+                        val sText = if (usesPace) {
+                            UnitFormatter.pace(p.speed.toDouble(), imperial)
+                        } else {
+                            UnitFormatter.speed(p.speed.toDouble(), imperial)
+                        }
+                        val sLayout = textMeasurer.measure(sText, style = labelStyle.copy(color = Color.White))
+                        val sW = sLayout.size.width + 16f
+                        val sH = sLayout.size.height + 8f
+                        val sX = if (scrubX + 12f + sW < width) scrubX + 12f else (scrubX - 12f - sW).coerceAtLeast(4f)
+                        drawRoundRect(speedColor.copy(alpha = 0.88f), Offset(sX, (sY - sH - 4f).coerceAtLeast(4f)), Size(sW, sH), CornerRadius(4f, 4f))
+                        drawText(sLayout, topLeft = Offset(sX + 8f, (sY - sH).coerceAtLeast(8f)))
+
+                        drawCircle(altColor, 7f, Offset(scrubX, aY))
+                        drawCircle(Color.White, 3.5f, Offset(scrubX, aY))
+                        val aLayout = textMeasurer.measure(String.format("%.0f m", aVal), style = labelStyle.copy(color = Color.White))
+                        val aW = aLayout.size.width + 16f
+                        val aH = aLayout.size.height + 8f
+                        val aX = if (scrubX + 12f + aW < width) scrubX + 12f else (scrubX - 12f - aW).coerceAtLeast(4f)
+                        drawRoundRect(altColor.copy(alpha = 0.88f), Offset(aX, (aY + 6f).coerceAtMost(height - aH - 4f)), Size(aW, aH), CornerRadius(4f, 4f))
+                        drawText(aLayout, topLeft = Offset(aX + 8f, (aY + 10f).coerceAtMost(height - aH)))
                     }
-                    val sLayout = textMeasurer.measure(sText, style = labelStyle.copy(color = Color.White))
-                    val sW = sLayout.size.width + 16f
-                    val sH = sLayout.size.height + 8f
-                    val sX = if (scrubX + 12f + sW < width) scrubX + 12f else (scrubX - 12f - sW).coerceAtLeast(4f)
-                    drawRoundRect(speedColor.copy(alpha = 0.88f), Offset(sX, (sY - sH - 4f).coerceAtLeast(4f)), Size(sW, sH), CornerRadius(4f, 4f))
-                    drawText(sLayout, topLeft = Offset(sX + 8f, (sY - sH).coerceAtLeast(8f)))
-
-                    drawCircle(altColor, 7f, Offset(scrubX, aY))
-                    drawCircle(Color.White, 3.5f, Offset(scrubX, aY))
-                    val aLayout = textMeasurer.measure(String.format("%.0f m", aVal), style = labelStyle.copy(color = Color.White))
-                    val aW = aLayout.size.width + 16f
-                    val aH = aLayout.size.height + 8f
-                    val aX = if (scrubX + 12f + aW < width) scrubX + 12f else (scrubX - 12f - aW).coerceAtLeast(4f)
-                    drawRoundRect(altColor.copy(alpha = 0.88f), Offset(aX, (aY + 6f).coerceAtMost(height - aH - 4f)), Size(aW, aH), CornerRadius(4f, 4f))
-                    drawText(aLayout, topLeft = Offset(aX + 8f, (aY + 10f).coerceAtMost(height - aH)))
                 }
+            }
             }
         }
         Spacer(Modifier.height(4.dp))
