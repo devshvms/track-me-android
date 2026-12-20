@@ -839,8 +839,47 @@ class TrackingService : Service() {
         observeLiveShareIntervals()
 
         dwellDetector.isAutoTripChainingEnabled = app.preferencesManager.autoTripChainingEnabled.value
+        dwellDetector.autoCompleteEnabledOverride = app.preferencesManager.autoCompleteRideEnabled.value
+        dwellDetector.standbyAutoStartEnabledOverride = app.preferencesManager.standbyAutoStartEnabled.value
         dwellDetector.autoEndDwellMinutes = app.preferencesManager.autoEndDwellMinutes.value
         dwellDetector.isAutoEndCropDwellEnabled = app.preferencesManager.autoEndCropDwellEnabled.value
+        dwellDetector.isWalkDepartureEnabled =
+            app.featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_WALK_DEPARTURE)
+        dwellDetector.isFootPersona =
+            trackingManager.selectedPersona.value == `in`.shvms.trackme.domain.model.RidePersona.RUN ||
+                trackingManager.selectedPersona.value == `in`.shvms.trackme.domain.model.RidePersona.WALK
+
+        serviceScope.launch {
+            app.featureFlagsManager.flags.collect { flags ->
+                dwellDetector.isWalkDepartureEnabled =
+                    flags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_WALK_DEPARTURE] == true
+            }
+        }
+        serviceScope.launch {
+            trackingManager.selectedPersona.collect { persona ->
+                dwellDetector.isFootPersona =
+                    persona == `in`.shvms.trackme.domain.model.RidePersona.RUN ||
+                        persona == `in`.shvms.trackme.domain.model.RidePersona.WALK
+            }
+        }
+        serviceScope.launch {
+            app.preferencesManager.autoCompleteRideEnabled.collect { enabled ->
+                dwellDetector.autoCompleteEnabledOverride = enabled
+            }
+        }
+        serviceScope.launch {
+            app.preferencesManager.standbyAutoStartEnabled.collect { enabled ->
+                withContext(Dispatchers.Main.immediate) {
+                    dwellDetector.standbyAutoStartEnabledOverride = enabled
+                    if (!enabled &&
+                        (dwellDetector.state == DwellState.STANDBY_WAITING_FOR_NEXT_TRIP ||
+                            trackingManager.isStandbyActive.value)
+                    ) {
+                        stopStandbyMode()
+                    }
+                }
+            }
+        }
 
         serviceScope.launch {
             app.preferencesManager.autoTripChainingEnabled.collect { enabled ->

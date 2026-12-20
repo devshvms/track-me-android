@@ -224,13 +224,70 @@ fun HomeScreen(
         explicitGroupMap = explicitGroupMap,
     )
     val isInteractiveMap = presentationMode != HomePresentationMode.IDLE_DASHBOARD
-    val animationsEnabled = remember(context.contentResolver) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isLifecycleVisible by remember { mutableStateOf(true) }
+    var thermalLevel by remember { mutableStateOf(`in`.shvms.trackme.domain.tracking.ThermalLevel.NOMINAL) }
+    DisposableEffect(lifecycleOwner, context) {
+        val powerManager = context.getSystemService(android.os.PowerManager::class.java)
+        val thermalListener = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && powerManager != null) {
+            android.os.PowerManager.OnThermalStatusChangedListener { status ->
+                thermalLevel = `in`.shvms.trackme.domain.tracking.ThermalLevel.fromAndroidStatus(status)
+            }.also { listener ->
+                thermalLevel = `in`.shvms.trackme.domain.tracking.ThermalLevel.fromAndroidStatus(powerManager.currentThermalStatus)
+                powerManager.addThermalStatusListener(listener)
+            }
+        } else {
+            null
+        }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            isLifecycleVisible = when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START,
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME,
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                -> true
+                androidx.lifecycle.Lifecycle.Event.ON_STOP,
+                -> false
+                else -> isLifecycleVisible
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && thermalListener != null) {
+                powerManager?.removeThermalStatusListener(thermalListener)
+            }
+        }
+    }
+    val mapGeometryGate = remember {
+        `in`.shvms.trackme.domain.tracking.VisibleMapGeometryGate<com.google.android.gms.maps.model.LatLng>()
+    }
+    var wasMapVisible by remember { mutableStateOf(false) }
+    val isMapVisibleNow = isInteractiveMap && isLifecycleVisible
+    LaunchedEffect(isMapVisibleNow) {
+        app.trackingManager.setMapVisible(isMapVisibleNow)
+    }
+    val renderBudget = remember(isMapVisibleNow, thermalLevel) {
+        `in`.shvms.trackme.domain.tracking.MapPresentationPolicy.budget(isMapVisibleNow, thermalLevel)
+    }
+    val displayedPathPoints = remember(uiState.pathPoints, isMapVisibleNow, thermalLevel) {
+        val forceReturn = isMapVisibleNow && !wasMapVisible
+        wasMapVisible = isMapVisibleNow
+        mapGeometryGate.update(
+            source = uiState.pathPoints,
+            isMapVisible = isMapVisibleNow,
+            thermalLevel = thermalLevel,
+            nowMillis = android.os.SystemClock.elapsedRealtime(),
+            forceReturnFrame = forceReturn,
+        )
+    }
+    val systemAnimationsEnabled = remember(context.contentResolver) {
         android.provider.Settings.Global.getFloat(
             context.contentResolver,
             android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
             1f,
         ) != 0f
     }
+    val animationsEnabled = systemAnimationsEnabled && renderBudget.allowHeavyAnimations
     BackHandler(enabled = presentationMode == HomePresentationMode.EXPLICIT_GROUP_MAP) {
         explicitGroupMap = false
     }
@@ -1220,9 +1277,9 @@ fun HomeScreen(
                     contentPadding = mapContentPadding
                 ) {
                     if (isInteractiveMap) {
-                    if (uiState.pathPoints.isNotEmpty()) {
+                    if (displayedPathPoints.isNotEmpty()) {
                         Polyline(
-                            points = uiState.pathPoints,
+                            points = displayedPathPoints,
                             // Now that the basemap follows the theme, the route can too: the
                             // lighter dark-theme primary reads on the night map, the darker
                             // light-theme one reads on the day map. Pinned to TrackMeBlue this
