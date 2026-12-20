@@ -523,7 +523,7 @@ class TrackingService : Service() {
             ?: lastV2DisplayPoint
             ?: TrackingV2Point(location.latitude, location.longitude).also { lastV2DisplayPoint = it }
         val displayLatLng = LatLng(displayPoint.latitude, displayPoint.longitude)
-        if (trackingManager.pathPoints.value.lastOrNull() != displayLatLng) {
+        if (trackingManager.lastPathPoint() != displayLatLng) {
             trackingManager.addPathPoint(displayLatLng)
         }
         updateStillness(stationary, location.time)
@@ -2167,7 +2167,7 @@ class TrackingService : Service() {
 
         points.forEach { point ->
             val display = LatLng(point.presentationLatitude, point.presentationLongitude)
-            if (trackingManager.pathPoints.value.lastOrNull() != display) {
+            if (trackingManager.lastPathPoint() != display) {
                 trackingManager.addPathPoint(display)
             }
         }

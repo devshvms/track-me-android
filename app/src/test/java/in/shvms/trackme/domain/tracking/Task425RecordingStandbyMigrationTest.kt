@@ -175,4 +175,20 @@ class Task425RecordingStandbyMigrationTest {
         assertFalse(detector.evaluate(farLat, 77.6, 12.0, base + 1_000L, 5f).shouldAutoStartNextRide)
         assertTrue(detector.evaluate(farLat, 77.6, 12.0, base + 22_000L, 5f).shouldAutoStartNextRide)
     }
+
+    @Test
+    fun `lastPathPoint tracks raw appended fixes while map publishing is paused`() {
+        val manager = `in`.shvms.trackme.service.TrackingManager()
+        val p1 = com.google.android.gms.maps.model.LatLng(12.90, 77.60)
+        val p2 = com.google.android.gms.maps.model.LatLng(12.91, 77.61)
+        manager.addPathPoint(p1)
+        manager.setMapVisible(false)
+        manager.addPathPoint(p2)
+        // Published list stays paused at [p1], while raw lastPathPoint() is p2
+        assertEquals(listOf(p1), manager.pathPoints.value)
+        assertEquals(p2, manager.lastPathPoint())
+        // Re-showing flushes [p1, p2]
+        manager.setMapVisible(true)
+        assertEquals(listOf(p1, p2), manager.pathPoints.value)
+    }
 }

@@ -142,6 +142,8 @@ class TrackingManager {
         }
     }
 
+    fun lastPathPoint(): LatLng? = synchronized(rawPathPoints) { rawPathPoints.lastOrNull() }
+
     fun addPathPoint(point: LatLng) {
         synchronized(rawPathPoints) {
             rawPathPoints.add(point)
