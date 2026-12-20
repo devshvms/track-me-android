@@ -17,7 +17,10 @@ object AchievementCodec {
 
     const val SCHEMA_VERSION = 1
 
-    /** Awards this build understands, in presentation order. Anything unreadable is left out. */
+    /**
+     * Awards this build understands, in presentation order. Anything unreadable is left out. Includes
+     * types that are switched off; a surface shows only those in [AchievementType.evaluated].
+     */
     fun decode(json: String?): List<EarnedAchievement> {
         val root = parse(json) ?: return emptyList()
         if (root.optInt(VERSION, 0) !in 1..SCHEMA_VERSION) return emptyList()
@@ -27,20 +30,25 @@ object AchievementCodec {
     /**
      * The payload to store for [awards], or null when there is nothing to store.
      *
-     * [existingJson] is what the row holds now. Award types and fields written by another version are
-     * carried over, so an older build that re-evaluates a ride cannot erase what a newer one saved.
+     * [existingJson] is what the row holds now. Only the [evaluated] types are replaced. Everything
+     * else is carried over untouched: types that are switched off, and types and fields written by a
+     * newer build. So neither a switch nor an older app can erase an award the rider has earned.
      */
-    fun encode(awards: List<EarnedAchievement>, existingJson: String? = null): String? {
+    fun encode(
+        awards: List<EarnedAchievement>,
+        evaluated: Set<AchievementType>,
+        existingJson: String? = null,
+    ): String? {
         val root = parse(existingJson) ?: JSONObject()
         if (root.optInt(VERSION, SCHEMA_VERSION) > SCHEMA_VERSION) return existingJson
 
         val existing = awardObjects(root)
         val payload = JSONArray()
-        awards.sortedBy { it.type }.forEach { award ->
+        awards.filter { it.type in evaluated }.sortedBy { it.type }.forEach { award ->
             val carried = existing.firstOrNull { it.optString(TYPE) == award.type.wireName } ?: JSONObject()
             payload.put(encodeAward(award, carried))
         }
-        existing.filter { AchievementType.fromWireName(it.optString(TYPE)) == null }.forEach { payload.put(it) }
+        existing.filter { AchievementType.fromWireName(it.optString(TYPE)) !in evaluated }.forEach { payload.put(it) }
 
         root.put(VERSION, SCHEMA_VERSION).put(AWARDS, payload)
         return if (payload.length() == 0 && root.length() == 2) null else root.toString()

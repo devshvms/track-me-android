@@ -16,7 +16,13 @@ data class AchievementBook(
     val earnedByRide: Map<String, List<EarnedAchievement>>,
     /** For My Progress. Includes a baseline nobody has beaten yet, which earns no award. */
     val currentHolders: List<AchievementHolder>,
-)
+    /** The types this book speaks for. It says nothing about any other. */
+    val evaluated: Set<AchievementType>,
+) {
+    /** What to store for [rideKey], given what its row holds now. Null when there is nothing to store. */
+    fun storedJson(rideKey: String, existingJson: String?): String? =
+        AchievementCodec.encode(earnedByRide[rideKey].orEmpty(), evaluated, existingJson)
+}
 
 /**
  * TASK-422: replays a rider's Run and Walk history in order and works out what each activity earned.
@@ -31,7 +37,9 @@ data class AchievementBook(
  */
 object AchievementLedger {
 
-    fun derive(rides: List<AchievementRide>): AchievementBook {
+    /** [fastestSplits] is `rx_fastest_splits`. Off, fastest efforts are neither earned nor rewritten. */
+    fun derive(rides: List<AchievementRide>, fastestSplits: Boolean): AchievementBook {
+        val evaluated = AchievementType.evaluated(fastestSplits)
         val holders = LinkedHashMap<Pair<RidePersona, AchievementType>, AchievementHolder>()
         val earned = LinkedHashMap<String, List<EarnedAchievement>>()
 
@@ -39,7 +47,7 @@ object AchievementLedger {
             .distinctBy { it.rideKey }
             .sortedWith(compareBy({ it.startedAtEpochMillis }, { it.rideKey }))
             .forEach { ride ->
-                val awards = AchievementType.entries.mapNotNull { type -> fold(ride, type, holders) }
+                val awards = evaluated.mapNotNull { type -> fold(ride, type, holders) }
                 if (awards.isNotEmpty()) earned[ride.rideKey] = awards
             }
 
@@ -51,6 +59,7 @@ object AchievementLedger {
                 }
             },
             currentHolders = holders.values.sortedWith(compareBy({ it.persona }, { it.type })),
+            evaluated = evaluated,
         )
     }
 

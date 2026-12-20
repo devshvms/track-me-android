@@ -9,6 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AchievementTest {
+    private val all = AchievementType.evaluated(fastestSplits = true)
+
     private fun ride(
         distance: Double = 6_000.0,
         moving: Long? = 3_000_000L,
@@ -38,18 +40,19 @@ class AchievementTest {
         val first = ride(3_000.0, key = "a", at = 1L)
         val best = ride(4_500.0, key = "b", at = 2L)
         val later = ride(4_000.0, key = "c", at = 3L)
-        val before = AchievementLedger.derive(listOf(first, best, later))
+        val before = AchievementLedger.derive(listOf(first, best, later), fastestSplits = true)
         assertNull(before.earnedByRide["c"])
 
-        val afterDelete = AchievementLedger.derive(listOf(first, best.copy(pendingDelete = true), later))
+        val afterDelete = AchievementLedger.derive(listOf(first, best.copy(pendingDelete = true), later), fastestSplits = true)
         assertEquals(3_000.0, afterDelete.earnedByRide.getValue("c").single().previousBest!!, 0.0)
-        assertEquals(before, AchievementLedger.derive(listOf(later, first, best)))
+        assertEquals(before, AchievementLedger.derive(listOf(later, first, best), fastestSplits = true))
     }
 
     @Test
     fun `unusable figures neither earn nor poison a record`() {
         val book = AchievementLedger.derive(
             listOf(ride(Double.NaN, 0L, "a", 1L), ride(Double.POSITIVE_INFINITY, null, "b", 2L), ride(3_000.0, 60_000L, "c", 3L)),
+            fastestSplits = true,
         )
         assertTrue(book.earnedByRide.isEmpty())
         assertEquals(setOf("c"), book.currentHolders.map { it.rideKey }.toSet())
@@ -57,7 +60,7 @@ class AchievementTest {
 
     @Test
     fun `codec stores nothing for nothing and survives damaged input`() {
-        assertNull(AchievementCodec.encode(emptyList()))
+        assertNull(AchievementCodec.encode(emptyList(), all))
         for (bad in listOf(null, "", "  ", "{", "[]", "null", "{}", """{"schemaVersion":1}""", """{"schemaVersion":"x","awards":3}""")) {
             assertEquals("$bad", emptyList<EarnedAchievement>(), AchievementCodec.decode(bad))
         }
@@ -65,16 +68,16 @@ class AchievementTest {
         assertEquals(emptyList<EarnedAchievement>(), AchievementCodec.decode(damaged))
         assertEquals(
             listOf(award(AchievementType.FIRST_5K)),
-            AchievementCodec.decode(AchievementCodec.encode(listOf(award(AchievementType.FIRST_5K)), "{")),
+            AchievementCodec.decode(AchievementCodec.encode(listOf(award(AchievementType.FIRST_5K)), all, "{")),
         )
     }
 
     @Test
     fun `re-evaluating to nothing clears this build's awards but keeps a newer build's`() {
-        val ours = AchievementCodec.encode(listOf(award(AchievementType.FIRST_5K)))
-        assertNull(AchievementCodec.encode(emptyList(), ours))
+        val ours = AchievementCodec.encode(listOf(award(AchievementType.FIRST_5K)), all)
+        assertNull(AchievementCodec.encode(emptyList(), all, ours))
         val mixed = """{"schemaVersion":1,"awards":[{"type":"first_5k","persona":"WALK","value":6000,"earnedAt":1},{"type":"later_type"}]}"""
-        val cleared = AchievementCodec.encode(emptyList(), mixed)!!
+        val cleared = AchievementCodec.encode(emptyList(), all, mixed)!!
         assertTrue(cleared.contains("later_type"))
         assertFalse(cleared.contains("first_5k"))
     }

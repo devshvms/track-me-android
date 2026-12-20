@@ -24,7 +24,17 @@ enum class AchievementType(val wireName: String) {
     /** A record can be beaten later; a first 5 km or 10 km cannot. */
     val isRecord: Boolean get() = this != FIRST_5K && this != FIRST_10K
 
+    private val isFastestEffort: Boolean get() = this == FASTEST_5K || this == FASTEST_1K
+
     companion object {
+        /**
+         * The types that may be earned, rewritten and shown while `rx_fastest_splits` is in this
+         * position. A type left out was **not looked at**, which is not the same as not earned: its
+         * stored awards stay exactly as they are until the switch is on again.
+         */
+        fun evaluated(fastestSplits: Boolean): Set<AchievementType> =
+            entries.filterTo(LinkedHashSet()) { fastestSplits || !it.isFastestEffort }
+
         fun fromWireName(value: String?): AchievementType? = entries.firstOrNull { it.wireName == value }
     }
 }
@@ -33,8 +43,8 @@ enum class AchievementType(val wireName: String) {
  * The stored facts of one activity. Distances are final, unrounded metres: a ride shown as "5.0 km"
  * that measured 4,996 m has not reached 5 km.
  *
- * The caller supplies joined activities as their original legs, so nothing is counted twice, and
- * leaves the fastest efforts null while `rx_fastest_splits` is off.
+ * The caller supplies joined activities as their original legs, so nothing is counted twice. It may
+ * skip timing the fastest efforts while `rx_fastest_splits` is off; they are ignored then.
  */
 data class AchievementRide(
     /** Unique among the rides passed together. Only decides order when two rides start together. */

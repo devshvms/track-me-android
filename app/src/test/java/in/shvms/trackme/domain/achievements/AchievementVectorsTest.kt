@@ -10,6 +10,7 @@ import java.io.File
 
 /** TASK-422: the same file drives iOS's `AchievementVectorsTests`. Change both copies together. */
 class AchievementVectorsTest {
+    private val all = AchievementType.evaluated(fastestSplits = true)
     private val vectors = JSONObject(File("src/test/resources/achievements-v1.json").readText())
 
     @Test
@@ -21,20 +22,11 @@ class AchievementVectorsTest {
             val rides = case.getJSONArray("rides").objects().map(::ride)
             val startedAt = rides.associate { it.rideKey to it.startedAtEpochMillis }
             val personas = rides.associate { it.rideKey to it.persona }
-            val book = AchievementLedger.derive(rides)
+            val book = AchievementLedger.derive(rides, fastestSplits = true)
 
             val expected = case.getJSONObject("earned").let { earned ->
                 earned.keys().asSequence().associateWith { key ->
-                    earned.getJSONArray(key).objects().map {
-                        EarnedAchievement(
-                            type = AchievementType.fromWireName(it.getString("type"))!!,
-                            persona = personas.getValue(key),
-                            value = it.getDouble("value"),
-                            previousBest = it.numberOrNull("previous_best"),
-                            earnedAtEpochMillis = startedAt.getValue(key),
-                            isCurrentRecord = it.getBoolean("is_current_record"),
-                        )
-                    }
+                    earned.getJSONArray(key).objects().map { award(it, personas.getValue(key), startedAt.getValue(key)) }
                 }
             }
             assertEquals(name, expected, book.earnedByRide)
@@ -49,6 +41,25 @@ class AchievementVectorsTest {
                 )
             }
             assertEquals(name, holders, book.currentHolders)
+        }
+    }
+
+    @Test
+    fun `switching fastest splits off and on again never loses a stored award`() {
+        val cases = vectors.getJSONArray("switching").objects()
+        assertTrue(cases.isNotEmpty())
+        for (case in cases) {
+            val stored = mutableMapOf<String, String?>()
+            case.getJSONArray("steps").objects().forEach { step ->
+                val rides = step.getJSONArray("rides").objects().map(::ride)
+                val book = AchievementLedger.derive(rides, step.getBoolean("fastest_splits"))
+                for (ride in rides) {
+                    stored[ride.rideKey] = book.storedJson(ride.rideKey, stored[ride.rideKey])
+                    val expected = step.getJSONObject("stored").optJSONArray(ride.rideKey)?.objects().orEmpty()
+                        .map { award(it, ride.persona, ride.startedAtEpochMillis) }
+                    assertEquals("${step.getString("description")}: ${ride.rideKey}", expected, AchievementCodec.decode(stored[ride.rideKey]))
+                }
+            }
         }
     }
 
@@ -86,19 +97,28 @@ class AchievementVectorsTest {
             ),
             awards,
         )
-        assertEquals(plain(canonical), plain(JSONObject(AchievementCodec.encode(awards)!!)))
+        assertEquals(plain(canonical), plain(JSONObject(AchievementCodec.encode(awards, all)!!)))
 
         // Unknown types and fields survive an edit by this build.
         val newerBuild = codec.getJSONObject("from_a_newer_build")
         val known = AchievementCodec.decode(newerBuild.toString())
         assertEquals(listOf(AchievementType.LONGEST_DISTANCE), known.map { it.type })
-        assertEquals(plain(newerBuild), plain(JSONObject(AchievementCodec.encode(known, newerBuild.toString())!!)))
+        assertEquals(plain(newerBuild), plain(JSONObject(AchievementCodec.encode(known, all, newerBuild.toString())!!)))
 
         // A newer schema is neither shown nor overwritten.
         val newerSchema = codec.getJSONObject("newer_schema").toString()
         assertEquals(emptyList<EarnedAchievement>(), AchievementCodec.decode(newerSchema))
-        assertEquals(newerSchema, AchievementCodec.encode(awards, newerSchema))
+        assertEquals(newerSchema, AchievementCodec.encode(awards, all, newerSchema))
     }
+
+    private fun award(json: JSONObject, persona: RidePersona, earnedAt: Long) = EarnedAchievement(
+        type = AchievementType.fromWireName(json.getString("type"))!!,
+        persona = persona,
+        value = json.getDouble("value"),
+        previousBest = json.numberOrNull("previous_best"),
+        earnedAtEpochMillis = earnedAt,
+        isCurrentRecord = json.getBoolean("is_current_record"),
+    )
 
     private fun ride(json: JSONObject) = AchievementRide(
         rideKey = json.getString("ride_key"),
