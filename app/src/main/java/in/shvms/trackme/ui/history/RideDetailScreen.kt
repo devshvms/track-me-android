@@ -77,6 +77,7 @@ import `in`.shvms.trackme.data.local.entity.presentationLongitude
 import `in`.shvms.trackme.domain.export.GPXExporterImpl
 import `in`.shvms.trackme.domain.export.NativeSnapshotImageExporterImpl
 import `in`.shvms.trackme.domain.export.trimGpsPointsForExport
+import `in`.shvms.trackme.domain.export.trimGpsPointsWithOutcome
 import `in`.shvms.trackme.ui.home.components.MapLayerHorizontalDrawerButton
 import `in`.shvms.trackme.config.AppConfig
 import com.google.android.gms.maps.CameraUpdateFactory
@@ -304,7 +305,10 @@ fun RideDetailScreen(
     var mapInstance by remember { mutableStateOf<com.google.android.gms.maps.GoogleMap?>(null) }
 
     val exportCanRender = remember(rideWithPoints?.points) {
-        trimGpsPointsForExport(rideWithPoints?.points.orEmpty(), AppConfig.PRIVACY_TRIM_METERS).size >= 2
+        rideWithPoints?.points.orEmpty().size >= 2
+    }
+    val routeHiddenWhenTrimmed = remember(rideWithPoints?.points) {
+        trimGpsPointsWithOutcome(rideWithPoints?.points.orEmpty(), AppConfig.PRIVACY_TRIM_METERS).hiddenTooShortToTrim
     }
 
     LaunchedEffect(rideId) {
@@ -1591,6 +1595,7 @@ fun RideDetailScreen(
             initialPrivacyTrim = true,
             templates = templatesSupport,
             canExport = exportCanRender,
+            routeHiddenWhenTrimmed = routeHiddenWhenTrimmed,
             isExporting = exportInProgress,
             errorMessage = when (exportFailure) {
                 ExportPreviewFailure.Render -> strings.exportRetryMessage
@@ -1608,10 +1613,15 @@ fun RideDetailScreen(
             },
             videoAction = replayVideoAction
         ) { modifier, settings ->
-            val routePoints = remember(rideWithPoints?.points, settings.privacyTrim) {
+            val trimResult = remember(rideWithPoints?.points, settings.privacyTrim) {
                 val points = rideWithPoints?.points.orEmpty()
-                if (settings.privacyTrim) trimGpsPointsForExport(points, AppConfig.PRIVACY_TRIM_METERS) else points
+                if (settings.privacyTrim) {
+                    trimGpsPointsWithOutcome(points, AppConfig.PRIVACY_TRIM_METERS)
+                } else {
+                    `in`.shvms.trackme.domain.export.PrivacyTrimResult(points, hiddenTooShortToTrim = false)
+                }
             }
+            val routePoints = trimResult.points
             val exportPersona = remember(rideWithPoints?.ride?.persona) {
                 runCatching { RidePersona.valueOf(rideWithPoints?.ride?.persona ?: "") }.getOrDefault(RidePersona.AUTO)
             }
@@ -1620,7 +1630,10 @@ fun RideDetailScreen(
             }
             if (renderPlan.isEmpty) {
                 Box(modifier, contentAlignment = Alignment.Center) {
-                    Text(strings.notEnoughGpsDataForExport)
+                    Text(
+                        if (trimResult.hiddenTooShortToTrim) strings.routeHiddenTooShortToTrim
+                        else strings.notEnoughGpsDataForExport
+                    )
                 }
             } else {
                 val boundsLimitsLatLng = remember(renderPlan.boundsLimits) {

@@ -24,9 +24,17 @@ class MultiRideComparisonModelTest {
 
     @Test
     fun `connectors skip sparse routes without crashing`() {
-        val first = ride(1, 1_000, points = listOf(point(1, 1.0, 1.0), point(2, 1.001, 1.001)))
+        val first = ride(
+            1,
+            1_000,
+            points = listOf(point(1, 1.0, 1.0), point(2, 1.003, 1.003), point(5, 1.006, 1.006), point(7, 1.009, 1.009)),
+        )
         val sparse = ride(2, 2_000, points = emptyList())
-        val third = ride(3, 3_000, points = listOf(point(3, 2.0, 2.0), point(4, 2.001, 2.001)))
+        val third = ride(
+            3,
+            3_000,
+            points = listOf(point(3, 2.0, 2.0), point(4, 2.003, 2.003), point(6, 2.006, 2.006), point(8, 2.009, 2.009)),
+        )
 
         val routes = prepareComparisonRoutes(listOf(third, sparse, first))
         val connectors = comparisonConnectors(routes)
@@ -36,10 +44,10 @@ class MultiRideComparisonModelTest {
     }
 
     @Test
-    fun `privacy trim preserves short routes`() {
+    fun `privacy trim hides short routes under 400m`() {
         val points = listOf(point(1, 50.0, 8.0), point(2, 50.0001, 8.0001))
 
-        assertEquals(points, trimComparisonEndpoints(points))
+        assertEquals(emptyList<GPSPointEntity>(), trimComparisonEndpoints(points))
     }
 
     @Test

@@ -102,11 +102,11 @@ class ReplayExportSettingsTest {
     }
 
     @Test
-    fun `untrimmed route derivation never applies endpoint privacy`() {
+    fun `untrimmed route derivation keeps short route while privacy trim hides it`() {
         val points = listOf(point(1, 1_000), point(2, 2_000))
 
         assertEquals(points, replayRoutePoints(points, applyPrivacyTrim = false))
-        assertEquals(points, replayRoutePoints(points, applyPrivacyTrim = true))
+        assertEquals(emptyList<GPSPointEntity>(), replayRoutePoints(points, applyPrivacyTrim = true))
     }
 
     @Test

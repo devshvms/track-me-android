@@ -240,6 +240,8 @@ fun ExportPreviewDialog(
     surface: `in`.shvms.trackme.analytics.ExportSurface =
         `in`.shvms.trackme.analytics.ExportSurface.RIDE_DETAIL,
     canExport: Boolean = true,
+    routeHiddenWhenTrimmed: Boolean = false,
+    blockCustomExportWhenHidden: Boolean = routeHiddenWhenTrimmed,
     isExporting: Boolean = false,
     errorMessage: String? = null,
     shareLabel: String? = null,
@@ -438,6 +440,14 @@ fun ExportPreviewDialog(
                         onMapBackground = { templateChoice = templateChoice.copy(mapBackground = it); styleChanged(ExportStyleControl.MAP_BACKGROUND) },
                         onLight = { templateChoice = templateChoice.copy(lightOverride = it); styleChanged(ExportStyleControl.LIGHT) },
                     )
+                    if (privacyTrim && routeHiddenWhenTrimmed) {
+                        Text(
+                            text = strings.routeHiddenTooShortToTrim,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
                 } else {
                 ValuesTier(
                     category = category,
@@ -481,6 +491,8 @@ fun ExportPreviewDialog(
                     }
                 }
 
+                val exportActionEnabled = canExport && !isExporting &&
+                    !(mode == ExportPreviewMode.Custom && privacyTrim && blockCustomExportWhenHidden)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -488,7 +500,7 @@ fun ExportPreviewDialog(
                     OutlinedButton(
                         onClick = { onShare(settings) },
                         modifier = Modifier.weight(1f),
-                        enabled = canExport && !isExporting
+                        enabled = exportActionEnabled
                     ) {
                         if (isExporting) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -502,7 +514,7 @@ fun ExportPreviewDialog(
                         Button(
                             onClick = { onSave(settings) },
                             modifier = Modifier.weight(1f),
-                            enabled = canExport && !isExporting
+                            enabled = exportActionEnabled
                         ) {
                             Icon(Icons.Default.Download, contentDescription = strings.save, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
