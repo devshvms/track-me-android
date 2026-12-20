@@ -5,50 +5,87 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
-import kotlin.math.ceil
-import kotlin.math.min
 import `in`.shvms.trackme.config.AppConfig
+import `in`.shvms.trackme.data.local.entity.RideWithPoints
 import `in`.shvms.trackme.theme.BrandThemeConfig
+import `in`.shvms.trackme.ui.components.drawTrackMeMapAttribution
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-private const val MAX_COMPARISON_LEGEND_ROWS = 8
-
-internal data class ComparisonLegendLayout(
+/** The panel on a multi-ride image: where it sits, its type scale and its finished lines, in pixels. */
+internal data class ComparisonOverlayPanel(
+    val lines: List<String>,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val cornerRadius: Float,
     val textSize: Float,
     val lineHeight: Float,
+    val horizontalPadding: Float,
     val verticalPadding: Float,
-    val panelHeight: Int
+) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+}
+
+/**
+ * TASK-430: everything laid over a multi-ride map, decided once for a frame of a given size.
+ *
+ * The preview drew a panel only when a position was chosen, while the exporter drew its own bottom
+ * bar regardless. They cannot disagree now: both ask for this plan at their own size, and both draw
+ * it with [drawComparisonPanel].
+ */
+internal data class ComparisonOverlayPlan(
+    val frameWidth: Int,
+    val frameHeight: Int,
+    /** Null when "No panel" is chosen. Nothing but the map and its attribution is drawn then. */
+    val panel: ComparisonOverlayPanel?,
+    /**
+     * Padding for the map itself. It keeps the routes clear of the panel, and it also moves Google's
+     * logo, which must never be covered, out from under a bottom bar.
+     */
+    val mapPaddingTop: Int,
+    val mapPaddingBottom: Int,
+    /** Clear space around the routes inside that area, wide enough for a whole marker at the edge. */
+    val routePadding: Int,
 )
 
-/** Computes a legend panel whose baselines always fit inside the exported bitmap. */
-internal fun comparisonLegendLayout(bitmapWidth: Int, bitmapHeight: Int, rowCount: Int): ComparisonLegendLayout? {
-    require(bitmapWidth > 0 && bitmapHeight > 0) { "Bitmap dimensions must be positive" }
-    val rows = rowCount.coerceIn(0, MAX_COMPARISON_LEGEND_ROWS)
-    if (rows == 0) return null
-    val preferredTextSize = (bitmapWidth * 0.035f).coerceIn(14f, 42f)
-    val maxTextSize = bitmapHeight / (rows * 1.25f + 1.6f)
-    val textSize = min(preferredTextSize, maxTextSize).coerceAtLeast(1f)
-    val lineHeight = textSize * 1.25f
-    val verticalPadding = textSize * 0.8f
-    val panelHeight = ceil(verticalPadding * 2f + lineHeight * rows).toInt().coerceAtMost(bitmapHeight)
-    return ComparisonLegendLayout(textSize, lineHeight, verticalPadding, panelHeight)
+/** The only code that draws the panel, on screen and in the file. */
+internal fun drawComparisonPanel(canvas: Canvas, panel: ComparisonOverlayPanel, darkTheme: Boolean, typeface: Typeface) {
+    val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (darkTheme) BrandThemeConfig.navy800.copy(alpha = 0.87f).toArgb() else Color.White.copy(alpha = 0.85f).toArgb()
+    }
+    canvas.drawRoundRect(panel.left, panel.top, panel.right, panel.bottom, panel.cornerRadius, panel.cornerRadius, background)
+
+    val text = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        color = if (darkTheme) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+        textSize = panel.textSize
+        this.typeface = typeface
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) fontVariationSettings = "'wght' 500"
+    }
+    val innerWidth = (panel.width - panel.horizontalPadding * 2f).coerceAtLeast(1f)
+    val firstBaseline = panel.top + panel.verticalPadding + (panel.lineHeight - text.ascent() - text.descent()) / 2f
+    panel.lines.forEachIndexed { index, line ->
+        canvas.drawText(ellipsise(line, text, innerWidth), panel.left + panel.horizontalPadding, firstBaseline + index * panel.lineHeight, text)
+    }
 }
 
 /** Writes a rendered multi-ride map without adding ride titles or coordinates to metadata. */
-class ComparisonImageExporter(
-    private val legend: List<Pair<String, String>> = emptyList(),
-    /**
-     * Was hardcoded to the navy panel with white text, so the exported image ignored the Dark
-     * theme control exactly as the on-screen legend did — the setting moved nothing on this
-     * screen except a one-line route label above the panel.
-     */
-    private val darkTheme: Boolean = true,
+internal class ComparisonImageExporter(
+    /** Built for the size of the snapshot, from the same settings as the preview. */
+    private val overlay: ComparisonOverlayPlan,
+    private val darkTheme: Boolean,
+    private val typeface: Typeface,
 ) : ImageExporter {
     override suspend fun export(
-        rideWithPoints: `in`.shvms.trackme.data.local.entity.RideWithPoints,
+        rideWithPoints: RideWithPoints,
         ratioWidth: Int,
         ratioHeight: Int,
         context: Context,
@@ -59,56 +96,25 @@ class ComparisonImageExporter(
         return export(mapSnapshot, context)
     }
 
-    suspend fun export(snapshot: Bitmap, context: Context): File = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun export(snapshot: Bitmap, context: Context): File = withContext(Dispatchers.IO) {
         require(!snapshot.isRecycled) { "snapshot cannot be recycled" }
         val exportsDir = File(context.cacheDir, AppConfig.EXPORT_DIR_NAME)
         if (!exportsDir.exists()) exportsDir.mkdirs()
         val file = File(exportsDir, "TrackMe_Comparison_${UUID.randomUUID()}.png")
         val finalBitmap = snapshot.copy(Bitmap.Config.ARGB_8888, true)
-        val rows = legend.take(MAX_COMPARISON_LEGEND_ROWS)
-        comparisonLegendLayout(finalBitmap.width, finalBitmap.height, rows.size)?.let { layout ->
-            val panelTop = (finalBitmap.height - layout.panelHeight).toFloat()
-            val canvas = Canvas(finalBitmap)
-            val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (darkTheme) {
-                    BrandThemeConfig.navy800.copy(alpha = 0.87f).toArgb()
-                } else {
-                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f).toArgb()
-                }
-                style = Paint.Style.FILL
-            }
-            canvas.drawRect(0f, panelTop, finalBitmap.width.toFloat(), finalBitmap.height.toFloat(), panelPaint)
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (darkTheme) android.graphics.Color.WHITE else android.graphics.Color.BLACK
-                textSize = layout.textSize
-                typeface = Typeface.DEFAULT_BOLD
-            }
-            val horizontalPadding = finalBitmap.width * 0.05f
-            val availableWidth = (finalBitmap.width - horizontalPadding * 2f).coerceAtLeast(0f)
-            rows.forEachIndexed { index, (label, title) ->
-                val baseline = panelTop + layout.verticalPadding + textPaint.textSize + index * layout.lineHeight
-                canvas.drawText(
-                    ellipsizeLegendRow(label, title, availableWidth, textPaint),
-                    horizontalPadding,
-                    baseline,
-                    textPaint
-                )
-            }
-        }
+        val canvas = Canvas(finalBitmap)
+        drawTrackMeMapAttribution(
+            canvas = canvas,
+            frameHeight = finalBitmap.height,
+            bottomOffset = overlay.mapPaddingBottom,
+            metrics = context.resources.displayMetrics,
+            typeface = typeface,
+        )
+        overlay.panel?.let { drawComparisonPanel(canvas, it, darkTheme, typeface) }
         FileOutputStream(file).use { output ->
             check(finalBitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "Unable to encode comparison image" }
         }
         finalBitmap.recycle()
         file
     }
-}
-
-private fun ellipsizeLegendRow(label: String, title: String, maxWidth: Float, paint: Paint): String {
-    val prefix = "$label  "
-    val full = prefix + title
-    if (paint.measureText(full) <= maxWidth) return full
-    val ellipsis = "…"
-    val titleWidth = (maxWidth - paint.measureText(prefix) - paint.measureText(ellipsis)).coerceAtLeast(0f)
-    val visibleChars = paint.breakText(title, true, titleWidth, null)
-    return prefix + title.take(visibleChars) + ellipsis
 }

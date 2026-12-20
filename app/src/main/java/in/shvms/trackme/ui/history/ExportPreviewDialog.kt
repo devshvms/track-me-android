@@ -663,6 +663,8 @@ private fun ValuesTier(
                     ValueChip(
                         label = strings.aggregatePreviewLegend,
                         selected = settings.showLegend,
+                        // The legend is part of the panel, so without one there is nothing to switch.
+                        enabled = settings.statsOverlay.isVisible,
                         onClick = { onShowLegend(!settings.showLegend) }
                     )
                     ValueChip(
