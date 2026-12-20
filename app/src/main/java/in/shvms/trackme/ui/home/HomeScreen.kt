@@ -227,6 +227,7 @@ fun HomeScreen(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var isLifecycleVisible by remember { mutableStateOf(true) }
     var thermalLevel by remember { mutableStateOf(`in`.shvms.trackme.domain.tracking.ThermalLevel.NOMINAL) }
+    val isInteractiveMapState = rememberUpdatedState(isInteractiveMap)
     DisposableEffect(lifecycleOwner, context) {
         val powerManager = context.getSystemService(android.os.PowerManager::class.java)
         val thermalListener = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && powerManager != null) {
@@ -240,7 +241,7 @@ fun HomeScreen(
             null
         }
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            isLifecycleVisible = when (event) {
+            val nextVisible = when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_START,
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME,
                 androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
@@ -249,10 +250,13 @@ fun HomeScreen(
                 -> false
                 else -> isLifecycleVisible
             }
+            isLifecycleVisible = nextVisible
+            app.trackingManager.setMapVisible(isInteractiveMapState.value && nextVisible)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            app.trackingManager.setMapVisible(false)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && thermalListener != null) {
                 powerManager?.removeThermalStatusListener(thermalListener)
             }
@@ -263,7 +267,7 @@ fun HomeScreen(
     }
     var wasMapVisible by remember { mutableStateOf(false) }
     val isMapVisibleNow = isInteractiveMap && isLifecycleVisible
-    LaunchedEffect(isMapVisibleNow) {
+    SideEffect {
         app.trackingManager.setMapVisible(isMapVisibleNow)
     }
     val renderBudget = remember(isMapVisibleNow, thermalLevel) {
