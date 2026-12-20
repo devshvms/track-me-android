@@ -85,8 +85,11 @@ class AppStringsLocaleCoverageTest {
      * *every* language rather than a coincidence in some, which is itself the tell: a string that no
      * locale differs on is not an untranslated one. Its body, `bulletinVersionNoteBody`, is
      * translated everywhere and is what carries the meaning.
+     * Raised to 51 on 2026-12-20 for `de:unknownPauseLabel` and `fr:unknownPauseLabel`
+     * (TASK-419). Both German and French legitimately use `"Pause"` — identical spelling to English,
+     * while es/hi/ja/zh carry distinct translations.
      */
-    private val maxEntriesIdenticalToEnglish = 49
+    private val maxEntriesIdenticalToEnglish = 51
 
     /** Every `val x: String = s("x", …)` field on the base class, derived from its getters. */
     private fun declaredStringKeys(): Set<String> =

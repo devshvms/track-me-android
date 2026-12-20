@@ -1,5 +1,11 @@
 package `in`.shvms.trackme.ui.components
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.Build
+import android.util.DisplayMetrics
+import android.util.TypedValue
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -100,4 +106,35 @@ fun TrackMeMapAttribution(
         Text(text = "|", style = style.copy(color = tint.copy(alpha = 0.75f)))
         Text(text = " TrackMe", style = style)
     }
+}
+
+/**
+ * [TrackMeMapAttribution] for an exported map snapshot, from the same constants.
+ *
+ * Sized by [metrics] rather than by the bitmap: the snapshot comes from a real map view, so Google's
+ * mark is in it at its physical size and this has to sit level with that. [bottomOffset] is the
+ * map's own bottom padding, in pixels.
+ */
+internal fun drawTrackMeMapAttribution(
+    canvas: Canvas,
+    frameHeight: Int,
+    bottomOffset: Int,
+    metrics: DisplayMetrics,
+    typeface: Typeface,
+) {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, MapAttribution.WORDMARK_SIZE_SP, metrics)
+        this.typeface = typeface
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) fontVariationSettings = "'wght' 700"
+        setShadowLayer(3f, 0f, 1f, android.graphics.Color.argb(140, 0, 0, 0))
+    }
+    val left = (MapAttribution.MARK_MARGIN_DP + MapAttribution.GOOGLE_MARK_WIDTH_DP + MapAttribution.SEPARATOR_GAP_DP) * metrics.density
+    val centre = frameHeight - bottomOffset - (MapAttribution.MARK_MARGIN_DP + MapAttribution.GOOGLE_MARK_HEIGHT_DP / 2f) * metrics.density
+    val baseline = centre - (paint.ascent() + paint.descent()) / 2f
+    val separator = "|"
+    paint.alpha = 191
+    canvas.drawText(separator, left, baseline, paint)
+    paint.alpha = 255
+    canvas.drawText(" TrackMe", left + paint.measureText(separator), baseline, paint)
 }

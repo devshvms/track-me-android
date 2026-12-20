@@ -42,7 +42,7 @@ import kotlin.math.ln
 import kotlin.math.min
 
 /** The app's one typeface, loaded once. Inter is the brand's single family (BRAND_SYSTEM.md). */
-private object TemplateTypeface {
+internal object TemplateTypeface {
     @Volatile private var cached: Typeface? = null
     fun get(context: Context): Typeface = cached ?: (
         runCatching { ResourcesCompat.getFont(context, R.font.inter_variable) }.getOrNull() ?: Typeface.DEFAULT

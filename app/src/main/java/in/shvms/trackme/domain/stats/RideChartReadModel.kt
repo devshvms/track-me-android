@@ -398,7 +398,10 @@ class RideChartReadModel private constructor(
         private const val MAX_SAMPLE_DT_MS = 25_000L
         private const val MAX_PLAUSIBLE_SPEED_MPS = 120.0
 
-        fun fromEntities(points: List<GPSPointEntity>): RideChartReadModel {
+        fun fromEntities(
+            points: List<GPSPointEntity>,
+            rideStartMillis: Long? = null,
+        ): RideChartReadModel {
             if (points.isEmpty()) return empty()
             val samples = points.mapIndexed { index, point ->
                 val kind = when {
@@ -417,7 +420,7 @@ class RideChartReadModel private constructor(
                     pauseKind = kind,
                 )
             }
-            return build(samples)
+            return build(samples, rideStartMillis = rideStartMillis)
         }
 
         fun empty(): RideChartReadModel = RideChartReadModel(
@@ -432,22 +435,26 @@ class RideChartReadModel private constructor(
             totalElapsedMillis = 0L,
         )
 
-        fun build(rawSamples: List<RideChartSample>): RideChartReadModel {
+        fun build(
+            rawSamples: List<RideChartSample>,
+            rideStartMillis: Long? = null,
+        ): RideChartReadModel {
             if (rawSamples.isEmpty()) return empty()
             val n = rawSamples.size
-            val firstTs = rawSamples.first().timestampMillis
+            val originTs = rideStartMillis ?: rawSamples.first().timestampMillis
             val visualX = FloatArray(n)
             val movingMillis = LongArray(n)
             val elapsedMillis = LongArray(n)
             val gaps = mutableListOf<RideChartGapInterval>()
 
+            elapsedMillis[0] = (rawSamples[0].timestampMillis - originTs).coerceAtLeast(0L)
             var curVisualX = 0f
             var curMovingMs = 0L
             for (i in 1 until n) {
                 val prev = rawSamples[i - 1]
                 val curr = rawSamples[i]
                 val dt = (curr.timestampMillis - prev.timestampMillis).coerceAtLeast(0L)
-                elapsedMillis[i] = (curr.timestampMillis - firstTs).coerceAtLeast(0L)
+                elapsedMillis[i] = (curr.timestampMillis - originTs).coerceAtLeast(0L)
 
                 if (prev.isPaused || curr.isPaused) {
                     curVisualX += min(dt, VISUAL_PAUSE_CAP_MS).toFloat()
