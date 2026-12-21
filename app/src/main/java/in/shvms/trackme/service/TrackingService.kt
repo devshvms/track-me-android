@@ -29,6 +29,7 @@ import `in`.shvms.trackme.data.local.entity.PauseOrigin
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.data.local.entity.presentationLatitude
 import `in`.shvms.trackme.data.local.entity.presentationLongitude
+import `in`.shvms.trackme.data.remote.LivePresence
 import `in`.shvms.trackme.data.remote.LiveShareManager
 import `in`.shvms.trackme.data.remote.LiveShareStatus
 import `in`.shvms.trackme.data.remote.LiveShareStopKind
@@ -705,13 +706,23 @@ class TrackingService : Service() {
                 )
             }
         }
+        // TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
+        // period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
+        // cadence above, and the switch off is exactly the shipped behaviour.
+        val presenceIdle = LivePresence.isIdle(
+            enabled = (application as? TrackMeApp)?.featureFlagsManager
+                ?.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_IDLE_CADENCE) == true,
+            track = liveShareManager.presenceTrack(liveShareState.sessionId),
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+        )
+        val pushIntervalMs = LivePresence.intervalMs(hibernation.effectiveIntervalMs, presenceIdle)
         val maxPushDelayMs = maxOf(
             15_000L,
-            hibernation.effectiveIntervalMs + if (hibernation.isHibernating) 15_000L else 0L
+            pushIntervalMs + if (hibernation.isHibernating || presenceIdle) 15_000L else 0L
         )
         val baseRequiredDelayMs = LiveShareManager.computePushBackoffDelay(
             consecutiveFailures = liveShareConsecutiveFailures,
-            baseIntervalMs = hibernation.effectiveIntervalMs,
+            baseIntervalMs = pushIntervalMs,
             maxIntervalMs = maxPushDelayMs,
         )
         val requiredDelayMs = if (isPaused) maxOf(baseRequiredDelayMs, 45_000L) else baseRequiredDelayMs

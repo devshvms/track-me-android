@@ -86,6 +86,19 @@ class LiveShareManager internal constructor(
     )
 
     private val _state = MutableStateFlow(LiveShareState())
+
+    /** TASK-426: monotonic clock for presence aging; replaced in tests. */
+    internal var elapsedClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+
+    /**
+     * TASK-426: viewer presence learned from upload replies, kept with the session it belongs to so
+     * a new session, a stop or a restart starts with nothing known. Not in [LiveShareState]: it
+     * changes on every reply, and nothing on screen shows it.
+     */
+    @Volatile private var presence: Pair<String, PresenceTrack>? = null
+
+    internal fun presenceTrack(sessionId: String?): PresenceTrack =
+        presence?.takeIf { sessionId != null && it.first == sessionId }?.second ?: PresenceTrack()
     val state: StateFlow<LiveShareState> = _state.asStateFlow()
     private val stopMutex = Mutex()
 
@@ -235,6 +248,8 @@ class LiveShareManager internal constructor(
                     if (latest.status == LiveShareStatus.ACTIVE &&
                         latest.sessionId == activeSessionId
                     ) {
+                        presence = activeSessionId to presenceTrack(activeSessionId)
+                            .after(LivePresence.parse(body, elapsedClock()))
                         val nowMs = System.currentTimeMillis()
                         val nextZeroSince = if (viewers > 0) {
                             null
