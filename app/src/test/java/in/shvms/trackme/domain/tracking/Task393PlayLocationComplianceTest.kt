@@ -140,4 +140,41 @@ class Task393PlayLocationComplianceTest {
             assertTrue("$lang handsFreeTipSubtitle not translated", s.handsFreeTipSubtitle != en.handsFreeTipSubtitle)
         }
     }
+
+    @Test
+    fun `the five remaining hands-free strings use Product's wording, in all 7 locales`() {
+        val en = getAppStrings("en")
+        val english = mapOf(
+            "standbyBannerSubtitle" to en.standbyBannerSubtitle,
+            "discardRideHandsFreeMessage" to en.discardRideHandsFreeMessage,
+            "discardAndAutoStartNextTrip" to en.discardAndAutoStartNextTrip,
+            "postRideHandsFreeChip" to en.postRideHandsFreeChip,
+            "notifAutoTripStartedTitle" to en.notifAutoTripStartedTitle,
+        )
+        // SCOPE_1.9.6 §4, verbatim.
+        assertEquals(
+            "Ready for your next ride. Tap Start in the notification when you head out (stops after 2 hours).",
+            english["standbyBannerSubtitle"],
+        )
+        assertEquals(
+            "No movement detected (<50 m). Testing indoors? Discard this test. With hands-free on, TrackMe ends rides by itself and your next one starts with one tap.",
+            english["discardRideHandsFreeMessage"],
+        )
+        assertEquals("Discard & get ready for next trip", english["discardAndAutoStartNextTrip"])
+        assertEquals("Auto-stop rides · one-tap start next time", english["postRideHandsFreeChip"])
+        assertEquals("Ride started", english["notifAutoTripStartedTitle"])
+        // Android has no automatic start any more: no catalog may still promise one.
+        val promises = listOf("auto-start", "automatically started", "autostart")
+        for (lang in listOf("en", "es", "fr", "de", "hi", "ja", "zh")) {
+            val s = getAppStrings(lang)
+            val values = listOf(
+                s.standbyBannerSubtitle, s.discardRideHandsFreeMessage, s.discardAndAutoStartNextTrip,
+                s.postRideHandsFreeChip, s.notifAutoTripStartedTitle,
+            )
+            values.forEach { value ->
+                assertFalse("$lang still promises auto-start: $value", promises.any { value.lowercase().contains(it) })
+                if (lang != "en") assertFalse("$lang not translated: $value", value in english.values)
+            }
+        }
+    }
 }
