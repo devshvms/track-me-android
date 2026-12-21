@@ -932,33 +932,45 @@ fun RideDetailScreen(
                     // two km/h, which is indistinguishable from GPS noise at chart scale, where
                     // the same change is over a minute per kilometre.
                     val chartUsesPace = chartPersona.usesPace
-                    val speeds = points.map { effortValue(it.speed, chartUsesPace, imperial) }
-                    // Range from the middle 90% of the series, not from its extremes.
-                    //
-                    // Pace is 1/speed, so it is violently asymmetric at the slow end: a sample at
-                    // walking speed is 15 min/km and one at a crawl is 55, while the fast end can
-                    // only ever reach zero. Ranging on min and max therefore lets a handful of
-                    // near-stationary samples own most of the axis and squashes the ride into a
-                    // band at the bottom. Filtering only the clamped ceiling was not enough --
-                    // the samples just below it do the same damage.
-                    //
-                    // Percentiles are the standard answer and cost nothing here; values outside
-                    // the range are clamped to the edges when drawn, so nothing is hidden.
-                    val sorted = speeds.sorted()
-                    val loIndex = ((sorted.size - 1) * 0.05f).toInt().coerceIn(0, sorted.size - 1)
-                    val hiIndex = ((sorted.size - 1) * 0.95f).toInt().coerceIn(0, sorted.size - 1)
-                    val rawMinSpeed = sorted.getOrElse(loIndex) { 0f }
-                    val rawMaxSpeed = sorted.getOrElse(hiIndex) { rawMinSpeed + 1f }
-                    val speedRange = if (rawMaxSpeed > rawMinSpeed) rawMaxSpeed - rawMinSpeed else 1f
-                    val minSpeed = rawMinSpeed - speedRange * 0.1f
-                    val maxSpeed = rawMaxSpeed + speedRange * 0.1f
+                    // TASK-419 perf: range calculation sorts all N samples (O(N log N));
+                    // memoize once per (points, chartUsesPace, imperial) so chart scrubbing never re-sorts on UI thread.
+                    val (minSpeed, maxSpeed) = remember(points, chartUsesPace, imperial) {
+                        val speeds = points.map { effortValue(it.speed, chartUsesPace, imperial) }
+                        // Range from the middle 90% of the series, not from its extremes.
+                        //
+                        // Pace is 1/speed, so it is violently asymmetric at the slow end: a sample at
+                        // walking speed is 15 min/km and one at a crawl is 55, while the fast end can
+                        // only ever reach zero. Ranging on min and max therefore lets a handful of
+                        // near-stationary samples own most of the axis and squashes the ride into a
+                        // band at the bottom. Filtering only the clamped ceiling was not enough --
+                        // the samples just below it do the same damage.
+                        //
+                        // Percentiles are the standard answer and cost nothing here; values outside
+                        // the range are clamped to the edges when drawn, so nothing is hidden.
+                        val sorted = speeds.sorted()
+                        val loIndex = ((sorted.size - 1) * 0.05f).toInt().coerceIn(0, sorted.size - 1)
+                        val hiIndex = ((sorted.size - 1) * 0.95f).toInt().coerceIn(0, sorted.size - 1)
+                        val rawMinSpeed = sorted.getOrElse(loIndex) { 0f }
+                        val rawMaxSpeed = sorted.getOrElse(hiIndex) { rawMinSpeed + 1f }
+                        val speedRange = if (rawMaxSpeed > rawMinSpeed) rawMaxSpeed - rawMinSpeed else 1f
+                        (rawMinSpeed - speedRange * 0.1f) to (rawMaxSpeed + speedRange * 0.1f)
+                    }
 
-                    val alts = points.map { it.altitude.toFloat() }
-                    val rawMinAlt = alts.minOrNull() ?: 0f
-                    val rawMaxAlt = alts.maxOrNull() ?: 0f
-                    val altRange = if (rawMaxAlt > rawMinAlt) rawMaxAlt - rawMinAlt else 1f
-                    val minAlt = rawMinAlt - altRange * 0.1f
-                    val maxAlt = rawMaxAlt + altRange * 0.1f
+                    val (minAlt, maxAlt) = remember(points) {
+                        var rawMinAlt = Float.POSITIVE_INFINITY
+                        var rawMaxAlt = Float.NEGATIVE_INFINITY
+                        for (pt in points) {
+                            val alt = pt.altitude.toFloat()
+                            if (alt < rawMinAlt) rawMinAlt = alt
+                            if (alt > rawMaxAlt) rawMaxAlt = alt
+                        }
+                        if (!rawMinAlt.isFinite() || !rawMaxAlt.isFinite()) {
+                            rawMinAlt = 0f
+                            rawMaxAlt = 0f
+                        }
+                        val altRange = if (rawMaxAlt > rawMinAlt) rawMaxAlt - rawMinAlt else 1f
+                        (rawMinAlt - altRange * 0.1f) to (rawMaxAlt + altRange * 0.1f)
+                    }
 
                     val cumulativeDistances = remember(points) {
                         val distances = FloatArray(points.size)
