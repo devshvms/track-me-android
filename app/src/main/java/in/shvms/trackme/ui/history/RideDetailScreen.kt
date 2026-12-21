@@ -1,4 +1,6 @@
 package `in`.shvms.trackme.ui.history
+import `in`.shvms.trackme.ui.achievements.earnedAwardsFor
+import `in`.shvms.trackme.ui.achievements.EarnedAwardsCard
 import `in`.shvms.trackme.domain.processor.RouteRenderPlan
 import `in`.shvms.trackme.data.remote.FeatureFlag
 import `in`.shvms.trackme.domain.route.RouteMarkerCluster
@@ -463,6 +465,11 @@ fun RideDetailScreen(
             val rideInspectionEnabled = flagsMap[FeatureFlag.RX_RIDE_INSPECTION] == true
             val routeMarkersEnabled = flagsMap[FeatureFlag.RX_ROUTE_MARKERS] == true
             val pathMatchingEnabled = flagsMap[FeatureFlag.RX_PATH_MATCHING] == true
+            val achievementsEnabled = flagsMap[FeatureFlag.RX_ACHIEVEMENTS] == true
+            val fastestSplitsEnabled = flagsMap[FeatureFlag.RX_FASTEST_SPLITS] == true
+            val earnedAwards = remember(ride, allPoints, achievementsEnabled, fastestSplitsEnabled) {
+                earnedAwardsFor(ride, allPoints, achievementsEnabled, fastestSplitsEnabled)
+            }
             var activePassCluster by remember { mutableStateOf<RouteMarkerCluster?>(null) }
             var chartViewport by remember(rideId) { mutableStateOf(RideChartViewport.FULL) }
             var showAutoPauses by rememberSaveable(rideId) { mutableStateOf(true) }
@@ -501,6 +508,15 @@ fun RideDetailScreen(
                     .verticalScroll(scrollState, enabled = columnScrollEnabled)
             ) {
                 RideSummaryCard(ride = ride, imperial = imperial, strings = strings)
+                if (earnedAwards.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    EarnedAwardsCard(
+                        awards = earnedAwards,
+                        persona = runCatching { RidePersona.valueOf(ride.persona) }.getOrDefault(RidePersona.AUTO),
+                        imperial = imperial,
+                        strings = strings,
+                    )
+                }
                 if (points.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(

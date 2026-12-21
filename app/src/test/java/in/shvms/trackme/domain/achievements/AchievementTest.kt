@@ -81,4 +81,20 @@ class AchievementTest {
         assertTrue(cleared.contains("later_type"))
         assertFalse(cleared.contains("first_5k"))
     }
+
+    @Test
+    fun `awards lead in the order Product decided`() {
+        // SCOPE_1.9.6 §4: the first one an activity earned leads Ride Details and is its card default.
+        assertEquals(
+            listOf(
+                AchievementType.FIRST_10K,
+                AchievementType.FIRST_5K,
+                AchievementType.FASTEST_5K,
+                AchievementType.FASTEST_1K,
+                AchievementType.LONGEST_DISTANCE,
+                AchievementType.LONGEST_MOVING_TIME,
+            ),
+            AchievementType.entries.toList(),
+        )
+    }
 }

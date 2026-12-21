@@ -8,7 +8,9 @@ import `in`.shvms.trackme.domain.model.RidePersona
  *
  * [wireName] is the persisted value, the `achievement_earned {type}` telemetry value and iOS's value,
  * so it must never be renamed. Declaration order is presentation order: the first one an activity
- * earned leads its panel and is the default for its share card.
+ * earned leads its panel and is the default for its share card. The order is Product's decision
+ * (SCOPE_1.9.6 §4): first 10 km, first 5 km, fastest 5 km, fastest 1 km, longest distance, longest
+ * moving time.
  *
  * These are deliberately not `RevealKind` values. `revealMilestoneCount` means total ride count, and
  * a 5 km milestone stored there would be read by shipped clients as "your 5th ride".
@@ -16,9 +18,9 @@ import `in`.shvms.trackme.domain.model.RidePersona
 enum class AchievementType(val wireName: String) {
     FIRST_10K("first_10k"),
     FIRST_5K("first_5k"),
-    LONGEST_DISTANCE("longest_distance"),
     FASTEST_5K("fastest_5k"),
     FASTEST_1K("fastest_1k"),
+    LONGEST_DISTANCE("longest_distance"),
     LONGEST_MOVING_TIME("longest_moving_time");
 
     /** A record can be beaten later; a first 5 km or 10 km cannot. */
