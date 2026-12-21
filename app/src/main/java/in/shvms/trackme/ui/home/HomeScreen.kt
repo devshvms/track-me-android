@@ -206,6 +206,8 @@ fun HomeScreen(
     var dashboardSelectionCameFromPicker by rememberSaveable { mutableStateOf(false) }
     var hasRequestedStartRideUndo by remember { mutableStateOf(false) }
     var showV2MotionPermissionPrimer by rememberSaveable { mutableStateOf(false) }
+    var showPreciseLocationDialog by remember { mutableStateOf(false) }
+    val showStandbyOneTapNotice by app.preferencesManager.showStandbyOneTapNotice.collectAsState()
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -214,6 +216,11 @@ fun HomeScreen(
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         )
     }
+    fun hasCoarseLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     val uiState by viewModel.uiState.collectAsState()
     val dashboardRoute by viewModel.dashboardRoute.collectAsState()
     val groupSession by app.groupSessionManager.state.collectAsState()
@@ -252,6 +259,16 @@ fun HomeScreen(
             }
             isLifecycleVisible = nextVisible
             app.trackingManager.setMapVisible(isInteractiveMapState.value && nextVisible)
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val fineNow = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                hasLocationPermission = fineNow
+                if (fineNow) {
+                    showPreciseLocationDialog = false
+                }
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
@@ -589,6 +606,9 @@ fun HomeScreen(
             pendingDirectLiveShareDuration = durationMinutes
             pendingDirectLiveShareNotifyOnEnd = notifyWatchersOnEnd
             pendingStartPersona = RidePersona.AUTO
+            if (hasCoarseLocationPermission()) {
+                showPreciseLocationDialog = true
+            }
             return
         }
         if (requestNotificationPermissionIfNeeded()) {
@@ -613,21 +633,37 @@ fun HomeScreen(
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
         onResult = { permissions ->
-            val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
+            val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val hasCoarse = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                hasCoarseLocationPermission()
             hasLocationPermission = granted
             val persona = pendingStartPersona
             val directShareDuration = pendingDirectLiveShareDuration
             val directShareNotifyOnEnd = pendingDirectLiveShareNotifyOnEnd
-            pendingStartPersona = null
-            pendingDirectLiveShareDuration = null
             if (granted && directShareDuration != null) {
+                pendingStartPersona = null
+                pendingDirectLiveShareDuration = null
+                showPreciseLocationDialog = false
                 launchDirectLiveShare(directShareDuration, directShareNotifyOnEnd)
             } else if (granted && persona != null) {
+                pendingStartPersona = null
+                pendingDirectLiveShareDuration = null
+                showPreciseLocationDialog = false
                 if (requestNotificationPermissionIfNeeded()) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 viewModel.startTracking(persona)
-            } else if (!granted && persona != null) {
+            } else if (!granted && hasCoarse && (persona != null || directShareDuration != null)) {
+                // TASK-393: never fail silently on approximate-only location.
+                showPreciseLocationDialog = true
+            } else if (!granted && (persona != null || directShareDuration != null)) {
+                pendingStartPersona = null
+                pendingDirectLiveShareDuration = null
+                showPreciseLocationDialog = false
                 AnalyticsManager.trackRideStartAborted(RideStartAbortMethod.PRE_COMMIT)
             }
         }
@@ -1022,6 +1058,9 @@ fun HomeScreen(
         AnalyticsManager.trackActivityStartCtaTapped(persona, method)
         if (!hasLocationPermission) {
             pendingStartPersona = persona
+            if (hasCoarseLocationPermission()) {
+                showPreciseLocationDialog = true
+            }
             return
         }
         if (requestNotificationPermissionIfNeeded()) {
@@ -1043,7 +1082,45 @@ fun HomeScreen(
         app.consumePendingQuickStart()
     }
 
-    if (pendingStartPersona != null && !hasLocationPermission) {
+    if (showPreciseLocationDialog && !hasLocationPermission) {
+        AlertDialog(
+            onDismissRequest = {
+                showPreciseLocationDialog = false
+                pendingStartPersona = null
+                pendingDirectLiveShareDuration = null
+                AnalyticsManager.trackRideStartAborted(RideStartAbortMethod.PRE_COMMIT)
+            },
+            title = { Text(strings.preciseLocationNeededTitle) },
+            text = { Text(strings.preciseLocationNeededBody) },
+            confirmButton = {
+                Button(onClick = {
+                    showPreciseLocationDialog = false
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                        )
+                    )
+                }) { Text(strings.allowPreciseLocation) }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        showPreciseLocationDialog = false
+                        openAppSettings(context)
+                    }) { Text(strings.openSettings) }
+                    TextButton(onClick = {
+                        showPreciseLocationDialog = false
+                        pendingStartPersona = null
+                        pendingDirectLiveShareDuration = null
+                        AnalyticsManager.trackRideStartAborted(RideStartAbortMethod.PRE_COMMIT)
+                    }) { Text(strings.cancel) }
+                }
+            },
+        )
+    }
+
+    if (pendingStartPersona != null && !hasLocationPermission && !showPreciseLocationDialog) {
         AlertDialog(
             onDismissRequest = {
                 pendingStartPersona = null
@@ -1951,6 +2028,39 @@ fun HomeScreen(
                     },
                     onDismissHandsFreeTip = viewModel::dismissHandsFreeTip,
                 )
+            }
+
+            // TASK-393: one-time notice for riders who had idle hands-free standby enabled pre-1.9.6.
+            if (showStandbyOneTapNotice && uiState.trackingState == TrackingState.IDLE) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.standbyOneTapNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = app.preferencesManager::dismissStandbyOneTapNotice) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = strings.cancel,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
             }
 
             var radialInteractionActive by remember { mutableStateOf(false) }

@@ -1041,6 +1041,7 @@ class TrackingService : Service() {
             ACTION_PAUSE_SERVICE -> pauseTracking()
             ACTION_STOP_STANDBY -> {
                 stopStandbyMode()
+                cancelReadyForNextTripNotification()
                 if (currentRideId == null &&
                     currentState == TrackingState.IDLE &&
                     PresenceStreamPolicy.canStopService(currentState, presenceMode)
@@ -1100,6 +1101,7 @@ class TrackingService : Service() {
         dwellDetector.reset()
         trackingManager.setStandbyActive(false)
         trackingManager.setCurrentRideAutoStarted(false)
+        cancelReadyForNextTripNotification()
         try {
             createNotificationChannels()
         wireGroupAlerts()
@@ -1812,12 +1814,11 @@ class TrackingService : Service() {
     }
 
     /**
-     * TASK-372: Arms 2-hour low-power standby directly from Home top-slot opt-in when idle.
-     * Calls [startForeground] synchronously so Android's 5-second FGS contract is always satisfied.
+     * TASK-393 (Play 27 Jan 2027 compliance): idle hands-free standby no longer runs a location
+     * foreground service. Posts a plain "Ready for next trip" notification with a Start action
+     * and stops the foreground service when no active ride or group presence needs it.
      */
     private fun armStandbyFromHome(trigger: String = "home_opt_in") {
-        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         try {
             createNotificationChannels()
             wireGroupAlerts()
@@ -1835,23 +1836,11 @@ class TrackingService : Service() {
             return
         }
 
-        if (!hasFine && !hasCoarse) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
         dwellDetector.isAutoTripChainingEnabled = true
         if (currentRideId != null || currentState != TrackingState.IDLE || isLiveShareBlockingDwell()) {
             return
         }
-        val anchorLoc = lastLocation
-        serviceScope.launch {
-            enterStandbyMode(
-                anchorLat = anchorLoc?.latitude,
-                anchorLng = anchorLoc?.longitude,
-                trigger = trigger,
-            )
-        }
+        enterReadyForNextTrip(trigger = trigger)
     }
 
     private fun stopTrackingForAutoChaining(
@@ -1945,55 +1934,92 @@ class TrackingService : Service() {
         anchorLng: Double?,
         trigger: String,
     ) {
-        if (!dwellDetector.isAutoTripChainingEnabled || isLiveShareBlockingDwell() || currentRideId != null) {
-            withContext(Dispatchers.Main.immediate) {
-                stopStandbyMode()
-            }
-            return
-        }
-
-        val nowWallMs = System.currentTimeMillis()
-        val nowElapsedMs = SystemClock.elapsedRealtime()
-        standbyStartedAtWallMs = nowWallMs
-        standbyStartedAtElapsedMs = nowElapsedMs
-        dwellDetector.transitionToStandby(
-            lastAnchorLat = anchorLat,
-            lastAnchorLng = anchorLng,
-            nowEpochMs = nowWallMs,
-        )
-        trackingManager.setStandbyActive(true)
-        AnalyticsManager.trackHandsFreeStandbyArmed(
-            trigger = trigger,
-            timeoutMinutes = HandsFreeReliabilityPolicy.STANDBY_TIMEOUT_MINUTES,
-        )
-
-        standbyTimeoutJob?.cancel()
-        standbyTimeoutJob = serviceScope.launch {
-            // Hard 2-hour standby cap checked on 30s elapsed-realtime ticks so Doze cannot extend it.
-            val capMs = dwellDetector.maxStandbyWindowMs.takeIf { it > 0L } ?: MAX_STANDBY_DURATION_MS
-            while (isActive) {
-                val startedElapsed = standbyStartedAtElapsedMs ?: nowElapsedMs
-                val elapsed = SystemClock.elapsedRealtime() - startedElapsed
-                if (elapsed >= capMs) break
-                delay(minOf(30_000L, (capMs - elapsed).coerceAtLeast(1_000L)))
-            }
-            withContext(Dispatchers.Main.immediate) {
-                stopStandbyMode()
-            }
-        }
-
         withContext(Dispatchers.Main.immediate) {
             if (!dwellDetector.isAutoTripChainingEnabled || isLiveShareBlockingDwell() || currentRideId != null) {
                 stopStandbyMode()
             } else {
-                val started = locationHelper.startStandbyTracking(locationCallback)
-                if (!started) {
-                    stopStandbyMode()
-                } else {
-                    postTrackingNotification(force = true)
-                }
+                enterReadyForNextTrip(trigger = trigger)
             }
         }
+    }
+
+    /**
+     * TASK-393: Replaces idle location-FGS standby on Android with a plain non-ongoing
+     * "Ready for next trip" notification carrying a Start action (no location collected while idle).
+     */
+    private fun enterReadyForNextTrip(trigger: String) {
+        standbyTimeoutJob?.cancel()
+        standbyTimeoutJob = null
+        standbyStartedAtWallMs = null
+        standbyStartedAtElapsedMs = null
+        dwellDetector.reset()
+        trackingManager.setStandbyActive(false)
+        motionSensorManager.stopListening()
+        locationHelper.stopLocationTracking(locationCallback)
+        presenceStreamActive = false
+        AnalyticsManager.trackHandsFreeStandbyArmed(
+            trigger = trigger,
+            timeoutMinutes = HandsFreeReliabilityPolicy.STANDBY_TIMEOUT_MINUTES,
+        )
+        postReadyForNextTripNotification()
+        val keepAliveForPresence = !PresenceStreamPolicy.canStopService(TrackingState.IDLE, presenceMode)
+        if (keepAliveForPresence) {
+            reconcileLocationStreams()
+            postTrackingNotification(force = true)
+        } else {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun postReadyForNextTripNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        createNotificationChannels()
+        val strings = appStrings()
+        val startIntent = android.content.Intent(this, `in`.shvms.trackme.MainActivity::class.java).apply {
+            action = `in`.shvms.trackme.domain.quickstart.QuickStartRequest.ACTION
+            putExtra(
+                `in`.shvms.trackme.domain.quickstart.QuickStartRequest.EXTRA_PERSONA,
+                `in`.shvms.trackme.domain.model.RidePersona.AUTO.name,
+            )
+            putExtra(
+                `in`.shvms.trackme.domain.quickstart.QuickStartRequest.EXTRA_SOURCE,
+                `in`.shvms.trackme.domain.quickstart.QuickStartRequest.Source.SHORTCUT.name,
+            )
+            flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val startPendingIntent = android.app.PendingIntent.getActivity(
+            this,
+            READY_FOR_NEXT_TRIP_NOTIFICATION_ID,
+            startIntent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setSmallIcon(R.drawable.ic_notification_trackme)
+            .setColor(NOTIFICATION_ACCENT)
+            .setColorized(false)
+            .setContentTitle(strings.notifReadyForNextTripTitle)
+            .setContentText(strings.notifReadyForNextTripBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(strings.notifReadyForNextTripBody))
+            .setContentIntent(startPendingIntent)
+            .addAction(
+                R.drawable.ic_notification_trackme,
+                strings.notifReadyForNextTripStartAction,
+                startPendingIntent,
+            )
+            .build()
+        NotificationManagerCompat.from(this).notify(READY_FOR_NEXT_TRIP_NOTIFICATION_ID, notification)
+    }
+
+    private fun cancelReadyForNextTripNotification() {
+        NotificationManagerCompat.from(this).cancel(READY_FOR_NEXT_TRIP_NOTIFICATION_ID)
     }
 
     private fun stopStandbyMode() {
@@ -2939,6 +2965,7 @@ class TrackingService : Service() {
         const val CHANNEL_ID = "tracking_channel"
         const val SYNC_CHANNEL_ID = "sync_channel"
         const val STORAGE_WARNING_NOTIFICATION_ID = 4
+        const val READY_FOR_NEXT_TRIP_NOTIFICATION_ID = 5
         const val GPS_LOSS_TIMEOUT_MS = 15_000L
         const val STATIONARY_GPS_LOSS_TIMEOUT_MS = 45_000L
         const val GPS_PAUSE_TELEMETRY_DEBOUNCE_MS = 60_000L
