@@ -48,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -56,6 +58,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -141,8 +145,10 @@ fun GamificationCollectionScreen(
                             selectedLevel = it
                         }
                     }
+                    val rightPane = Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp)
+                    val useLargeText = illustratedTrail && LocalDensity.current.fontScale >= ACCESSIBILITY_FONT_SCALE
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp),
+                        if (useLargeText) rightPane.verticalScroll(rememberScrollState()) else rightPane,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         // Also in landscape: without it the waypoints are tappable and undiscoverable,
@@ -229,6 +235,7 @@ private fun TrailPanel(
     val markerFraction = remember(snapshot) { GamificationTrail.markerFraction(snapshot) }
 
     var selected by rememberSaveable { mutableIntStateOf(-1) }
+    var cardBounds by remember(selected) { mutableStateOf<Rect?>(null) }
     LaunchedEffect(selected) { onSelectionChanged(selected) }
 
     // One entry sequence, played once, then still -- §2.1 bans *ambient* animation, not a response.
@@ -279,7 +286,7 @@ private fun TrailPanel(
                 ) { selected = -1 }
         ) {
             if (illustratedTrail) {
-                GamificationLandscape(currentLevel, selected, darkTheme, Modifier.fillMaxSize())
+                GamificationLandscape(currentLevel, selected, darkTheme, cardBounds, Modifier.fillMaxSize())
             }
             // Touch-aware bloom: a wash of the tapped level's colour spreading from the point that
             // was touched, then gone. One response, finite, no idle loop.
@@ -369,6 +376,7 @@ private fun TrailPanel(
                 position = markerPos,
                 scale = scale,
                 accent = accent,
+                pulseEnabled = illustratedTrail,
                 description = "${strings.gamificationYouAreHere}, " +
                     "${strings.levelName(snapshot.currentLevelId)}, " +
                     String.format(Locale.getDefault(), strings.gamificationActiveMinutes, snapshot.currentMinutes.toString()),
@@ -384,6 +392,7 @@ private fun TrailPanel(
                     imperial = imperial,
                     scale = scale,
                     boardWidth = boardW,
+                    onBounds = if (illustratedTrail) ({ cardBounds = it }) else null,
                 )
             }
         }
@@ -468,11 +477,13 @@ private fun androidx.compose.foundation.layout.BoxScope.RiderMarker(
     scale: Float,
     description: String,
     accent: Color,
+    pulseEnabled: Boolean,
     onClick: () -> Unit,
 ) {
     // Bigger than a waypoint so the halo reads as a halo rather than as a fat ring.
     val size = (34f * scale).coerceIn(26f, 42f)
     val collar = MaterialTheme.colorScheme.surface
+    val pulse by trailMotion(pulseEnabled, halfCycleMillis = 1_400, label = "trailMarkerPulse")
     Box(
         modifier = Modifier
             .offset(x = (position.x * scale - size / 2f).dp, y = (position.y * scale - size / 2f).dp)
@@ -490,7 +501,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RiderMarker(
             val radius = this.size.minDimension / 2f
             // The soft field, the crisp ring, the white collar, the core: a location puck reads as
             // one because of the layering, not because of any single circle.
-            drawCircle(accent.copy(alpha = 0.20f), radius = radius, center = centre)
+            drawCircle(accent.copy(alpha = 0.20f - 0.08f * pulse), radius = radius, center = centre)
             drawCircle(accent.copy(alpha = 0.55f), radius = radius * 0.72f, center = centre, style = Stroke(width = radius * 0.10f))
             drawCircle(collar, radius = radius * 0.50f, center = centre)
             drawCircle(accent, radius = radius * 0.36f, center = centre)
@@ -508,6 +519,7 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelCard(
     imperial: Boolean,
     scale: Float,
     boardWidth: Float,
+    onBounds: ((Rect) -> Unit)?,
 ) {
     val level = GamificationEngine.levels[node.levelIndex]
     val cardWidth = (boardWidth * 0.58f).coerceAtLeast(150f)
@@ -532,6 +544,9 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelCard(
                 y = (node.position.y * scale - 46f).coerceAtLeast(0f).dp,
             )
             .width(cardWidth.dp)
+            .then(if (onBounds != null) Modifier.onGloballyPositioned { layout ->
+                onBounds(Rect(layout.positionInParent(), Size(layout.size.width.toFloat(), layout.size.height.toFloat())))
+            } else Modifier)
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {

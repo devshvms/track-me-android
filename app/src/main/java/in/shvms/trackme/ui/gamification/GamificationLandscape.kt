@@ -19,14 +19,20 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -50,6 +56,7 @@ internal fun GamificationLandscape(
     currentLevel: Int,
     inspectedLevel: Int,
     dark: Boolean,
+    cardBounds: Rect?,
     modifier: Modifier = Modifier,
 ) {
     val pager = rememberPagerState(initialPage = currentLevel) { trailStageArt.size }
@@ -68,7 +75,19 @@ internal fun GamificationLandscape(
         TrailCloud(dark, Modifier.align(Alignment.TopCenter).offset(y = 20.dp))
         HorizontalPager(
             state = pager,
-            modifier = Modifier.fillMaxSize().semantics { hideFromAccessibility() },
+            modifier = Modifier.fillMaxSize()
+                .drawWithContent {
+                    // Remove landmarks near the open card while leaving the path and sky intact.
+                    val opening = cardBounds?.inflate(24.dp.toPx())
+                    if (opening == null) {
+                        drawContent()
+                    } else {
+                        clipRect(opening.left, opening.top, opening.right, opening.bottom, ClipOp.Difference) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                }
+                .semantics { hideFromAccessibility() },
         ) { stage ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Image(
@@ -85,23 +104,26 @@ internal fun GamificationLandscape(
 }
 
 @Composable
-private fun TrailCloud(dark: Boolean, modifier: Modifier) {
+internal fun trailMotion(enabled: Boolean, halfCycleMillis: Int, label: String): State<Float> {
     val resolver = LocalContext.current.contentResolver
     val animationsEnabled = remember(resolver) {
         Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
     }
-    val drift = if (animationsEnabled) {
-        val transition = rememberInfiniteTransition(label = "trailCloud")
-        val offset by transition.animateFloat(
-            initialValue = -7f,
-            targetValue = 7f,
-            animationSpec = infiniteRepeatable(tween(6_000), RepeatMode.Reverse),
-            label = "trailCloudDrift",
-        )
-        offset
-    } else 0f
+    if (!enabled || !animationsEnabled) return remember { mutableFloatStateOf(0f) }
+    val transition = rememberInfiniteTransition(label = label)
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(halfCycleMillis), RepeatMode.Reverse),
+        label = label,
+    )
+}
+
+@Composable
+private fun TrailCloud(dark: Boolean, modifier: Modifier) {
+    val drift by trailMotion(enabled = true, halfCycleMillis = 6_000, label = "trailCloudDrift")
     val color = if (dark) Color(0xFF94A3B8).copy(alpha = 0.23f) else Color(0xFFE2E8F0)
-    Box(modifier.offset(x = drift.dp).size(width = 52.dp, height = 18.dp)) {
+    Box(modifier.offset(x = (drift * 14f - 7f).dp).size(width = 52.dp, height = 18.dp)) {
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(10.dp).background(color, RoundedCornerShape(10.dp)))
         Box(Modifier.align(Alignment.TopCenter).size(width = 29.dp, height = 13.dp).background(color, RoundedCornerShape(12.dp)))
     }
