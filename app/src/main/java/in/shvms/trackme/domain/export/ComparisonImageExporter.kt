@@ -83,6 +83,8 @@ internal class ComparisonImageExporter(
     private val overlay: ComparisonOverlayPlan,
     private val darkTheme: Boolean,
     private val typeface: Typeface,
+    /** TASK-430: the basemap is light, so the TrackMe mark takes navy ink, as in the preview. */
+    private val onLightMap: Boolean = false,
 ) : ImageExporter {
     override suspend fun export(
         rideWithPoints: RideWithPoints,
@@ -109,6 +111,7 @@ internal class ComparisonImageExporter(
             bottomOffset = overlay.mapPaddingBottom,
             metrics = context.resources.displayMetrics,
             typeface = typeface,
+            onLightMap = onLightMap,
         )
         overlay.panel?.let { drawComparisonPanel(canvas, it, darkTheme, typeface) }
         FileOutputStream(file).use { output ->

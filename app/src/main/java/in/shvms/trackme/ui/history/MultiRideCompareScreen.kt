@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.ui.history
 
 import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
+import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.components.rememberMapStyle
 import `in`.shvms.trackme.ui.components.rememberMessenger
 import android.content.Context
@@ -605,6 +606,7 @@ private fun UnifiedAggregateRidePreviewDialog(
                         overlay = overlay,
                         darkTheme = settings.darkTheme,
                         typeface = TemplateTypeface.get(context),
+                        onLightMap = isLightExportBasemap(settings.mapType, settings.darkTheme),
                     ).export(snapshot, context)
                 }.onSuccess { file ->
                     if (share) {
@@ -810,7 +812,11 @@ private fun UnifiedAggregateRidePreviewDialog(
                         }
                     }
                 }
-                TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart), bottomOffset = overlayBottom)
+                TrackMeMapAttribution(
+                    modifier = Modifier.align(Alignment.BottomStart),
+                    bottomOffset = overlayBottom,
+                    onLightMap = isLightExportBasemap(settings.mapType, settings.darkTheme),
+                )
                 overlay.panel?.let { panel -> ComparisonPanel(panel, settings.darkTheme) }
             }
         }

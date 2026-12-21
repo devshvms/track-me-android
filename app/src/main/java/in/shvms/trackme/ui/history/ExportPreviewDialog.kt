@@ -643,10 +643,11 @@ private fun ValuesTier(
                         )
                     }
                     val panelShown = settings.statsOverlay.isVisible
+                    // TASK-430 / SCOPE_1.9.6 §4: Dark theme also sets the basemap (night rules), so it
+                    // stays enabled with no panel. Disabling it stranded riders on one map shade.
                     ValueChip(
                         label = strings.darkTheme,
                         selected = settings.darkTheme,
-                        enabled = panelShown,
                         onClick = { onDarkTheme(!settings.darkTheme) }
                     )
                     if (!showAggregateControls) {
