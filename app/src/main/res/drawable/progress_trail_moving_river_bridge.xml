@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="400dp" android:height="260dp" android:viewportWidth="400" android:viewportHeight="260">
+    <!-- Derived from 02-moving-river-bridge.svg in assets-generation/1.9.6/trail. -->
+    <path android:pathData="M0 196 Q60 184 130 196 L150 260 H0Z" android:fillColor="#3E8E66" />
+    <path android:pathData="M270 196 Q330 184 400 192 V260 H250Z" android:fillColor="#3E8E66" />
+    <path android:pathData="M130 196 Q200 204 270 196 L250 260 H150Z" android:fillColor="#0277B6" />
+    <path android:pathData="M168 226 h22 M206 238 h26 M176 248 h18" android:strokeColor="#29B6F6" android:strokeWidth="3" android:strokeLineCap="round" />
+    <path android:pathData="M108 190 Q200 128 292 190 L292 200 Q200 146 108 200Z" android:fillColor="#475569" />
+    <path android:pathData="M104,186 h192 v8 h-192 Z" android:fillColor="#334155" />
+    <path android:pathData="M124,194 h8 v30 h-8 Z" android:fillColor="#334155" />
+    <path android:pathData="M268,194 h8 v30 h-8 Z" android:fillColor="#334155" />
+    <path android:pathData="M38,184 h4 v10.8 h-4 Z" android:fillColor="#7C5E3C" />
+    <path android:pathData="M28,184 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0 Z" android:fillColor="#2F6B4F" />
+    <path android:pathData="M29.8,181 a6.6,6.6 0 1,0 13.2,0 a6.6,6.6 0 1,0 -13.2,0 Z" android:fillColor="#3E8E66" />
+    <path android:pathData="M70,190 h4 v8.1 h-4 Z" android:fillColor="#7C5E3C" />
+    <path android:pathData="M63,190 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" android:fillColor="#2F6B4F" />
+    <path android:pathData="M64.35,187.75 a4.95,4.95 0 1,0 9.9,0 a4.95,4.95 0 1,0 -9.9,0 Z" android:fillColor="#3E8E66" />
+    <path android:pathData="M338,182 h4 v11.7 h-4 Z" android:fillColor="#7C5E3C" />
+    <path android:pathData="M327,182 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0 Z" android:fillColor="#2F6B4F" />
+    <path android:pathData="M328.95,178.75 a7.15,7.15 0 1,0 14.3,0 a7.15,7.15 0 1,0 -14.3,0 Z" android:fillColor="#3E8E66" />
+</vector>

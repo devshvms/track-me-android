@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="400dp" android:height="260dp" android:viewportWidth="400" android:viewportHeight="260">
+    <!-- Derived from 05-enduring-desert.svg in assets-generation/1.9.6/trail. -->
+    <path android:pathData="M0 180 Q80 140 170 178 T400 168 V260 H0Z" android:fillColor="#E0C48F" />
+    <path android:pathData="M0 206 Q120 170 230 204 T400 198 V260 H0Z" android:fillColor="#C9A66B" />
+    <path android:pathData="M230 204 Q300 190 400 198 V260 H260Z" android:fillColor="#A8864F" android:fillAlpha="0.55" />
+    <path android:pathData="M0 240 Q150 222 300 242 T400 238 V260 H0Z" android:fillColor="#A8864F" />
+    <path android:pathData="M96,150 h6 v56 h-6 Z" android:fillColor="#7C5E3C" />
+    <path android:pathData="M102,154 L140,154 L148,162 L140,170 L102,170 Z" android:fillColor="#7C5E3C" />
+    <path android:pathData="M96,176 L62,176 L54,184 L62,192 L96,192 Z" android:fillColor="#7C5E3C" />
+</vector>

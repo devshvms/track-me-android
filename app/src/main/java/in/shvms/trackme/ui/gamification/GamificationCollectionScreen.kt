@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -54,6 +57,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -79,6 +85,11 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 import `in`.shvms.trackme.theme.LocalTrackMeMotion
+import `in`.shvms.trackme.theme.CyanBright
+import `in`.shvms.trackme.theme.LocalTrackMeSemantics
+import `in`.shvms.trackme.theme.TrackMeSemantics
+import `in`.shvms.trackme.TrackMeApp
+import `in`.shvms.trackme.data.remote.FeatureFlag
 
 /**
  * TASK-276: My Progress as a route rather than a dial.
@@ -108,6 +119,9 @@ fun GamificationCollectionScreen(
     onOpenRunWalk: (() -> Unit)? = null,
     onNavigateBack: () -> Unit,
 ) {
+    val manager = (LocalContext.current.applicationContext as? TrackMeApp)?.featureFlagsManager
+    val flags = manager?.flags?.collectAsState()?.value
+    val illustratedTrail = flags?.get(FeatureFlag.RX_PROGRESS_TRAIL) == true
     Scaffold(
         topBar = {
             TopAppBar(
@@ -129,12 +143,14 @@ fun GamificationCollectionScreen(
             if (landscape) {
                 Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
-                        TrailPanel(snapshot, achievements, strings, imperial, Modifier.fillMaxHeight()) {
+                        TrailPanel(snapshot, achievements, strings, imperial, illustratedTrail, Modifier.fillMaxHeight()) {
                             selectedLevel = it
                         }
                     }
+                    val rightPane = Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp)
+                    val useLargeText = illustratedTrail && LocalDensity.current.fontScale >= ACCESSIBILITY_FONT_SCALE
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp),
+                        if (useLargeText) rightPane.verticalScroll(rememberScrollState()) else rightPane,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         // Also in landscape: without it the waypoints are tappable and undiscoverable,
@@ -173,7 +189,7 @@ fun GamificationCollectionScreen(
                         Modifier.fillMaxWidth().weight(1f)
                     }
                     Box(trailModifier, Alignment.Center) {
-                        TrailPanel(snapshot, achievements, strings, imperial, Modifier.fillMaxSize()) {
+                        TrailPanel(snapshot, achievements, strings, imperial, illustratedTrail, Modifier.fillMaxSize()) {
                             selectedLevel = it
                         }
                     }
@@ -212,6 +228,7 @@ private fun TrailPanel(
     achievements: List<GamificationLedger.LevelAchievement>,
     strings: AppStrings,
     imperial: Boolean,
+    illustratedTrail: Boolean,
     modifier: Modifier = Modifier,
     onSelectionChanged: (Int) -> Unit = {},
 ) {
@@ -220,6 +237,7 @@ private fun TrailPanel(
     val markerFraction = remember(snapshot) { GamificationTrail.markerFraction(snapshot) }
 
     var selected by rememberSaveable { mutableIntStateOf(-1) }
+    var cardBounds by remember(selected) { mutableStateOf<Rect?>(null) }
     LaunchedEffect(selected) { onSelectionChanged(selected) }
 
     // One entry sequence, played once, then still -- §2.1 bans *ambient* animation, not a response.
@@ -251,9 +269,14 @@ private fun TrailPanel(
         )
         val boardW = GamificationTrail.WIDTH * scale
         val boardH = GamificationTrail.HEIGHT * scale
-        val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
-        val accent = GamificationPalette.accent(GamificationTrail.levelIndexOf(snapshot), darkTheme)
-        val ahead = MaterialTheme.colorScheme.outlineVariant
+        val darkTheme = if (illustratedTrail) {
+            LocalTrackMeSemantics.current == TrackMeSemantics.Dark
+        } else {
+            androidx.compose.foundation.isSystemInDarkTheme()
+        }
+        val currentLevel = GamificationTrail.levelIndexOf(snapshot)
+        val accent = if (illustratedTrail) CyanBright else GamificationPalette.accent(currentLevel, darkTheme)
+        val ahead = if (illustratedTrail) Color(0xFF94A3B8) else MaterialTheme.colorScheme.outlineVariant
         val surface = MaterialTheme.colorScheme.surface
 
         Box(
@@ -268,6 +291,9 @@ private fun TrailPanel(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 ) { selected = -1 }
         ) {
+            if (illustratedTrail) {
+                GamificationLandscape(currentLevel, selected, darkTheme, cardBounds, Modifier.fillMaxSize())
+            }
             // Touch-aware bloom: a wash of the tapped level's colour spreading from the point that
             // was touched, then gone. One response, finite, no idle loop.
             //
@@ -276,7 +302,7 @@ private fun TrailPanel(
             // the first version read as a dim flash that never left rather than a wash that passes.
             val bloom = remember { Animatable(0f) }
             LaunchedEffect(selected) {
-                if (selected >= 0) {
+                if (selected >= 0 && !illustratedTrail) {
                     bloom.snapTo(0f)
                     bloom.animateTo(1f, tween(BLOOM_MILLIS, easing = BloomEasing))
                 } else {
@@ -331,9 +357,10 @@ private fun TrailPanel(
                     // TASK-276 / LEVEL-THEME-01: one accent today. The gradient through the palettes
                     // a rider has passed lands with the level palette, which is still with
                     // Product/CX -- shipping an invented ladder here would pre-empt that decision.
-                    if (drawn > 0f) {
+                    val progress = if (illustratedTrail) markerFraction else drawn
+                    if (progress > 0f) {
                         drawPath(
-                            path = trailPath(drawn),
+                            path = trailPath(progress),
                             color = accent,
                             style = Stroke(width = 5f, cap = StrokeCap.Round),
                         )
@@ -346,6 +373,7 @@ private fun TrailPanel(
                     node = node,
                     scale = scale,
                     strings = strings,
+                    darkTheme = darkTheme,
                     selected = selected == node.levelIndex,
                     onClick = { selected = node.levelIndex },
                 )
@@ -355,6 +383,7 @@ private fun TrailPanel(
                 position = markerPos,
                 scale = scale,
                 accent = accent,
+                pulseEnabled = illustratedTrail,
                 description = "${strings.gamificationYouAreHere}, " +
                     "${strings.levelName(snapshot.currentLevelId)}, " +
                     String.format(Locale.getDefault(), strings.gamificationActiveMinutes, snapshot.currentMinutes.toString()),
@@ -370,6 +399,7 @@ private fun TrailPanel(
                     imperial = imperial,
                     scale = scale,
                     boardWidth = boardW,
+                    onBounds = if (illustratedTrail) ({ cardBounds = it }) else null,
                 )
             }
         }
@@ -381,17 +411,18 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelNode(
     node: GamificationTrail.Node,
     scale: Float,
     strings: AppStrings,
+    darkTheme: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val passed = node.state == GamificationTrail.NodeState.PASSED || node.state == GamificationTrail.NodeState.CURRENT
     val size = (26f * scale).coerceIn(20f, 34f)
+    val numberSize = with(LocalDensity.current) { (size * 0.42f).dp.toSp() }
     val level = GamificationEngine.levels[node.levelIndex]
     val status = if (passed) strings.gamificationMilestoneUnlocked else strings.gamificationMilestoneLocked
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
     // Each reached level wears its own accent, so the ladder reads as a progression. Levels still
     // ahead stay neutral -- an unreached colour would advertise itself as already earned.
-    val nodeAccent = GamificationPalette.accent(node.levelIndex, dark)
+    val nodeAccent = GamificationPalette.accent(node.levelIndex, darkTheme)
 
     Surface(
         shape = CircleShape,
@@ -426,9 +457,10 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelNode(
                 // inside it doubled at accessibility scales and was clipped out of existence --
                 // every waypoint went blank at 200%. iOS is right by accident here: `.system(size:)`
                 // ignores Dynamic Type. A number bound to a fixed graphic is a graphic, not copy.
-                fontSize = with(LocalDensity.current) { (size * 0.42f).dp.toSp() },
+                fontSize = numberSize,
+                lineHeight = numberSize,
                 fontWeight = FontWeight.Bold,
-                color = if (passed) GamificationPalette.onAccent(dark)
+                color = if (passed) GamificationPalette.onAccent(darkTheme)
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -454,11 +486,13 @@ private fun androidx.compose.foundation.layout.BoxScope.RiderMarker(
     scale: Float,
     description: String,
     accent: Color,
+    pulseEnabled: Boolean,
     onClick: () -> Unit,
 ) {
     // Bigger than a waypoint so the halo reads as a halo rather than as a fat ring.
     val size = (34f * scale).coerceIn(26f, 42f)
     val collar = MaterialTheme.colorScheme.surface
+    val pulse by trailMotion(pulseEnabled, halfCycleMillis = 1_400, label = "trailMarkerPulse")
     Box(
         modifier = Modifier
             .offset(x = (position.x * scale - size / 2f).dp, y = (position.y * scale - size / 2f).dp)
@@ -476,7 +510,7 @@ private fun androidx.compose.foundation.layout.BoxScope.RiderMarker(
             val radius = this.size.minDimension / 2f
             // The soft field, the crisp ring, the white collar, the core: a location puck reads as
             // one because of the layering, not because of any single circle.
-            drawCircle(accent.copy(alpha = 0.20f), radius = radius, center = centre)
+            drawCircle(accent.copy(alpha = 0.20f - 0.08f * pulse), radius = radius, center = centre)
             drawCircle(accent.copy(alpha = 0.55f), radius = radius * 0.72f, center = centre, style = Stroke(width = radius * 0.10f))
             drawCircle(collar, radius = radius * 0.50f, center = centre)
             drawCircle(accent, radius = radius * 0.36f, center = centre)
@@ -494,6 +528,7 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelCard(
     imperial: Boolean,
     scale: Float,
     boardWidth: Float,
+    onBounds: ((Rect) -> Unit)?,
 ) {
     val level = GamificationEngine.levels[node.levelIndex]
     val cardWidth = (boardWidth * 0.58f).coerceAtLeast(150f)
@@ -518,6 +553,9 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelCard(
                 y = (node.position.y * scale - 46f).coerceAtLeast(0f).dp,
             )
             .width(cardWidth.dp)
+            .then(if (onBounds != null) Modifier.onGloballyPositioned { layout ->
+                onBounds(Rect(layout.positionInParent(), Size(layout.size.width.toFloat(), layout.size.height.toFloat())))
+            } else Modifier)
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
