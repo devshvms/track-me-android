@@ -50,6 +50,12 @@ internal data class ShareCardFigure(val label: String, val value: String)
 
 internal data class ShareCardBadge(val key: String, val headline: String, val subline: String?)
 
+/**
+ * One split as finished text, in the same order as `splits`: "km 3" · "6:02". A partial last split is
+ * labelled with its real distance ("0.4 km"). The receipt's story table and its partial bar read these.
+ */
+internal data class ShareCardSplitRow(val label: String, val value: String)
+
 /** Everything that could reveal where an activity went, kept in one place so it is removed as one. */
 internal data class ShareCardRoute(
     val runs: List<List<RouteCoordinate>>,
@@ -78,6 +84,8 @@ internal data class ShareCardFacts(
     val riderCondition: String?,
     val elevation: ElevationProfile?,
     val splits: List<SplitBar>,
+    /** Text for [splits], same order. Empty when not supplied: the receipt then draws bars only. */
+    val splitRows: List<ShareCardSplitRow> = emptyList(),
     /** `artifactDeepLink(ride)`. Identifies the activity, so it travels only with the route. */
     val rideLink: String?,
 )
@@ -102,6 +110,8 @@ internal data class ShareCardContent(
     val conditionLine: String?,
     val elevation: ElevationProfile?,
     val splits: List<SplitBar>,
+    /** Text for [splits], same order. Empty when not supplied: the receipt then draws bars only. */
+    val splitRows: List<ShareCardSplitRow> = emptyList(),
     val link: String,
 ) {
     /**
@@ -135,6 +145,7 @@ internal data class ShareCardContent(
                 conditionLine = facts.riderCondition?.trim()?.takeIf { choices.showCondition && it.isNotEmpty() },
                 elevation = facts.elevation,
                 splits = facts.splits,
+                splitRows = facts.splitRows,
                 link = shareCardLink(facts.rideLink.takeIf { route != null }),
             )
         }
