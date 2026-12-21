@@ -116,6 +116,7 @@ import `in`.shvms.trackme.theme.ChartAltitude
 import `in`.shvms.trackme.theme.ChartSpeed
 import `in`.shvms.trackme.theme.TrackMeBlueDark
 import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
+import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.components.moveSafely
 import `in`.shvms.trackme.ui.home.components.MapLayerHorizontalDrawerButton
 import `in`.shvms.trackme.ui.localization.AppStrings
@@ -915,7 +916,10 @@ internal fun ExpandedRideMapDialog(
                     )
                 }
             }
-            TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
+            TrackMeMapAttribution(
+                modifier = Modifier.align(Alignment.BottomStart),
+                onLightMap = isLightExportBasemap(mapType, darkTheme = mapStyle != null),
+            )
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
