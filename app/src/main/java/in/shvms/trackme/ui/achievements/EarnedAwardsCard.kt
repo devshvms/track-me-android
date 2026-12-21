@@ -71,8 +71,7 @@ internal fun awardLine(
     locale: Locale,
     formatDate: (Long) -> String,
 ): AwardLine {
-    fun figure(value: Double): String =
-        if (award.type.isTime()) clock(value.toLong(), locale) else UnitFormatter.rideDistance(value, imperial, locale)
+    fun figure(value: Double): String = awardFigure(award.type, value, imperial, locale)
     return AwardLine(
         title = strings.achievementName(award.type),
         value = figure(award.value),
@@ -85,6 +84,10 @@ internal fun awardLine(
         isCurrentRecord = award.isCurrentRecord,
     )
 }
+
+/** An award's figure in its own unit: a distance, or a time as a clock. Shared with the share card. */
+internal fun awardFigure(type: AchievementType, value: Double, imperial: Boolean, locale: Locale): String =
+    if (type.isTime()) clock(value.toLong(), locale) else UnitFormatter.rideDistance(value, imperial, locale)
 
 /** Seconds matter for a fastest kilometre, so times are a clock rather than "4min". */
 internal fun clock(millis: Long, locale: Locale): String {

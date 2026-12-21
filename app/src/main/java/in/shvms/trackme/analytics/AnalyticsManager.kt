@@ -239,6 +239,27 @@ object AnalyticsManager {
         PostHog.capture("ride_detail_expanded", properties = rideDetailExpandedProperties(surface))
     }
 
+    /** TASK-422 / SCOPE_1.9.6 §6 — the award type only; never a value, date, place or ride. */
+    internal fun achievementProperties(type: `in`.shvms.trackme.domain.achievements.AchievementType): Map<String, Any> =
+        mapOf("type" to type.wireName)
+
+    /** A card badge's key as event properties, or null for a key that is not a TASK-422 award. */
+    internal fun achievementAddedToCardProperties(badgeKey: String?): Map<String, Any>? =
+        `in`.shvms.trackme.domain.achievements.AchievementType.fromWireName(badgeKey)?.let(::achievementProperties)
+
+    /** For the ride just saved only, never for awards a backfill or restore recomputes. */
+    fun trackAchievementEarned(type: `in`.shvms.trackme.domain.achievements.AchievementType) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture("achievement_earned", properties = achievementProperties(type))
+    }
+
+    /** When a card carrying an award is saved or shared; [badgeKey] is that `ShareCardBadge.key`. */
+    fun trackAchievementAddedToCard(badgeKey: String?) {
+        if (!_isTelemetryEnabled.value) return
+        val properties = achievementAddedToCardProperties(badgeKey) ?: return
+        PostHog.capture("achievement_added_to_card", properties = properties)
+    }
+
     /** TASK-419 / SCOPE_1.9.6 §6 — toggle state only; zero location/route data. */
     internal fun autoPauseToggledProperties(shown: Boolean): Map<String, Any> =
         mapOf("shown" to shown)
