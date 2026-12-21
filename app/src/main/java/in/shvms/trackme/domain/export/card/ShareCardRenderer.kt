@@ -16,6 +16,9 @@ import `in`.shvms.trackme.domain.export.template.PixelBox
 import `in`.shvms.trackme.domain.export.template.PixelPoint
 import `in`.shvms.trackme.domain.export.template.RouteProjection
 import `in`.shvms.trackme.domain.export.template.decimate
+import `in`.shvms.trackme.domain.achievements.AchievementType
+import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -136,9 +139,46 @@ internal object ShareCardRenderer {
         val height = (width / canvasSpec.aspect).toInt().coerceAtLeast(1)
         val bitmap = createBitmap(width, height)
         CardScope(Canvas(bitmap), width / DESIGN_WIDTH, typeface)
-            .drawPostcard(content, PostcardLayout.of(content), backdrop, mark) { note -> String.format(conditionNote, note) }
+            .drawPostcard(content, PostcardLayout.of(content), backdrop, mark) { note -> String.format(Locale.getDefault(), conditionNote, note) }
         return bitmap
     }
+
+    fun renderReceipt(
+        content: ShareCardContent,
+        typeface: Typeface,
+        widthPx: Int = content.size.canvas.widthPx,
+        mark: Drawable? = null,
+        /** `AppStrings.shareCardConditionNote`. */
+        conditionNote: String,
+    ): ReceiptPlan {
+        require(content.composition == ShareCardComposition.RECEIPT) { "renderReceipt got ${content.composition}" }
+        val canvasSpec = content.size.canvas
+        val width = widthPx.coerceAtLeast(1)
+        val height = (width / canvasSpec.aspect).toInt().coerceAtLeast(1)
+        val bitmap = createBitmap(width, height)
+        val sections = CardScope(Canvas(bitmap), width / DESIGN_WIDTH, typeface)
+            .drawReceipt(content, mark) { note -> String.format(Locale.getDefault(), conditionNote, note) }
+        return ReceiptPlan(bitmap, sections)
+    }
+}
+
+private const val BRAND_CHIP_HEIGHT = 56f
+private const val MIN_CHART_HEIGHT = 160f
+
+/** The receipt as drawn, with where each section landed in design units, so tests can check the stack. */
+internal class ReceiptPlan(val bitmap: Bitmap, val sections: Map<ReceiptSection, PixelBox>)
+
+internal enum class ReceiptSection { HEADER, ROUTE_INSET, BADGE, HERO, FIGURES, CHART, SPLITS_TABLE, BRAND }
+
+/**
+ * Which split rows fit the story table: at most [maxRows] entries, thinning to every 2nd, 5th or 10th
+ * split for long activities (§11.2.6). Thinned rows are the round ones: km 5, 10, 15…
+ */
+internal fun receiptTableRows(count: Int, maxRows: Int): List<Int> {
+    if (count <= 0 || maxRows <= 0) return emptyList()
+    if (count <= maxRows) return (0 until count).toList()
+    val step = listOf(2, 5, 10, 20, 50).firstOrNull { ceil(count / it.toDouble()) <= maxRows } ?: ceil(count / maxRows.toDouble()).toInt()
+    return (step - 1 until count step step).toList().take(maxRows)
 }
 
 /** "6:04 /km" → ("6:04", "/km"); a value with no unit stays whole. */
@@ -247,7 +287,7 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
 
         layout.hero?.let { hero -> drawHero(hero, layout) }
         content.badge?.let { badge -> layout.badgeOrigin?.let { drawBadge(badge, it, sizes) } }
-        drawBrandRow(layout, mark, googleMarkWidth)
+        drawBrandRow(layout.mapArea.bottom - 16f, mark, googleMarkWidth)
 
         // Footer: title, meta, then figures on its floor.
         val textWidth = 1080f - 2 * PostcardLayout.MARGIN
@@ -284,7 +324,7 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
     }
 
     /** A value with its unit at 60% (§11.0), shrunk as one until it fits [maxWidth]. */
-    private fun drawValue(value: String, left: Float, baseline: Float, size: Float, maxWidth: Float, align: Paint.Align = Paint.Align.LEFT) {
+    fun drawValue(value: String, left: Float, baseline: Float, size: Float, maxWidth: Float, align: Paint.Align = Paint.Align.LEFT) {
         val (number, unit) = splitFigureValue(value)
         var s = size
         fun spanWidth(numberPaint: Paint, unitPaint: Paint?) =
@@ -321,7 +361,7 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
         canvas.drawText(label, px(540f), px(baseline + sizes.label * 1.8f), labelPaint)
     }
 
-    private fun drawBadge(badge: ShareCardBadge, origin: PixelPoint, sizes: PostcardLayout.Sizes) {
+    fun drawBadge(badge: ShareCardBadge, origin: PixelPoint, sizes: PostcardLayout.Sizes) {
         val height = sizes.badgeHeight
         val padding = 20f
         val glyph = height * 0.42f
@@ -369,12 +409,200 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
         canvas.drawCircle(px(cx), px(discY), px(r * 0.5f), fill(ShareCardColors.NAVY_900))
     }
 
+    /**
+     * TASK-421 Slice 2b: the training receipt (SCOPE_1.9.6 §11.2). A stack on `navy/900`, sections cut by
+     * 2 px dashed `navy/700` rules: header (with a route-only inset when the route is on), badge, hero,
+     * up to 3 more figures, the splits or elevation chart, the story's splits table, and the brand row.
+     */
+    fun drawReceipt(content: ShareCardContent, mark: Drawable?, yourNote: (String) -> String): Map<ReceiptSection, PixelBox> {
+        val story = content.size == ShareCardSize.STORY
+        val sections = linkedMapOf<ReceiptSection, PixelBox>()
+        val margin = PostcardLayout.MARGIN
+        val right = 1080f - margin
+        val gap = 16f
+        val top = if (story) PostcardLayout.STORY_SAFE else margin
+        // Content must end above the brand row, which sits on the bottom margin (square) or the safe zone (story).
+        val floor = if (story) 1920f - PostcardLayout.STORY_SAFE else 1080f - margin
+        val brandTop = floor - BRAND_CHIP_HEIGHT
+        val sizes = PostcardLayout.of(content.copy(composition = ShareCardComposition.POSTCARD)).sizes
+        val heroSize = if (story) 200f else 160f
+        canvas.drawColor(ShareCardColors.NAVY_900)
+
+        // 1. Header, with the route inset top-right when the route is on.
+        val insetSize = if (story) 280f else 200f
+        val route = content.route
+        var headerRight = right
+        var headerBottom = top
+        if (route != null) {
+            val inset = PixelBox(right - insetSize, top, right, top + insetSize)
+            canvas.drawRoundRect(rect(inset), px(24f), px(24f), fill(ShareCardColors.NAVY_700))
+            val pad = 28f
+            val box = PixelBox(px(inset.left + pad), px(inset.top + pad), px(inset.right - pad), px(inset.bottom - pad))
+            RouteProjection.fit(route.runs.flatten() + route.joins.flatten(), box)?.let { projection ->
+                drawRoute(route.runs.map(projection::project), route.joins.map(projection::project), if (story) 8f else 6f)
+            }
+            sections[ReceiptSection.ROUTE_INSET] = inset
+            headerRight = inset.left - 24f
+            headerBottom = inset.bottom
+        }
+        val textWidth = headerRight - margin
+        val titlePaint = paint(sizes.title, ShareCardColors.TEXT, weight = 600)
+        var baseline = top + sizes.title
+        wrap(content.title, titlePaint, textWidth, maxLines = 2).forEachIndexed { i, line ->
+            if (i > 0) baseline += sizes.title * 1.2f
+            canvas.drawText(line, px(margin), px(baseline), titlePaint)
+        }
+        postcardMetaLine(content, yourNote)?.let { meta ->
+            val metaPaint = paint(sizes.meta, ShareCardColors.MUTED, weight = 400)
+            // The meta line may run under the inset's width only below it.
+            val metaWidth = if (baseline + sizes.meta * 1.6f > headerBottom) right - margin else textWidth
+            baseline += sizes.meta * 1.6f
+            canvas.drawText(ellipsize(meta, metaPaint, metaWidth), px(margin), px(baseline), metaPaint)
+        }
+        headerBottom = max(headerBottom, baseline + 12f)
+        sections[ReceiptSection.HEADER] = PixelBox(margin, top, right, headerBottom)
+        var y = headerBottom + gap
+        dashedRule(y)
+        y += gap
+
+        // 2. Badge.
+        content.badge?.let { badge ->
+            drawBadge(badge, PixelPoint(margin, y), sizes)
+            sections[ReceiptSection.BADGE] = PixelBox(margin, y, right, y + sizes.badgeHeight)
+            y += sizes.badgeHeight + gap
+        }
+
+        // 3. Hero, then 4. up to 3 more figures.
+        val figures = content.figures.take(4)
+        figures.firstOrNull()?.let { hero ->
+            val heroTop = y
+            val heroBaseline = y + heroSize * 0.74f
+            drawValue(hero.value, margin, heroBaseline, heroSize, right - margin)
+            val (label, labelPaint) = shrinkThenEllipsize(hero.label, sizes.label, 22f, right - margin) {
+                paint(it, ShareCardColors.MUTED, weight = 500)
+            }
+            canvas.drawText(label, px(margin), px(heroBaseline + sizes.label * 1.4f), labelPaint)
+            y = heroBaseline + sizes.label * 1.4f + 8f
+            sections[ReceiptSection.HERO] = PixelBox(margin, heroTop, right, y)
+        }
+        val secondary = figures.drop(1)
+        if (secondary.isNotEmpty()) {
+            y += gap
+            dashedRule(y)
+            y += gap
+            val figuresTop = y
+            val column = (right - margin) / secondary.size
+            val valueBaseline = y + sizes.value * 0.74f
+            secondary.forEachIndexed { i, figure ->
+                val left = margin + i * column
+                drawValue(figure.value, left, valueBaseline, sizes.value, column - 24f)
+                val (label, labelPaint) = shrinkThenEllipsize(figure.label, sizes.label, 22f, column - 24f) {
+                    paint(it, ShareCardColors.MUTED, weight = 500)
+                }
+                canvas.drawText(label, px(left), px(valueBaseline + sizes.label * 1.4f), labelPaint)
+            }
+            y = valueBaseline + sizes.label * 1.4f + 8f
+            sections[ReceiptSection.FIGURES] = PixelBox(margin, figuresTop, right, y)
+        }
+
+        // 5. Chart: splits when usable, otherwise the elevation profile.
+        // §11.2 asks for 240 / 420 px. A badge plus a two-line title can leave less on the square, so the
+        // chart gives up height before it gives up its place, down to a floor where bars still read.
+        val room = brandTop - gap - (y + 2 * gap)
+        val chartHeight = min(if (story) 420f else 240f, room)
+        val hasChart = content.splits.isNotEmpty() || content.elevation != null
+        if (hasChart && chartHeight >= MIN_CHART_HEIGHT) {
+            y += gap
+            dashedRule(y)
+            y += gap
+            val chart = PixelBox(margin, y, right, y + chartHeight)
+            if (content.splits.isNotEmpty()) splitsChart(content, chart, sizes) else content.elevation?.let { elevationChart(it.heights, chart) }
+            sections[ReceiptSection.CHART] = chart
+            y = chart.bottom
+        }
+
+        // 6. Story only: the splits table in whatever room is left above the brand row.
+        if (story && content.splitRows.isNotEmpty()) {
+            val rowHeight = 44f
+            // Four columns: "km 10 · 6:22" and "0.4 km · 2:31" must not ellipsize at 30 px.
+            val columns = 4
+            val tableTop = y + gap
+            val rowsThatFit = ((brandTop - gap - tableTop) / rowHeight).toInt()
+            val indices = receiptTableRows(content.splitRows.size, min(10, rowsThatFit * columns))
+            if (indices.isNotEmpty()) {
+                val columnWidth = (right - margin) / columns
+                val rowPaint = paint(sizes.label, ShareCardColors.MUTED, weight = 500, tabular = true)
+                val rows = ceil(indices.size / columns.toDouble()).toInt()
+                indices.forEachIndexed { n, index ->
+                    val row = content.splitRows[index]
+                    val x = margin + (n % columns) * columnWidth
+                    val rowBaseline = tableTop + (n / columns) * rowHeight + sizes.label
+                    canvas.drawText(ellipsize("${row.label} · ${row.value}", rowPaint, columnWidth - 12f), px(x), px(rowBaseline), rowPaint)
+                }
+                y = tableTop + rows * rowHeight
+                sections[ReceiptSection.SPLITS_TABLE] = PixelBox(margin, tableTop, right, y)
+            }
+        }
+
+        // 7. Brand row, left-aligned on the floor. No basemap, so no Google logo beside it.
+        drawBrandRow(floor, mark, 0f, inset = margin)
+        sections[ReceiptSection.BRAND] = PixelBox(margin, brandTop, right, floor)
+        return sections
+    }
+
+    private fun dashedRule(y: Float) {
+        canvas.drawLine(px(PostcardLayout.MARGIN), px(y), px(1080f - PostcardLayout.MARGIN), px(y), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = px(2f)
+            color = ShareCardColors.NAVY_700
+            pathEffect = DashPathEffect(floatArrayOf(px(12f), px(8f)), 0f)
+        })
+    }
+
+    /** Taller is faster. The fastest full split is gold only when the card's badge is the fastest 1 km. */
+    private fun splitsChart(content: ShareCardContent, area: PixelBox, sizes: PostcardLayout.Sizes) {
+        val bars = content.splits
+        val goldFastest = content.badge?.key == AchievementType.FASTEST_1K.wireName
+        val labelRoom = sizes.label + 8f
+        val plotTop = area.top + labelRoom
+        val slot = area.width / bars.size
+        val barGap = min(8f, slot * 0.2f)
+        bars.forEachIndexed { i, bar ->
+            val left = area.left + i * slot + barGap / 2f
+            val barTop = area.bottom - (area.bottom - plotTop) * bar.heightFraction
+            val color = if (bar.isFastest && goldFastest && !bar.isPartial) ShareCardColors.GOLD else ShareCardColors.CYAN
+            val paint = fill(color).apply { if (bar.isPartial) alpha = 128 }
+            val r = px(min(6f, (slot - barGap) / 2f))
+            canvas.drawRoundRect(RectF(px(left), px(barTop), px(left + slot - barGap), px(area.bottom)), r, r, paint)
+            if (bar.isPartial) {
+                content.splitRows.getOrNull(i)?.let { row ->
+                    // Usually the last bar, so the label hangs left from the bar's right edge, never off the card.
+                    val labelPaint = paint(22f, ShareCardColors.MUTED, weight = 500, align = Paint.Align.RIGHT)
+                    canvas.drawText(row.label, px(left + slot - barGap), px(barTop - 8f), labelPaint)
+                }
+            }
+        }
+    }
+
+    /** The elevation profile as a cyan area at 40%. */
+    private fun elevationChart(heights: List<Float>, area: PixelBox) {
+        if (heights.size < 2) return
+        val path = Path().apply {
+            moveTo(px(area.left), px(area.bottom))
+            heights.forEachIndexed { i, h ->
+                val x = area.left + area.width * i / (heights.size - 1)
+                lineTo(px(x), px(area.bottom - area.height * h.coerceIn(0f, 1f)))
+            }
+            lineTo(px(area.right), px(area.bottom))
+            close()
+        }
+        canvas.drawPath(path, fill(ShareCardColors.CYAN).apply { alpha = 102 })
+    }
+
     /** "Google | TrackMe": the TrackMe chip sits right of Google's logo, bottom of the map area, 16 px in. */
-    private fun drawBrandRow(layout: PostcardLayout, mark: Drawable?, googleMarkWidthPx: Float) {
-        val chipHeight = 56f
-        val inset = 16f
+    fun drawBrandRow(bottom: Float, mark: Drawable?, googleMarkWidthPx: Float, inset: Float = 16f) {
+        val chipHeight = BRAND_CHIP_HEIGHT
         val left = inset + (if (googleMarkWidthPx > 0f) googleMarkWidthPx / u + 12f else 0f)
-        val bottom = layout.mapArea.bottom - inset
         val top = bottom - chipHeight
         val markSize = 40f
         val domainPaint = paint(24f, ShareCardColors.TEXT, weight = 500)
@@ -392,7 +620,7 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
     }
 
     /** §11.0: cyan line with a navy casing and round joins; cyan start dot ringed white, white finish dot ringed navy. */
-    private fun drawRoute(runs: List<List<PixelPoint>>, joins: List<List<PixelPoint>>, strokeDesign: Float) {
+    fun drawRoute(runs: List<List<PixelPoint>>, joins: List<List<PixelPoint>>, strokeDesign: Float) {
         val stroke = px(strokeDesign)
         val casing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
