@@ -734,15 +734,19 @@ internal fun SplitRideInspectionDialog(
     }
 
     val mapPanel: @Composable (Modifier) -> Unit = { modifier ->
-        Box(modifier = modifier.onSizeChanged { mapSize = it }) {
-            GoogleMap(
-                modifier = Modifier.fillMaxSize().semantics {
+        Box(
+            modifier = modifier
+                .onSizeChanged { mapSize = it }
+                .semantics {
+                    contentDescription = strings.exportCategoryMap
                     customActions = listOf(
                         CustomAccessibilityAction(strings.zoomInLabel) {
-                            cameraState.moveSafely { CameraUpdateFactory.zoomIn() }; true
+                            cameraState.moveSafely { CameraUpdateFactory.zoomIn() }
+                            true
                         },
                         CustomAccessibilityAction(strings.zoomOutLabel) {
-                            cameraState.moveSafely { CameraUpdateFactory.zoomOut() }; true
+                            cameraState.moveSafely { CameraUpdateFactory.zoomOut() }
+                            true
                         },
                         CustomAccessibilityAction(strings.fullRide) {
                             onResetChart()
@@ -751,6 +755,9 @@ internal fun SplitRideInspectionDialog(
                         },
                     )
                 },
+        ) {
+            GoogleMap(
+                modifier = Modifier.fillMaxSize(),
                 cameraPositionState = cameraState,
                 onMapLoaded = { mapLoaded = true },
                 properties = MapProperties(
