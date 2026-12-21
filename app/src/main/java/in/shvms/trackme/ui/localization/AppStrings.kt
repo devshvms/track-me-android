@@ -695,6 +695,8 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val preciseLocationNeededTitle: String = s("preciseLocationNeededTitle", "Precise location needed")
     val preciseLocationNeededBody: String = s("preciseLocationNeededBody", "Routes, distance and Live Share need precise location. TrackMe can't record with approximate location only.")
     val allowPreciseLocation: String = s("allowPreciseLocation", "Allow precise")
+    // TASK-421: the rider's own condition note on a share card, so it reads as an observation, not a measurement.
+    val shareCardConditionNote: String = s("shareCardConditionNote", "%1\$s (your note)")
     val debugModeEnabledMessage: String = s("debugModeEnabledMessage", "Debug mode is enabled")
     // Help & Feedback
     val helpFeedbackTitle: String = s("helpFeedbackTitle", "Help & Feedback")
@@ -1977,6 +1979,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededTitle" to "Se necesita ubicación precisa",
             "preciseLocationNeededBody" to "Las rutas, la distancia y Compartir en vivo necesitan ubicación precisa. No se puede grabar solo con ubicación aproximada.",
             "allowPreciseLocation" to "Permitir precisa",
+            "shareCardConditionNote" to "%1\$s (tu nota)",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satélite",
             "mapTerrain" to "Terreno",
@@ -2901,6 +2904,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededTitle" to "Localisation précise requise",
             "preciseLocationNeededBody" to "Les itinéraires, la distance et le Partage en direct nécessitent la localisation précise. L'enregistrement est impossible en mode approximatif.",
             "allowPreciseLocation" to "Autoriser précise",
+            "shareCardConditionNote" to "%1\$s (votre note)",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satellite",
             "mapTerrain" to "Terrain",
@@ -3825,6 +3829,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededTitle" to "Genauer Standort erforderlich",
             "preciseLocationNeededBody" to "Routen, Distanz und Live-Freigabe benötigen den genauen Standort. Mit nur ungefährem Standort wird nicht aufgezeichnet.",
             "allowPreciseLocation" to "Genauen erlauben",
+            "shareCardConditionNote" to "%1\$s (deine Notiz)",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satellit",
             "mapTerrain" to "Gelände",
@@ -4749,6 +4754,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededTitle" to "सटीक लोकेशन आवश्यक है",
             "preciseLocationNeededBody" to "रूट, दूरी और लाइव शेयर के लिए सटीक लोकेशन ज़रूरी है। केवल अनुमानित लोकेशन पर रिकॉर्डिंग नहीं होगी।",
             "allowPreciseLocation" to "सटीक अनुमति दें",
+            "shareCardConditionNote" to "%1\$s (आपका नोट)",
             "mapNormal" to "सामान्य",
             "mapSatellite" to "सैटेलाइट",
             "mapTerrain" to "भू-भाग",
@@ -5673,6 +5679,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededTitle" to "正確な位置情報が必要です",
             "preciseLocationNeededBody" to "ルート、距離、ライブ共有には正確な位置情報が必要です。おおよその位置情報のみでは記録できません。",
             "allowPreciseLocation" to "正確を許可",
+            "shareCardConditionNote" to "%1\$s（あなたのメモ）",
             "mapNormal" to "標準",
             "mapSatellite" to "衛星",
             "mapTerrain" to "地形",
@@ -6597,6 +6604,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededTitle" to "需要精确位置",
             "preciseLocationNeededBody" to "路线、距离和实时共享需要精确位置。仅授予大致位置时无法录制。",
             "allowPreciseLocation" to "允许精确位置",
+            "shareCardConditionNote" to "%1\$s（你的备注）",
             "mapNormal" to "普通",
             "mapSatellite" to "卫星",
             "mapTerrain" to "地形",
