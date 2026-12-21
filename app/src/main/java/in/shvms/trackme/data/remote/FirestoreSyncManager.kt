@@ -214,8 +214,15 @@ class FirestoreSyncManager(
     private val flags: FeatureFlagsManager? = null,
 ) {
     private suspend fun syncGroups(uid: String) {
-        database?.syncRideGroups(firestore.collection("users").document(uid)) {
-            flags?.isEnabled(FeatureFlag.RX_JOIN_RIDES) == true && authManager.currentUser.value?.uid == uid
+        try {
+            database?.syncRideGroups(firestore.collection("users").document(uid)) {
+                flags?.isEnabled(FeatureFlag.RX_JOIN_RIDES) == true && authManager.currentUser.value?.uid == uid
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // Join metadata can be retried independently of a successful ride backup.
+            errorLogger.recordException(error)
         }
     }
 
