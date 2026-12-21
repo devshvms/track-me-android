@@ -86,6 +86,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import `in`.shvms.trackme.theme.LocalTrackMeMotion
 import `in`.shvms.trackme.theme.CyanBright
+import `in`.shvms.trackme.theme.LocalTrackMeSemantics
+import `in`.shvms.trackme.theme.TrackMeSemantics
 import `in`.shvms.trackme.TrackMeApp
 import `in`.shvms.trackme.data.remote.FeatureFlag
 
@@ -267,7 +269,11 @@ private fun TrailPanel(
         )
         val boardW = GamificationTrail.WIDTH * scale
         val boardH = GamificationTrail.HEIGHT * scale
-        val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+        val darkTheme = if (illustratedTrail) {
+            LocalTrackMeSemantics.current == TrackMeSemantics.Dark
+        } else {
+            androidx.compose.foundation.isSystemInDarkTheme()
+        }
         val currentLevel = GamificationTrail.levelIndexOf(snapshot)
         val accent = if (illustratedTrail) CyanBright else GamificationPalette.accent(currentLevel, darkTheme)
         val ahead = if (illustratedTrail) Color(0xFF94A3B8) else MaterialTheme.colorScheme.outlineVariant
@@ -367,6 +373,7 @@ private fun TrailPanel(
                     node = node,
                     scale = scale,
                     strings = strings,
+                    darkTheme = darkTheme,
                     selected = selected == node.levelIndex,
                     onClick = { selected = node.levelIndex },
                 )
@@ -404,6 +411,7 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelNode(
     node: GamificationTrail.Node,
     scale: Float,
     strings: AppStrings,
+    darkTheme: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -411,10 +419,9 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelNode(
     val size = (26f * scale).coerceIn(20f, 34f)
     val level = GamificationEngine.levels[node.levelIndex]
     val status = if (passed) strings.gamificationMilestoneUnlocked else strings.gamificationMilestoneLocked
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
     // Each reached level wears its own accent, so the ladder reads as a progression. Levels still
     // ahead stay neutral -- an unreached colour would advertise itself as already earned.
-    val nodeAccent = GamificationPalette.accent(node.levelIndex, dark)
+    val nodeAccent = GamificationPalette.accent(node.levelIndex, darkTheme)
 
     Surface(
         shape = CircleShape,
@@ -451,7 +458,7 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelNode(
                 // ignores Dynamic Type. A number bound to a fixed graphic is a graphic, not copy.
                 fontSize = with(LocalDensity.current) { (size * 0.42f).dp.toSp() },
                 fontWeight = FontWeight.Bold,
-                color = if (passed) GamificationPalette.onAccent(dark)
+                color = if (passed) GamificationPalette.onAccent(darkTheme)
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
