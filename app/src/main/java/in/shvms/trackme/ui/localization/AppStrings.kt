@@ -654,7 +654,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val intelligentAutoPauseTitle: String = s("intelligentAutoPauseTitle", "Intelligent Auto-Pause")
     val intelligentAutoPauseDescription: String = s("intelligentAutoPauseDescription", "Dynamically pauses moving time based on the activity speed profile.")
     val autoTripChainingTitle: String = s("autoTripChainingTitle", "Continuous Trip Tracking")
-    val autoTripChainingSubtitle: String = s("autoTripChainingSubtitle", "Automatically completes your ride when stopped indoors, and auto-starts the next ride when moving again.")
+    val autoTripChainingSubtitle: String = s("autoTripChainingSubtitle", "Ends your ride automatically when you stop indoors. Start the next one with one tap from the notification.")
     val autoEndDwellMinutesTitle: String = s("autoEndDwellMinutesTitle", "Auto-End Inactivity Window")
     val autoEndDwellMinutesSubtitle: String = s("autoEndDwellMinutesSubtitle", "Duration of dwelling indoors before automatically ending the ride (%1\$d minutes).")
     val autoEndCropDwellTitle: String = s("autoEndCropDwellTitle", "Trim Indoor Dwell Points")
@@ -669,7 +669,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val discardAndAutoStartNextTrip: String = s("discardAndAutoStartNextTrip", "Discard & Auto-Start Next Trip")
     val justDiscard: String = s("justDiscard", "Just Discard")
     val handsFreeTipTitle: String = s("handsFreeTipTitle", "Hands-free mode")
-    val handsFreeTipSubtitle: String = s("handsFreeTipSubtitle", "Auto-stop trips indoors & auto-start when you head out")
+    val handsFreeTipSubtitle: String = s("handsFreeTipSubtitle", "Auto-stop trips indoors · one tap to start the next")
     val handsFreeTipEnable: String = s("handsFreeTipEnable", "Enable")
     val dismissHandsFreeTip: String = s("dismissHandsFreeTip", "Dismiss hands-free tip")
     val postRideHandsFreeChip: String = s("postRideHandsFreeChip", "Auto-start & auto-stop future trips hands-free")
@@ -2013,7 +2013,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "Pausa automática inteligente",
             "intelligentAutoPauseDescription" to "Pausa dinámicamente el tiempo en movimiento según el perfil de velocidad de la actividad.",
             "autoTripChainingTitle" to "Seguimiento Continuo de Viajes",
-            "autoTripChainingSubtitle" to "Completa automáticamente la ruta al detenerte en interiores e inicia la siguiente cuando te mueves.",
+            "autoTripChainingSubtitle" to "Termina tu ruta automáticamente al detenerte en interiores. Inicia la siguiente con un toque desde la notificación.",
             "autoEndDwellMinutesTitle" to "Tiempo de Espera para Finalización Automática",
             "autoEndDwellMinutesSubtitle" to "Duración de estancia en interiores antes de finalizar la ruta automáticamente (%1\$d minutos).",
             "autoEndCropDwellTitle" to "Recortar Puntos de Estancia en Interiores",
@@ -2028,7 +2028,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "discardAndAutoStartNextTrip" to "Descartar y auto-iniciar",
             "justDiscard" to "Solo descartar",
             "handsFreeTipTitle" to "Modo manos libres",
-            "handsFreeTipSubtitle" to "Detiene viajes en interiores y los inicia automáticamente al salir",
+            "handsFreeTipSubtitle" to "Fin automático en interiores · un toque para iniciar la siguiente",
             "handsFreeTipEnable" to "Activar",
             "dismissHandsFreeTip" to "Descartar aviso de manos libres",
             "postRideHandsFreeChip" to "Iniciar y detener futuros viajes en manos libres",
@@ -2939,7 +2939,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "Pause automatique intelligente",
             "intelligentAutoPauseDescription" to "Met dynamiquement en pause le temps de déplacement selon le profil de vitesse de l’activité.",
             "autoTripChainingTitle" to "Suivi Continu des Trajets",
-            "autoTripChainingSubtitle" to "Termine automatiquement le trajet à l'arrêt en intérieur et démarre le suivant dès que vous repartez.",
+            "autoTripChainingSubtitle" to "Termine automatiquement votre trajet à l'arrêt en intérieur. Lancez le suivant d'un seul appui depuis la notification.",
             "autoEndDwellMinutesTitle" to "Délai de Fin Automatique",
             "autoEndDwellMinutesSubtitle" to "Durée d'inactivité en intérieur avant la fin automatique du trajet (%1\$d minutes).",
             "autoEndCropDwellTitle" to "Tronquer les Points d'Arrêt en Intérieur",
@@ -2954,7 +2954,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "discardAndAutoStartNextTrip" to "Supprimer et auto-démarrer",
             "justDiscard" to "Supprimer seulement",
             "handsFreeTipTitle" to "Mode mains libres",
-            "handsFreeTipSubtitle" to "Arrêt auto en intérieur et démarrage auto dès votre départ",
+            "handsFreeTipSubtitle" to "Arrêt auto en intérieur · un appui pour lancer le suivant",
             "handsFreeTipEnable" to "Activer",
             "dismissHandsFreeTip" to "Fermer l'astuce mains libres",
             "postRideHandsFreeChip" to "Démarrer et arrêter les prochains trajets en mains libres",
@@ -3865,7 +3865,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "Intelligente automatische Pause",
             "intelligentAutoPauseDescription" to "Pausiert die Bewegungszeit dynamisch anhand des Geschwindigkeitsprofils der Aktivität.",
             "autoTripChainingTitle" to "Kontinuierliche Fahrtenaufzeichnung",
-            "autoTripChainingSubtitle" to "Beendet Fahrten bei längeren Stopps in Innenräumen automatisch und startet die nächste Fahrt bei Bewegung.",
+            "autoTripChainingSubtitle" to "Beendet deine Fahrt automatisch, wenn du drinnen anhältst. Starte die nächste mit einem Tippen in der Benachrichtigung.",
             "autoEndDwellMinutesTitle" to "Zeitfenster für automatisches Beenden",
             "autoEndDwellMinutesSubtitle" to "Verweildauer im Innenbereich bis zum automatischen Beenden (%1\$d Minuten).",
             "autoEndCropDwellTitle" to "Verweilpunkte in Innenräumen abschneiden",
@@ -3880,7 +3880,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "discardAndAutoStartNextTrip" to "Verwerfen & Autostart",
             "justDiscard" to "Nur verwerfen",
             "handsFreeTipTitle" to "Freihand-Modus",
-            "handsFreeTipSubtitle" to "Stoppt Fahrten drinnen automatisch und startet, wenn du losgehst",
+            "handsFreeTipSubtitle" to "Stoppt Fahrten drinnen automatisch · ein Tippen startet die nächste",
             "handsFreeTipEnable" to "Aktivieren",
             "dismissHandsFreeTip" to "Freihand-Hinweis schließen",
             "postRideHandsFreeChip" to "Künftige Fahrten automatisch starten & stoppen",
@@ -4791,7 +4791,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "स्मार्ट ऑटो-पॉज़",
             "intelligentAutoPauseDescription" to "गतिविधि की गति प्रोफ़ाइल के अनुसार चलते समय को अपने-आप रोकता है।",
             "autoTripChainingTitle" to "निरंतर यात्रा ट्रैकिंग",
-            "autoTripChainingSubtitle" to "घर या दफ्तर में रुकने पर यात्रा अपने आप पूरी हो जाती है, और फिर से चलने पर अगली यात्रा शुरू हो जाती है।",
+            "autoTripChainingSubtitle" to "घर के अंदर रुकने पर आपकी यात्रा अपने-आप समाप्त हो जाती है। अगली यात्रा सूचना से एक टैप में शुरू करें।",
             "autoEndDwellMinutesTitle" to "स्वतः समाप्ति निष्क्रियता समय",
             "autoEndDwellMinutesSubtitle" to "यात्रा स्वतः समाप्त होने से पहले घर के अंदर रुकने की अवधि (%1\$d मिनट)।",
             "autoEndCropDwellTitle" to "घर के अंदर के ठहराव बिंदु हटाएं",
@@ -4806,7 +4806,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "discardAndAutoStartNextTrip" to "हटाएं और ऑटो-स्टार्ट करें",
             "justDiscard" to "सिर्फ़ हटाएं",
             "handsFreeTipTitle" to "हैंड्स-फ़्री मोड",
-            "handsFreeTipSubtitle" to "अंदर रुकने पर अपने-आप समाप्त और निकलते ही ऑटो-स्टार्ट",
+            "handsFreeTipSubtitle" to "अंदर रुकने पर अपने-आप समाप्त · एक टैप में अगली शुरू करें",
             "handsFreeTipEnable" to "चालू करें",
             "dismissHandsFreeTip" to "हैंड्स-फ़्री सुझाव बंद करें",
             "postRideHandsFreeChip" to "आने वाली यात्राएं अपने-आप शुरू और बंद करें",
@@ -5717,7 +5717,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "インテリジェント自動一時停止",
             "intelligentAutoPauseDescription" to "アクティビティの速度特性に応じて移動時間を自動的に一時停止します。",
             "autoTripChainingTitle" to "継続的なトリップトラッキング",
-            "autoTripChainingSubtitle" to "屋内での停止時に乗車を自動完了し、再び移動を始めると次の乗車を自動開始します。",
+            "autoTripChainingSubtitle" to "屋内で停止すると乗車を自動で終了します。次の乗車は通知からワンタップで開始できます。",
             "autoEndDwellMinutesTitle" to "自動終了までの待機時間",
             "autoEndDwellMinutesSubtitle" to "乗車が自動終了するまでの屋内滞在時間（%1\$d分）。",
             "autoEndCropDwellTitle" to "屋内の滞在ポイントをトリミング",
@@ -5732,7 +5732,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "discardAndAutoStartNextTrip" to "破棄して次回を自動開始",
             "justDiscard" to "破棄のみ",
             "handsFreeTipTitle" to "ハンズフリーモード",
-            "handsFreeTipSubtitle" to "室内で自動終了し、出発時に自動で記録開始",
+            "handsFreeTipSubtitle" to "室内で自動終了 · ワンタップで次を開始",
             "handsFreeTipEnable" to "有効にする",
             "dismissHandsFreeTip" to "ハンズフリーのヒントを閉じる",
             "postRideHandsFreeChip" to "今後の移動をハンズフリーで自動開始・自動終了",
@@ -6643,7 +6643,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "智能自动暂停",
             "intelligentAutoPauseDescription" to "根据活动速度特征动态暂停移动计时。",
             "autoTripChainingTitle" to "持续行程追踪",
-            "autoTripChainingSubtitle" to "室内停留时自动结束行程，再次出发时自动开始下一次行程。",
+            "autoTripChainingSubtitle" to "在室内停下时自动结束行程。可从通知中一键开始下一次行程。",
             "autoEndDwellMinutesTitle" to "自动结束等待时间",
             "autoEndDwellMinutesSubtitle" to "自动结束行程前的室内停留时长（%1\$d分钟）。",
             "autoEndCropDwellTitle" to "修剪室内停留轨迹点",
@@ -6658,7 +6658,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "discardAndAutoStartNextTrip" to "丢弃并自动开始下次行程",
             "justDiscard" to "仅丢弃",
             "handsFreeTipTitle" to "免提模式",
-            "handsFreeTipSubtitle" to "室内自动结束行程，出门后自动开始记录",
+            "handsFreeTipSubtitle" to "室内自动结束行程 · 一键开始下一次",
             "handsFreeTipEnable" to "开启",
             "dismissHandsFreeTip" to "关闭免提提示",
             "postRideHandsFreeChip" to "未来行程免提自动开始与自动结束",

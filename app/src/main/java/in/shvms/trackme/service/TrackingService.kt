@@ -1984,22 +1984,19 @@ class TrackingService : Service() {
         }
         createNotificationChannels()
         val strings = appStrings()
-        val startIntent = android.content.Intent(this, `in`.shvms.trackme.MainActivity::class.java).apply {
-            action = `in`.shvms.trackme.domain.quickstart.QuickStartRequest.ACTION
-            putExtra(
-                `in`.shvms.trackme.domain.quickstart.QuickStartRequest.EXTRA_PERSONA,
-                `in`.shvms.trackme.domain.model.RidePersona.AUTO.name,
-            )
-            putExtra(
-                `in`.shvms.trackme.domain.quickstart.QuickStartRequest.EXTRA_SOURCE,
-                `in`.shvms.trackme.domain.quickstart.QuickStartRequest.Source.SHORTCUT.name,
-            )
-            flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val intents = readyForNextTripIntents(this)
         val startPendingIntent = android.app.PendingIntent.getActivity(
             this,
             READY_FOR_NEXT_TRIP_NOTIFICATION_ID,
-            startIntent,
+            intents.start,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        // Product (SCOPE_1.9.6 §4): the body only opens Home. A body tap is easy to make by accident while
+        // pulling the shade down, and an unexpected recording costs trust; only the Start button records.
+        val openPendingIntent = android.app.PendingIntent.getActivity(
+            this,
+            READY_FOR_NEXT_TRIP_OPEN_REQUEST_CODE,
+            intents.open,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -2011,7 +2008,7 @@ class TrackingService : Service() {
             .setContentTitle(strings.notifReadyForNextTripTitle)
             .setContentText(strings.notifReadyForNextTripBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(strings.notifReadyForNextTripBody))
-            .setContentIntent(startPendingIntent)
+            .setContentIntent(openPendingIntent)
             .addAction(
                 R.drawable.ic_notification_trackme,
                 strings.notifReadyForNextTripStartAction,
@@ -2978,6 +2975,30 @@ class TrackingService : Service() {
         const val SYNC_CHANNEL_ID = "sync_channel"
         const val STORAGE_WARNING_NOTIFICATION_ID = 4
         const val READY_FOR_NEXT_TRIP_NOTIFICATION_ID = 5
+        /** Request code of the notification body's open-Home intent; the Start action uses the notification id. */
+        const val READY_FOR_NEXT_TRIP_OPEN_REQUEST_CODE = 5_001
+
+        /** The two intents of "Ready for next trip": [open] for the body, [start] for the Start button. */
+        internal class ReadyForNextTripIntents(val open: android.content.Intent, val start: android.content.Intent)
+
+        internal fun readyForNextTripIntents(context: android.content.Context): ReadyForNextTripIntents {
+            val open = android.content.Intent(context, `in`.shvms.trackme.MainActivity::class.java).apply {
+                flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val start = android.content.Intent(context, `in`.shvms.trackme.MainActivity::class.java).apply {
+                action = `in`.shvms.trackme.domain.quickstart.QuickStartRequest.ACTION
+                putExtra(
+                    `in`.shvms.trackme.domain.quickstart.QuickStartRequest.EXTRA_PERSONA,
+                    `in`.shvms.trackme.domain.model.RidePersona.AUTO.name,
+                )
+                putExtra(
+                    `in`.shvms.trackme.domain.quickstart.QuickStartRequest.EXTRA_SOURCE,
+                    `in`.shvms.trackme.domain.quickstart.QuickStartRequest.Source.SHORTCUT.name,
+                )
+                flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            return ReadyForNextTripIntents(open, start)
+        }
         const val GPS_LOSS_TIMEOUT_MS = 15_000L
         const val STATIONARY_GPS_LOSS_TIMEOUT_MS = 45_000L
         const val GPS_PAUSE_TELEMETRY_DEBOUNCE_MS = 60_000L
