@@ -461,6 +461,42 @@ class LiveShareManagerTest {
     }
 
     @Test
+    fun uploadRepliesKeepViewerPresenceWithTheirSessionOnly() = runBlocking {
+        // TASK-426: a confirmed zero starts the run on the monotonic clock; a reply that could not
+        // count forgets it; another session never sees this one's presence.
+        val replies = java.util.concurrent.ConcurrentLinkedQueue(listOf(
+            """{"ok":true,"activeViewers":0,"presenceKnown":true,"presenceObservedAt":1700000000000}""",
+            """{"ok":true,"activeViewers":0,"presenceKnown":false}""",
+        ))
+        val server = startMockLiveShareServer(
+            sessionId = "sess-presence-1",
+            expiresAtIso = Instant.now().plusSeconds(3600).toString(),
+            stopBodies = CopyOnWriteArrayList(),
+            locationReplies = replies,
+        )
+        try {
+            val manager = LiveShareManager(baseUrl = "http://127.0.0.1:${server.address.port}", tokenProvider = { "test-token" })
+            var clock = 5_000L
+            manager.elapsedClock = { clock }
+            assertTrue(manager.startSession(durationMinutes = 60, username = "Rider", notifyWatchersOnEnd = true).isSuccess)
+            assertEquals(PresenceTrack(), manager.presenceTrack("sess-presence-1"))
+
+            assertTrue(manager.pushLocation(lat = 12.97, lon = 77.59, batteryLevel = 80, speed = 20f, heading = 90f).isSuccess)
+            val track = manager.presenceTrack("sess-presence-1")
+            assertEquals(PresenceObservation(0, 1_700_000_000_000L, 5_000L), track.latest)
+            assertEquals(5_000L, track.zeroSinceElapsedMs)
+            assertEquals(PresenceTrack(), manager.presenceTrack("another-session"))
+            assertEquals(PresenceTrack(), manager.presenceTrack(null))
+
+            clock = 20_000L
+            assertTrue(manager.pushLocation(lat = 12.97, lon = 77.59, batteryLevel = 80, speed = 20f, heading = 90f).isSuccess)
+            assertEquals(PresenceTrack(), manager.presenceTrack("sess-presence-1"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun concurrentStopSessionCallsDeduplicateToSingleHttpPost() = runBlocking {
         val stopBodies = CopyOnWriteArrayList<JSONObject>()
         val expiresAt = Instant.now().plusSeconds(3600).toString()
@@ -495,6 +531,7 @@ class LiveShareManagerTest {
         expiresAtIso: String,
         stopBodies: CopyOnWriteArrayList<JSONObject>,
         stopDelayMs: Long = 0L,
+        locationReplies: java.util.concurrent.ConcurrentLinkedQueue<String>? = null,
     ): HttpServer {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.executor = Executors.newCachedThreadPool()
@@ -520,6 +557,15 @@ class LiveShareManagerTest {
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
+        }
+        if (locationReplies != null) {
+            server.createContext("/api/track/$sessionId/location") { exchange ->
+                exchange.requestBody.readBytes()
+                val body = (locationReplies.poll() ?: "{}").toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
         }
         server.start()
         return server
