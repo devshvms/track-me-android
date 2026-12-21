@@ -27,12 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -43,6 +39,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -61,7 +60,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.google.android.gms.maps.CameraUpdateFactory
@@ -120,6 +123,8 @@ import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.components.moveSafely
 import `in`.shvms.trackme.ui.home.components.MapLayerHorizontalDrawerButton
 import `in`.shvms.trackme.ui.localization.AppStrings
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.sample
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -141,8 +146,6 @@ internal fun RideChartControlsBar(
     showAutoPauses: Boolean,
     hasAutoPauses: Boolean,
     onToggleAutoPauses: () -> Unit,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
     onReset: () -> Unit,
     onExpand: (() -> Unit)?,
     strings: AppStrings,
@@ -168,27 +171,9 @@ internal fun RideChartControlsBar(
             )
         }
         Spacer(Modifier.weight(1f))
-        IconButton(
-            onClick = onZoomOut,
-            enabled = viewport.isZoomed,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(Icons.Default.Remove, contentDescription = strings.zoomOutLabel)
-        }
-        IconButton(
-            onClick = onZoomIn,
-            enabled = viewport.span > RideChartViewport.MIN_SPAN + 0.001f,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = strings.zoomInLabel)
-        }
-        if (viewport.isZoomed) {
+        if (onExpand != null && viewport.isZoomed) {
             TextButton(onClick = onReset) {
-                Text(
-                    text = strings.fullRide,
-                    maxLines = 1,
-                    style = MaterialTheme.typography.labelSmall,
-                )
+                Text(strings.fullRide, style = MaterialTheme.typography.labelSmall)
             }
         }
         if (onExpand != null) {
@@ -313,6 +298,8 @@ internal fun RideBoundedInspectionChart(
     liveShareIntervals: List<LiveShareInterval>,
     strings: AppStrings,
     modifier: Modifier = Modifier,
+    onScrubFinished: () -> Unit = {},
+    onFullRide: (() -> Unit)? = null,
 ) {
     if (!readModel.isPlottable || readModel.samples.isEmpty() || points.isEmpty()) return
 
@@ -358,6 +345,7 @@ internal fun RideBoundedInspectionChart(
     val currentVisiblePausesState = rememberUpdatedState(visiblePauses)
     val currentPointsState = rememberUpdatedState(points)
     val currentOnScrubState = rememberUpdatedState(onScrub)
+    val currentOnScrubFinished = rememberUpdatedState(onScrubFinished)
     val currentOnViewportChangeState = rememberUpdatedState(onViewportChange)
     val currentScrubIndexState = rememberUpdatedState(scrubIndex)
     var lastTapTimeMs by remember { mutableLongStateOf(0L) }
@@ -385,8 +373,20 @@ internal fun RideBoundedInspectionChart(
                         steps = (readModel.samples.size - 2).coerceAtLeast(0),
                     )
                     stateDescription = "${strings.elapsedTimeLabel} ${formatInspectionDuration(readModel.elapsedMillisForRawIndex(safeScrubForSemantics))}" + pauseDesc
+                    if (onViewportChange != null) {
+                        val anchor = readModel.fractionForRawIndex(safeScrubForSemantics)
+                        customActions = listOf(
+                            CustomAccessibilityAction(strings.zoomInLabel) { onViewportChange(viewport.zoomIn(anchor)); true },
+                            CustomAccessibilityAction(strings.zoomOutLabel) { onViewportChange(viewport.zoomOut(anchor)); true },
+                            CustomAccessibilityAction(strings.fullRide) {
+                                if (onFullRide != null) onFullRide() else onViewportChange(RideChartViewport.FULL)
+                                true
+                            },
+                        )
+                    }
                     setProgress { value ->
                         onScrub(value.toInt().coerceIn(0, points.lastIndex))
+                        onScrubFinished()
                         true
                     }
                 },
@@ -494,6 +494,9 @@ internal fun RideBoundedInspectionChart(
                                     } else {
                                         currentOnScrubState.value(readModel.nearestRawIndexForVisualX(targetX).coerceIn(0, maxPtsIdx))
                                     }
+                                }
+                                if (!multiTouchUsed && !verticalDragYielded) {
+                                    currentOnScrubFinished.value()
                                 }
                             }
                         }
@@ -650,102 +653,9 @@ internal fun RideBoundedInspectionChart(
     }
 }
 
+@OptIn(FlowPreview::class)
 @Composable
-internal fun ExpandedRideChartDialog(
-    points: List<GPSPointEntity>,
-    readModel: RideChartReadModel,
-    viewport: RideChartViewport,
-    onViewportChange: (RideChartViewport) -> Unit,
-    showAutoPauses: Boolean,
-    onToggleAutoPauses: () -> Unit,
-    usesPace: Boolean,
-    minSpeed: Float,
-    maxSpeed: Float,
-    minAlt: Float,
-    maxAlt: Float,
-    scrubIndex: Int,
-    onScrub: (Int) -> Unit,
-    distanceTextAt: (Int) -> String,
-    imperial: Boolean,
-    liveShareIntervals: List<LiveShareInterval>,
-    strings: AppStrings,
-    onDismiss: () -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = strings.chartTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = strings.cancel)
-                    }
-                }
-                RideChartControlsBar(
-                    viewport = viewport,
-                    showAutoPauses = showAutoPauses,
-                    hasAutoPauses = readModel.autoPauseIntervals.isNotEmpty(),
-                    onToggleAutoPauses = onToggleAutoPauses,
-                    onZoomIn = { onViewportChange(viewport.zoomIn(readModel.fractionForRawIndex(scrubIndex))) },
-                    onZoomOut = { onViewportChange(viewport.zoomOut(readModel.fractionForRawIndex(scrubIndex))) },
-                    onReset = { onViewportChange(RideChartViewport.FULL) },
-                    onExpand = null,
-                    strings = strings,
-                )
-                RideBoundedInspectionChart(
-                    points = points,
-                    readModel = readModel,
-                    viewport = viewport,
-                    onViewportChange = onViewportChange,
-                    showAutoPauses = showAutoPauses,
-                    usesPace = usesPace,
-                    minSpeed = minSpeed,
-                    maxSpeed = maxSpeed,
-                    minAlt = minAlt,
-                    maxAlt = maxAlt,
-                    speedColor = ChartSpeed,
-                    altColor = ChartAltitude,
-                    scrubIndex = scrubIndex,
-                    onScrub = onScrub,
-                    imperial = imperial,
-                    liveShareIntervals = liveShareIntervals,
-                    strings = strings,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
-                val safeIdx = scrubIndex.coerceIn(points.indices)
-                RideInspectorSummaryRow(
-                    readModel = readModel,
-                    scrubIndex = safeIdx,
-                    distanceText = distanceTextAt(safeIdx),
-                    isLiveWindow = LiveShareIntervals.containsTimestamp(liveShareIntervals, points[safeIdx].timestamp),
-                    showAutoPauses = showAutoPauses,
-                    strings = strings,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ExpandedRideMapDialog(
+internal fun SplitRideInspectionDialog(
     points: List<GPSPointEntity>,
     bounds: LatLngBounds,
     initialCameraPosition: CameraPosition,
@@ -756,7 +666,7 @@ internal fun ExpandedRideMapDialog(
     pauseCircleIcon: BitmapDescriptor?,
     finishFlagIcon: BitmapDescriptor?,
     scrubIcon: BitmapDescriptor?,
-    scrubIndex: Int?,
+    scrubIndexState: State<Int?>,
     imperial: Boolean,
     strings: AppStrings,
     onDismissWithCamera: (CameraPosition) -> Unit,
@@ -766,6 +676,8 @@ internal fun ExpandedRideMapDialog(
     authoritativeTotalDistanceMeters: Double? = null,
     rideStartMillis: Long = 0L,
     onSelectScrubIndex: ((Int) -> Unit)? = null,
+    onResetChart: () -> Unit,
+    chart: @Composable (onScrubFinished: () -> Unit, resetMap: () -> Unit) -> Unit,
 ) {
     val cameraState = rememberCameraPositionState {
         position = initialCameraPosition
@@ -784,27 +696,70 @@ internal fun ExpandedRideMapDialog(
             density,
         )
     }
-    val distanceClusters = remember(points, imperial, showRunWalkOverlay, isZoomedIn, authoritativeTotalDistanceMeters) {
+    val allDistanceMarkers = remember(points, imperial, showRunWalkOverlay, authoritativeTotalDistanceMeters) {
         if (!showRunWalkOverlay) {
             emptyList()
         } else {
-            val markers = RunWalkRouteOverlay.buildDistanceMarkers(
+            RunWalkRouteOverlay.buildDistanceMarkers(
                 RunWalkRouteOverlay.fromEntities(points),
                 imperial = imperial,
                 authoritativeTotalDistanceMeters = authoritativeTotalDistanceMeters,
             )
-            RunWalkRouteOverlay.clusterMarkers(markers, overviewScale = !isZoomedIn)
         }
     }
 
-    Dialog(
-        onDismissRequest = { onDismissWithCamera(cameraState.position) },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    val clusters = remember(allDistanceMarkers, isZoomedIn) {
+        RunWalkRouteOverlay.clusterMarkers(allDistanceMarkers, overviewScale = !isZoomedIn)
+    }
+    var mapSize by remember { mutableStateOf(IntSize.Zero) }
+    var mapLoaded by remember { mutableStateOf(false) }
+    val visibleClusters = rememberSpacedInspectionMarkers(cameraState, mapSize, clusters, mapLoaded)
+    val sampledIndex = remember { mutableStateOf<Int?>(scrubIndexState.value ?: points.lastIndex) }
+    LaunchedEffect(scrubIndexState) {
+        snapshotFlow { scrubIndexState.value }.sample(50).collect { index ->
+            sampledIndex.value = index
+        }
+    }
+    val centerOnSelection: () -> Unit = {
+        val selected = scrubIndexState.value
+        sampledIndex.value = selected
+        points.getOrNull(selected ?: -1)?.let { point ->
+            cameraState.moveSafely {
+                CameraUpdateFactory.newLatLng(LatLng(point.presentationLatitude, point.presentationLongitude))
+            }
+        }
+    }
+    val resetMap: () -> Unit = {
+        cameraState.moveSafely { CameraUpdateFactory.newLatLngBounds(bounds, 70) }
+    }
+
+    val mapPanel: @Composable (Modifier) -> Unit = { modifier ->
+        Box(
+            modifier = modifier
+                .onSizeChanged { mapSize = it }
+                .semantics {
+                    contentDescription = strings.exportCategoryMap
+                    customActions = listOf(
+                        CustomAccessibilityAction(strings.zoomInLabel) {
+                            cameraState.moveSafely { CameraUpdateFactory.zoomIn() }
+                            true
+                        },
+                        CustomAccessibilityAction(strings.zoomOutLabel) {
+                            cameraState.moveSafely { CameraUpdateFactory.zoomOut() }
+                            true
+                        },
+                        CustomAccessibilityAction(strings.fullRide) {
+                            onResetChart()
+                            resetMap()
+                            true
+                        },
+                    )
+                },
+        ) {
             GoogleMap(
                 modifier = Modifier.fillMaxSize(),
                 cameraPositionState = cameraState,
+                onMapLoaded = { mapLoaded = true },
                 properties = MapProperties(
                     mapType = mapType,
                     isTrafficEnabled = isTrafficEnabled,
@@ -832,24 +787,18 @@ internal fun ExpandedRideMapDialog(
                         )
                     }
                 }
-                distanceClusters.forEach { cluster ->
+                visibleClusters.forEach { cluster ->
                     val markerPos = remember(cluster.latitude, cluster.longitude) {
                         LatLng(cluster.latitude, cluster.longitude)
                     }
-                    val selectedMarker = remember(cluster, scrubIndex) {
-                        scrubIndex?.let { idx -> cluster.markers.firstOrNull { it.rawIndex == idx } }
+                    val shieldIcon = remember(cluster.label, density) {
+                        createDistanceShieldBitmap(cluster.label, highlighted = false, density = density)
                     }
-                    val isSelectedCluster = selectedMarker != null
-                    val shieldIcon = remember(cluster.label, isSelectedCluster, density) {
-                        createDistanceShieldBitmap(cluster.label, highlighted = isSelectedCluster, density = density)
-                    }
-                    val selectedBearing = selectedMarker?.bearingDegrees
                     Marker(
                         state = remember(markerPos) { MarkerState(position = markerPos) },
                         title = cluster.label,
-                        snippet = selectedBearing?.let { formatBearingDegrees(it) },
                         icon = shieldIcon,
-                        anchor = Offset(0.5f, 0.5f),
+                        anchor = Offset(0.5f, 1f),
                         onClick = {
                             if (cluster.isMultiPass) {
                                 activePassCluster = cluster
@@ -859,16 +808,6 @@ internal fun ExpandedRideMapDialog(
                             true
                         },
                     )
-                    if (selectedBearing != null) {
-                        val arrowIcon = remember(density) { createDirectionArrowBitmap(density) }
-                        Marker(
-                            state = remember(markerPos) { MarkerState(position = markerPos) },
-                            icon = arrowIcon,
-                            rotation = selectedBearing.toFloat(),
-                            flat = true,
-                            anchor = Offset(0.5f, 1.55f),
-                        )
-                    }
                 }
                 renderPlan.dottedJoins.forEach { join ->
                     val joinLatLngs = remember(join) { join.map { LatLng(it.latitude, it.longitude) } }
@@ -902,19 +841,7 @@ internal fun ExpandedRideMapDialog(
                         anchor = Offset(0.5f, 0.5f),
                     )
                 }
-                if (scrubIndex != null && scrubIndex in points.indices) {
-                    val p = points[scrubIndex]
-                    val scrubPos = remember(p.presentationLatitude, p.presentationLongitude) {
-                        LatLng(p.presentationLatitude, p.presentationLongitude)
-                    }
-                    Marker(
-                        state = remember(scrubPos) { MarkerState(position = scrubPos) },
-                        title = strings.scrub,
-                        snippet = "${strings.speed}: ${UnitFormatter.speed(p.speed.toDouble(), imperial)}",
-                        icon = scrubIcon,
-                        anchor = Offset(0.5f, 0.5f),
-                    )
-                }
+                SplitInspectionMarker(points, sampledIndex, scrubIcon, strings.scrub)
             }
             TrackMeMapAttribution(
                 modifier = Modifier.align(Alignment.BottomStart),
@@ -938,16 +865,6 @@ internal fun ExpandedRideMapDialog(
                     onTrafficToggle = { isTrafficEnabled = !isTrafficEnabled },
                 )
             }
-            AssistChip(
-                onClick = {
-                    if (points.size > 1) {
-                        cameraState.moveSafely { CameraUpdateFactory.newLatLngBounds(bounds, 100) }
-                    }
-                },
-                label = { Text(strings.fullRide) },
-                leadingIcon = { Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-            )
             if (activePassCluster != null) {
                 RoutePassPickerDialog(
                     cluster = activePassCluster!!,
@@ -962,6 +879,41 @@ internal fun ExpandedRideMapDialog(
             }
         }
     }
+    Dialog(
+        onDismissRequest = { onDismissWithCamera(cameraState.position) },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                if (maxWidth > maxHeight) {
+                    Row(Modifier.fillMaxSize()) {
+                        mapPanel(Modifier.weight(0.55f).fillMaxSize())
+                        Box(Modifier.weight(0.45f).fillMaxSize()) { chart(centerOnSelection, resetMap) }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        mapPanel(Modifier.weight(0.55f).fillMaxSize())
+                        Box(Modifier.weight(0.45f).fillMaxSize()) { chart(centerOnSelection, resetMap) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+@com.google.maps.android.compose.GoogleMapComposable
+private fun SplitInspectionMarker(
+    points: List<GPSPointEntity>,
+    index: State<Int?>,
+    icon: BitmapDescriptor?,
+    label: String,
+) {
+    val point = points.getOrNull(index.value ?: -1) ?: return
+    val position = LatLng(point.presentationLatitude, point.presentationLongitude)
+    val marker = remember { MarkerState(position) }
+    if (marker.position != position) marker.position = position
+    Marker(state = marker, title = label, icon = icon, anchor = Offset(0.5f, 0.5f))
 }
 
 internal fun formatInspectionDuration(durationMillis: Long): String {
