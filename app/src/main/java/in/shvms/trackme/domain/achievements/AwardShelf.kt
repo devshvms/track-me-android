@@ -25,6 +25,10 @@ object AwardShelf {
             .sortedBy { it.type.ordinal }
     }
 
+    /** Whether [earnedJson] holds a fastest effort, which needs the ride's points to be re-checked. */
+    fun needsTiming(earnedJson: String?): Boolean = AchievementCodec.decode(earnedJson)
+        .any { it.type == AchievementType.FASTEST_1K || it.type == AchievementType.FASTEST_5K }
+
     /**
      * [ride] with its fastest efforts timed from [samples], which a fastest claim needs before
      * [EarnedAchievement.holdsFor] can re-check it. Untouched while `rx_fastest_splits` is off.

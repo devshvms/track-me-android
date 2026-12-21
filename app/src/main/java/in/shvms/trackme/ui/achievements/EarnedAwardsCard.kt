@@ -24,7 +24,6 @@ import `in`.shvms.trackme.data.local.effortSample
 import `in`.shvms.trackme.data.local.entity.GPSPointEntity
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.domain.UnitFormatter
-import `in`.shvms.trackme.domain.achievements.AchievementCodec
 import `in`.shvms.trackme.domain.achievements.AchievementType
 import `in`.shvms.trackme.domain.achievements.AwardShelf
 import `in`.shvms.trackme.domain.achievements.EarnedAchievement
@@ -46,7 +45,7 @@ internal fun earnedAwardsFor(
 ): List<EarnedAchievement> {
     val json = ride.earnedAchievementsJson
     if (!achievements || json == null) return emptyList()
-    val needsTiming = fastestSplits && AchievementCodec.decode(json).any { it.type.isFastestEffort() }
+    val needsTiming = fastestSplits && AwardShelf.needsTiming(json)
     val facts = AwardShelf.timed(
         achievementFacts(ride),
         if (needsTiming) points.sortedBy { it.timestamp }.map(::effortSample) else emptyList(),
@@ -100,9 +99,8 @@ internal fun clock(millis: Long, locale: Locale): String {
     }
 }
 
-private fun AchievementType.isFastestEffort() = this == AchievementType.FASTEST_1K || this == AchievementType.FASTEST_5K
-
-private fun AchievementType.isTime() = isFastestEffort() || this == AchievementType.LONGEST_MOVING_TIME
+private fun AchievementType.isTime() =
+    this == AchievementType.FASTEST_1K || this == AchievementType.FASTEST_5K || this == AchievementType.LONGEST_MOVING_TIME
 
 /**
  * "Earned on this run/walk": the lead award, with the rest on tap (SCOPE_1.9.6 §4). Shows nothing
@@ -148,7 +146,7 @@ internal fun EarnedAwardsCard(
 }
 
 @Composable
-private fun AwardRow(line: AwardLine, lead: Boolean) {
+internal fun AwardRow(line: AwardLine, lead: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()

@@ -7,6 +7,8 @@ import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.domain.achievements.AchievementRecorder
 import `in`.shvms.trackme.domain.achievements.AchievementRide
 import `in`.shvms.trackme.domain.achievements.EffortSample
+import `in`.shvms.trackme.domain.achievements.RunWalkRecords
+import `in`.shvms.trackme.domain.achievements.AwardShelf
 import `in`.shvms.trackme.domain.model.RidePersona
 import `in`.shvms.trackme.ui.history.displayActiveDurationMillis
 
@@ -56,3 +58,17 @@ internal fun effortSample(point: GPSPointEntity) = EffortSample(
     cumulativeDistanceMeters = point.cumulativeDistanceMeters,
     isPauseBoundary = point.isPaused || point.pauseOrigin != null,
 )
+
+/**
+ * TASK-422: My Progress → Run / Walk from the stored rides. Points are read only for rides that hold
+ * a fastest award, and only while `rx_fastest_splits` is on. Call off the main thread.
+ */
+internal suspend fun RideDao.runWalkRecords(achievements: Boolean, fastestSplits: Boolean): List<RunWalkRecords.Section> {
+    if (!achievements) return emptyList()
+    val rides = getRunsAndWalks().filter { it.earnedAchievementsJson != null }.map { ride ->
+        val timing = fastestSplits && AwardShelf.needsTiming(ride.earnedAchievementsJson)
+        val samples = if (timing) getEffortPoints(ride.id).map { effortSample(it) } else emptyList()
+        RunWalkRecords.Ride(ride.id, AwardShelf.timed(achievementFacts(ride), samples, timing), ride.earnedAchievementsJson)
+    }
+    return RunWalkRecords.sections(rides, achievements, fastestSplits)
+}
