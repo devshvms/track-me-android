@@ -16,7 +16,7 @@ import `in`.shvms.trackme.ui.history.displayActiveDurationMillis
 internal class RoomAchievementStore(private val rideDao: RideDao) : AchievementRecorder.Store {
 
     override suspend fun runsAndWalks(): List<AchievementRecorder.StoredRide> =
-        rideDao.getRunsAndWalks().map { ride ->
+        rideDao.getRunsAndWalks().filter(::isFinishedRide).map { ride ->
             AchievementRecorder.StoredRide(ride.id, achievementFacts(ride), ride.earnedAchievementsJson)
         }
 
@@ -44,6 +44,13 @@ internal fun achievementFacts(ride: RideEntity) = AchievementRide(
     isSample = ride.isSample,
     pendingDelete = ride.pendingDelete,
 )
+
+/**
+ * TASK-422 Slice 2b: only finished activities are replayed. A recompute can run while a ride is
+ * still recording (a cloud download landing mid-ride), and a ride in progress has partial figures,
+ * so it must neither earn nor take a record until it is saved.
+ */
+internal fun isFinishedRide(ride: RideEntity): Boolean = (ride.endTime ?: 0L) > 0L
 
 /** Any pause marker ends a timed stretch: time across it was not observed. */
 internal fun effortSample(row: EffortPointRow) = EffortSample(

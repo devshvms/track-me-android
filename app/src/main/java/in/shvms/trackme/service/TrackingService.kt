@@ -2890,6 +2890,15 @@ class TrackingService : Service() {
             // cleanup. The removed debug switch could not affect V2 and therefore made a false claim.
             gpsProcessor.processRide(rideId, rideDao, isEnabled = true)
 
+            // TASK-422 Slice 2b: bring stored awards up to date once the ride's final distance and
+            // moving time are settled. achievement_earned fires for this ride only, and nothing new
+            // is awarded until the phone holds the whole history ("Wait", SCOPE_1.9.6 §4).
+            try {
+                (application as TrackMeApp).achievementSync.rideSaved(rideId)
+            } catch (t: Throwable) {
+                (application as? TrackMeApp)?.errorLogger?.recordException(t)
+            }
+
             if (BuildConfig.DEBUG && trackingV2Live != null && trackingV2Final != null) {
                 val v1FinalDistance = rideDao.getRideWithPointsById(rideId)
                     ?.ride

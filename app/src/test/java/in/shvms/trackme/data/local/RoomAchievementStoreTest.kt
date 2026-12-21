@@ -41,6 +41,13 @@ class RoomAchievementStoreTest {
     }
 
     @Test
+    fun `a ride still recording is not replayed`() {
+        assertTrue(isFinishedRide(ride()))
+        assertFalse(isFinishedRide(ride().copy(endTime = null)))
+        assertFalse(isFinishedRide(ride().copy(endTime = 0)))
+    }
+
+    @Test
     fun `any pause marker ends a timed stretch`() {
         assertFalse(effortSample(EffortPointRow(1, 10.0, isPaused = false, pauseOrigin = null)).isPauseBoundary)
         assertTrue(effortSample(EffortPointRow(1, 10.0, isPaused = true, pauseOrigin = null)).isPauseBoundary)
