@@ -15,6 +15,9 @@ import `in`.shvms.trackme.data.remote.LiveShareManager
 
 import `in`.shvms.trackme.utils.logger.ErrorLogger
 import `in`.shvms.trackme.utils.logger.CrashlyticsErrorLogger
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
@@ -24,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class TrackMeApp : Application() {
     lateinit var database: AppDatabase
@@ -148,6 +152,10 @@ class TrackMeApp : Application() {
 
     /** TASK-418 / SCOPE_1.9.6 §3: fail-closed `config/feature_flags` reader (decoupled from telemetry). */
     lateinit var featureFlagsManager: `in`.shvms.trackme.data.remote.FeatureFlagsManager
+        private set
+
+    /** TASK-422 Slice 2b: keeps stored Run/Walk awards in step with the history ("Wait" gate). */
+    internal lateinit var achievementSync: `in`.shvms.trackme.domain.achievements.AchievementSync
         private set
 
     private val _recoveryNotice = MutableStateFlow<`in`.shvms.trackme.domain.recovery.OrphanedRideRecoveryManager.RecoverySummary?>(null)
@@ -291,6 +299,41 @@ class TrackMeApp : Application() {
         }.launchIn(applicationScope)
 
         firestoreSyncManager = FirestoreSyncManager(database.rideDao(), authManager, errorLogger, preferencesManager)
+        achievementSync = `in`.shvms.trackme.domain.achievements.AchievementSync(
+            recorder = `in`.shvms.trackme.domain.achievements.AchievementRecorder(
+                `in`.shvms.trackme.data.local.RoomAchievementStore(database.rideDao())
+            ),
+            achievementsOn = { featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_ACHIEVEMENTS) },
+            fastestSplitsOn = { featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_FASTEST_SPLITS) },
+            historyComplete = {
+                `in`.shvms.trackme.domain.achievements.HistoryCompleteness.isComplete(
+                    signedIn = authManager.currentUser.value != null,
+                    serverCloudRideCount = firestoreSyncManager.serverCloudRideCount.value,
+                    localCloudRideCount = database.rideDao().getKnownFirestoreIds().size,
+                )
+            },
+            earned = `in`.shvms.trackme.analytics.AnalyticsManager::trackAchievementEarned,
+        )
+        // TASK-422 Slice 2b: a silent recompute whenever the gate's inputs change: launch, a switch
+        // turning on, sign-in or out, a fresh server count, or cloud rides arriving (how the history
+        // completes). Keyed on cloud-linked rides only: a ride just recorded gains its cloud id after
+        // `rideSaved` has run, so this can't store its awards first and swallow `achievement_earned`.
+        // Idempotent: an unchanged history writes nothing.
+        val cloudLinkedRides = database.rideDao().getAllCompletedRideSummaries()
+            .map { rides -> rides.count { it.firestoreId != null } }
+            .distinctUntilChanged()
+        combine(
+            featureFlagsManager.flags,
+            firestoreSyncManager.serverCloudRideCount,
+            authManager.currentUser,
+            cloudLinkedRides,
+        ) { _, _, _, _ -> }
+            .onEach {
+                withContext(Dispatchers.IO) {
+                    runCatching { achievementSync.reconcile() }.onFailure { errorLogger.recordException(it) }
+                }
+            }
+            .launchIn(applicationScope)
         appUpdateChecker = `in`.shvms.trackme.ui.update.AppUpdateChecker(this)
         `in`.shvms.trackme.data.remote.SyncWorker.schedulePeriodicSync(this)
         // §6.1.2 scenario 8: the recap has to reach people who do not open the app, so it runs on a
