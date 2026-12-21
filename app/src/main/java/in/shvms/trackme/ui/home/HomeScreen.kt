@@ -2,6 +2,7 @@ package `in`.shvms.trackme.ui.home
 
 import androidx.compose.material3.SnackbarDuration
 import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
+import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.components.icon
 import `in`.shvms.trackme.ui.components.rememberMessenger
 import `in`.shvms.trackme.ui.components.rememberMapStyle
@@ -1520,6 +1521,7 @@ fun HomeScreen(
                 TrackMeMapAttribution(
                     modifier = Modifier.align(Alignment.BottomStart),
                     bottomOffset = mapContentPadding.calculateBottomPadding(),
+                    onLightMap = isLightExportBasemap(mapType, darkTheme = mapStyle != null),
                 )
             }
 

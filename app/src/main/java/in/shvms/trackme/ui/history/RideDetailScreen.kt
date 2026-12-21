@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.filled.Fullscreen
 
 import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
+import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.components.rememberMessenger
 import `in`.shvms.trackme.ui.components.rememberMapStyle
 import `in`.shvms.trackme.ui.components.Stat
@@ -794,7 +795,10 @@ fun RideDetailScreen(
                             )
                         }
 
-                        TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
+                        TrackMeMapAttribution(
+                            modifier = Modifier.align(Alignment.BottomStart),
+                            onLightMap = isLightExportBasemap(mapType, darkTheme = mapStyle != null),
+                        )
 
                         Box(modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 12.dp)) {
                             MapLayerHorizontalDrawerButton(
@@ -1720,7 +1724,10 @@ fun RideDetailScreen(
                         }
                     }
                     // Beside the Google mark the snapshot already carries, never over it.
-                    TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
+                    TrackMeMapAttribution(
+                        modifier = Modifier.align(Alignment.BottomStart),
+                        onLightMap = isLightExportBasemap(settings.mapType, darkTheme = settings.darkTheme),
+                    )
 
                     // The exporter stamps this lockup on every file; the preview never showed it,
                     // so the sharer only met it after exporting (SCOPE_1.8.4 §8.1). Mirrors

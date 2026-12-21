@@ -253,7 +253,10 @@ fun MultiRideCompareScreen(
                         kotlinx.coroutines.delay(200)
                         cameraPositionState.moveSafely { CameraUpdateFactory.newLatLngBounds(bounds, 72) }
                     }
-                    TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
+                    TrackMeMapAttribution(
+                        modifier = Modifier.align(Alignment.BottomStart),
+                        onLightMap = isLightExportBasemap(com.google.maps.android.compose.MapType.NORMAL, darkTheme = mapStyle != null),
+                    )
                 }
             } else {
                 Surface(
