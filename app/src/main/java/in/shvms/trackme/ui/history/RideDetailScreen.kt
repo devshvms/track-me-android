@@ -412,7 +412,7 @@ fun RideDetailScreen(
                         }) {
                             Text(strings.done)
                         }
-                    } else {
+                    } else if (rideId >= 0) {
                         TextButton(onClick = { isEditing = true }) {
                             Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -1222,7 +1222,7 @@ fun RideDetailScreen(
                             }
                         }
 
-                        TextButton(
+                        if (rideId >= 0) TextButton(
                             onClick = { showDeleteDialog = true },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp)

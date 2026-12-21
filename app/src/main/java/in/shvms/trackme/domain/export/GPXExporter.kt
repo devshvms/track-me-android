@@ -53,7 +53,13 @@ class GPXExporterImpl : GPXExporter {
 
             serializer.startTag("", "trkseg")
 
+            var priorLeg: Long? = null
             for (point in rideWithPoints.points) {
+                if (priorLeg != null && priorLeg != point.rideId) {
+                    serializer.endTag("", "trkseg")
+                    serializer.startTag("", "trkseg")
+                }
+                priorLeg = point.rideId
                 serializer.startTag("", "trkpt")
                 serializer.attribute("", "lat", point.latitude.toString())
                 serializer.attribute("", "lon", point.longitude.toString())

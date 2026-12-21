@@ -234,6 +234,11 @@ object AnalyticsManager {
         return mapOf("surface" to normalized)
     }
 
+    fun trackRideJoin(undo: Boolean, legs: Int) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(if (undo) "ride_join_undone" else "ride_join_created", properties = mapOf("legs" to legs))
+    }
+
     fun trackRideDetailExpanded(surface: String) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture("ride_detail_expanded", properties = rideDetailExpandedProperties(surface))

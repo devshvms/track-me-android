@@ -23,6 +23,7 @@ object HomeDashboardSelector {
         cloudLifetimeDurationMillis: Long = 0L,
         cloudLifetimeDistanceMeters: Double = 0.0,
         cloudLifetimeActivityCount: Int = 0,
+        progressRides: List<HomeDashboardRideProjection>? = null,
     ): HomeDashboardSummary {
         val today = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
         val currentWeekStart = weekStart(today)
@@ -48,15 +49,18 @@ object HomeDashboardSelector {
             compareByDescending<PersonaCount> { it.count }
                 .thenBy { RidePersona.entries.indexOf(it.persona) }
         )
-        val earned = sorted.filter { RideSource.earnsProgress(it.sourceRaw) }
+        val earned = (progressRides ?: sorted).filter { RideSource.earnsProgress(it.sourceRaw) }
+        // Cloud aggregates include imports. A mixed join must never turn these into credit.
+        val earnedCloudDuration = if (progressRides == null) cloudLifetimeDurationMillis else 0L
+        val earnedCloudCount = if (progressRides == null) cloudLifetimeActivityCount else 0
         val latest = sorted.firstOrNull()?.toRecent()
         return HomeDashboardSummary(
             currentWeek = currentWeek,
             lifetimeActivityCount = maxOf(sorted.size, cloudLifetimeActivityCount),
             lifetimeDistanceMeters = maxOf(sorted.sumOf { it.distanceMeters }, cloudLifetimeDistanceMeters),
             lifetimeActiveDurationMillis = maxOf(sorted.sumOf { it.activeDurationMillis }, cloudLifetimeDurationMillis),
-            gamificationActivityCount = maxOf(earned.size, cloudLifetimeActivityCount),
-            gamificationActiveDurationMillis = maxOf(earned.sumOf { it.activeDurationMillis }, cloudLifetimeDurationMillis),
+            gamificationActivityCount = maxOf(earned.size, earnedCloudCount),
+            gamificationActiveDurationMillis = maxOf(earned.sumOf { it.activeDurationMillis }, earnedCloudDuration),
             levelAchievements = GamificationLedger.derive(
                 rides = earned.map {
                     GamificationLedger.RideFact(
@@ -66,7 +70,7 @@ object HomeDashboardSelector {
                         distanceMeters = it.distanceMeters,
                     )
                 },
-                cloudLifetimeDurationMillis = cloudLifetimeDurationMillis,
+                cloudLifetimeDurationMillis = earnedCloudDuration,
             ),
             displayStreakWeeks = displayStreak(activeWeekStarts, currentWeekStart),
             latestActivity = latest,

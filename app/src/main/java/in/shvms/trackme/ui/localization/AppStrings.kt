@@ -164,6 +164,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val hudLiveSharingPill: String = s("hudLiveSharingPill", "Live sharing")
     val hudPowerSavingPill: String = s("hudPowerSavingPill", "Power saving")
     val hudPowerSavingA11y: String = s("hudPowerSavingA11y", "Power saving mode active: broadcast interval spaced out")
+    val hudIdleMinutePill: String = s("hudIdleMinutePill", "Eco · 1 min")
     val hudHibernatingPill: String = s("hudHibernatingPill", "Eco · 30s")
     val hudOfflineShieldPill: String = s("hudOfflineShieldPill", "Offline shield active")
     val hudTouchLockPill: String = s("hudTouchLockPill", "Lock")
@@ -1641,6 +1642,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "Compartiendo en vivo",
             "hudPowerSavingPill" to "Ahorro de batería",
             "hudPowerSavingA11y" to "Modo de ahorro de batería activo: intervalo de transmisión espaciado",
+            "hudIdleMinutePill" to "Ahorro · 1 min",
             "hudHibernatingPill" to "Eco · 30 s",
             "hudOfflineShieldPill" to "Escudo sin conexión activo",
             "hudTouchLockPill" to "Bloquear",
@@ -2566,6 +2568,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "Partage en direct",
             "hudPowerSavingPill" to "Économie d'énergie",
             "hudPowerSavingA11y" to "Mode économie d'énergie actif : intervalle de diffusion espacé",
+            "hudIdleMinutePill" to "Éco · 1 min",
             "hudHibernatingPill" to "Éco · 30 s",
             "hudOfflineShieldPill" to "Bouclier hors ligne actif",
             "hudTouchLockPill" to "Verrouiller",
@@ -3491,6 +3494,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "Live-Freigabe",
             "hudPowerSavingPill" to "Energiesparen",
             "hudPowerSavingA11y" to "Energiesparmodus aktiv: Übertragungsintervall verlängert",
+            "hudIdleMinutePill" to "Sparmodus · 1 Min.",
             "hudHibernatingPill" to "Sparmodus · 30 s",
             "hudOfflineShieldPill" to "Offline-Schutz aktiv",
             "hudTouchLockPill" to "Sperren",
@@ -4416,6 +4420,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "लाइव साझा",
             "hudPowerSavingPill" to "बैटरी बचत",
             "hudPowerSavingA11y" to "बैटरी बचत मोड सक्रिय: प्रसारण अंतराल बढ़ाया गया",
+            "hudIdleMinutePill" to "इको · 1 मिनट",
             "hudHibernatingPill" to "इको · 30 सेकंड",
             "hudOfflineShieldPill" to "ऑफ़लाइन शील्ड सक्रिय",
             "hudTouchLockPill" to "लॉक करें",
@@ -5341,6 +5346,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "ライブ共有中",
             "hudPowerSavingPill" to "省電力モード",
             "hudPowerSavingA11y" to "省電力モード有効: 配信間隔が延長されています",
+            "hudIdleMinutePill" to "省エネ · 1分",
             "hudHibernatingPill" to "省エネ · 30秒",
             "hudOfflineShieldPill" to "オフライン保護中",
             "hudTouchLockPill" to "ロック",
@@ -6266,6 +6272,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "实时共享中",
             "hudPowerSavingPill" to "省电模式",
             "hudPowerSavingA11y" to "省电模式已开启：播报间隔已延长",
+            "hudIdleMinutePill" to "节能 · 1分钟",
             "hudHibernatingPill" to "节能 · 30秒",
             "hudOfflineShieldPill" to "离线保护已启用",
             "hudTouchLockPill" to "锁定",

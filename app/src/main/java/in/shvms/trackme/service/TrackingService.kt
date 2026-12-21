@@ -597,6 +597,7 @@ class TrackingService : Service() {
         anchorLon: Double? = null,
     ) {
         pushLiveShareSnapshot(
+            sampledAtMs = location.time,
             lat = anchorLat ?: location.latitude,
             lon = anchorLon ?: location.longitude,
             speedKmh = if (isPaused) 0f else speedKmh,
@@ -609,6 +610,7 @@ class TrackingService : Service() {
     }
 
     private fun pushLiveShareSnapshot(
+        sampledAtMs: Long? = null,
         lat: Double,
         lon: Double,
         speedKmh: Float?,
@@ -738,6 +740,7 @@ class TrackingService : Service() {
         serviceScope.launch {
             try {
                 val res = liveShareManager.pushLocation(
+                    sampledAtMs = sampledAtMs,
                     lat = targetCoords.first,
                     lon = targetCoords.second,
                     batteryLevel = batteryLevel,

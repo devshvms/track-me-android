@@ -1,6 +1,11 @@
 package `in`.shvms.trackme.ui.history
 
 import kotlinx.coroutines.Dispatchers
+import `in`.shvms.trackme.data.local.joinDetail
+import `in`.shvms.trackme.data.local.joinMembership
+import `in`.shvms.trackme.data.local.validGroups
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -37,6 +42,16 @@ class RideDetailViewModel(application: Application) : AndroidViewModel(applicati
 
     fun loadRide(rideId: Long) {
         viewModelScope.launch {
+            if (rideId < 0) {
+                db.joinMembership(app.featureFlagsManager).collectLatest { members ->
+                    val loaded = if (members.validGroups().values.any { -it.first() == rideId }) {
+                        withContext(Dispatchers.IO) { db.joinDetail(rideId) }
+                    } else null
+                    _rideWithPoints.value = loaded
+                    _loadState.value = if (loaded == null) RideLoadState.NOT_FOUND else RideLoadState.LOADED
+                }
+                return@launch
+            }
             val loaded = rideDao.getRideWithPointsById(rideId)
             _rideWithPoints.value = loaded
             _loadState.value = if (loaded != null) RideLoadState.LOADED else RideLoadState.NOT_FOUND

@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.ui.history
 
 import `in`.shvms.trackme.ui.components.rememberMessenger
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -97,6 +98,11 @@ fun HistoryScreen(
     val context = LocalContext.current
     val messenger = rememberMessenger()
     val app = context.applicationContext as `in`.shvms.trackme.TrackMeApp
+    val selectedJoin = selectedRideIds.singleOrNull()?.takeIf { it < 0 }
+    val joinPlan by viewModel.joinPreview.collectAsState()
+    val language by app.preferencesManager.appLanguage.collectAsState()
+    val labels = joinLabels(language)
+    var confirming by remember(selectedRideIds) { mutableStateOf(false) }
     val unitSystem by app.preferencesManager.unitSystem.collectAsState()
     val imperial = unitSystem == "imperial"
     val snackbarHostState = `in`.shvms.trackme.LocalSnackbarHostState.current
@@ -240,12 +246,12 @@ fun HistoryScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { showDeleteConfirmation = true }) {
+                        IconButton(enabled = selectedRideIds.none { it < 0 }, onClick = { showDeleteConfirmation = true }) {
                             Icon(Icons.Default.Delete, contentDescription = strings.deleteSelectedRides)
                         }
                         IconButton(
                             onClick = { onNavigateToComparison(selectedRideIds.toList()) },
-                            enabled = selectedRideIds.size in 2..8
+                            enabled = selectedRideIds.size in 2..8 && selectedRideIds.none { it < 0 }
                         ) {
                             Icon(Icons.Default.Share, contentDescription = strings.shareImage)
                         }
@@ -265,6 +271,40 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            val preview = joinPlan?.takeIf { plan -> plan.legs.map { it.ride.id }.toSet() == selectedRideIds }
+            if (preview != null) {
+                TextButton(onClick = { confirming = true }) { Text(labels.join) }
+                if (confirming) {
+                    fun distance(metres: Double) = if (imperial) "%.2f mi".format(metres / 1609.344)
+                        else "%.2f km".format(metres / 1000)
+                    AlertDialog(
+                        onDismissRequest = { confirming = false },
+                        title = { Text(labels.join + " · " + distance(preview.distance)) },
+                        text = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                preview.legs.forEachIndexed { i, leg ->
+                                    Text(leg.ride.title ?: Date(leg.ride.startTime).toString())
+                                    preview.gaps.getOrNull(i)?.let { gap ->
+                                        Text(labels.gap + " · %d:%02d".format(gap / 60000, gap / 1000 % 60))
+                                    }
+                                }
+                                if (preview.credit.isEmpty()) Text(labels.imported)
+                                else if (preview.credit.size != preview.legs.size) {
+                                    Text(labels.credit.format(distance(preview.creditedDistance)))
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = {
+                            confirming = false
+                            viewModel.join(preview)
+                        }) { Text(labels.join) } },
+                        dismissButton = { TextButton(onClick = { confirming = false }) { Text(strings.cancel) } }
+                    )
+                }
+            }
+            if (selectedJoin != null) {
+                TextButton(onClick = { viewModel.undoJoin(selectedJoin) }) { Text(labels.undo) }
+            }
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 // Search collapses to an icon in the filter row and expands to a full field only
                 // while it is being used. A permanently open text field cost a whole row of the
