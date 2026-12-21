@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -322,9 +323,20 @@ internal fun RideBoundedInspectionChart(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontWeight = FontWeight.Bold,
     )
+    val pillLabelStyle = remember(labelStyle) { labelStyle.copy(color = Color.White) }
     val axisStyle = MaterialTheme.typography.labelSmall.copy(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    val liveDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
+    val gapDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f) }
+    val manualDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 4f), 0f) }
+    val speedPillCache = remember(pillLabelStyle, textMeasurer) { PillTextLayoutCache(textMeasurer, pillLabelStyle) }
+    val altPillCache = remember(pillLabelStyle, textMeasurer) { PillTextLayoutCache(textMeasurer, pillLabelStyle) }
+    // TASK-419 perf: buildChartAccessibilityDescription allocates and scans all points (O(N));
+    // memoize it once per (points, imperial) instead of running inside semantics on every scrub frame.
+    val baseAccessibilityDescription = remember(points, imperial) {
+        buildChartAccessibilityDescription(points, imperial)
+    }
 
     val (domainLo, domainHi) = remember(readModel, viewport) { readModel.domainFor(viewport) }
     val domainSpan = (domainHi - domainLo).coerceAtLeast(1f)
@@ -346,6 +358,7 @@ internal fun RideBoundedInspectionChart(
     val currentPointsState = rememberUpdatedState(points)
     val currentOnScrubState = rememberUpdatedState(onScrub)
     val currentOnViewportChangeState = rememberUpdatedState(onViewportChange)
+    val currentScrubIndexState = rememberUpdatedState(scrubIndex)
     var lastTapTimeMs by remember { mutableLongStateOf(0L) }
     var lastTapX by remember { mutableStateOf(0f) }
 
@@ -364,7 +377,7 @@ internal fun RideBoundedInspectionChart(
                     val pauseDesc = activePause?.let {
                         ", ${pauseIntervalLabel(it.kind, strings)} ${formatInspectionDuration(it.elapsedDurationMillis)}"
                     } ?: ""
-                    contentDescription = buildChartAccessibilityDescription(points, imperial) + pauseDesc
+                    contentDescription = baseAccessibilityDescription + pauseDesc
                     progressBarRangeInfo = ProgressBarRangeInfo(
                         current = safeScrubForSemantics.toFloat(),
                         range = 0f..modelMaxIndex.toFloat(),
@@ -384,7 +397,10 @@ internal fun RideBoundedInspectionChart(
                     readModel.buildBuckets(viewport, plotWidthPx)
                 }
 
-                Canvas(
+                // TASK-419 perf: split static chart geometry into a graphicsLayer-cached Canvas that
+                // never reads scrubIndex, so dragging the cursor never rebuilds Paths, PathEffects,
+                // intervals, or altitude envelopes.
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(readModel) {
@@ -481,138 +497,144 @@ internal fun RideBoundedInspectionChart(
                             }
                         }
                 ) {
-                    val width = size.width
-                    val height = size.height
-                    val topPadding = 32f
-                    val bottomPadding = 16f
-                    val usableHeight = (height - topPadding - bottomPadding).coerceAtLeast(1f)
+                    Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
+                        val width = size.width
+                        val height = size.height
+                        val topPadding = 32f
+                        val bottomPadding = 16f
+                        val usableHeight = (height - topPadding - bottomPadding).coerceAtLeast(1f)
 
-                // Live Share intervals
-                if (liveShareIntervals.isNotEmpty() && readModel.samples.size >= 2) {
-                    val firstTs = readModel.samples.first().timestampMillis
-                    val lastTs = readModel.samples.last().timestampMillis
-                    val liveCyan = Color(0xFF06B6D4)
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                    liveShareIntervals.forEach { interval ->
-                        if (interval.endMillis > firstTs && interval.startMillis < lastTs) {
-                            val vStart = readModel.visualXForTimestamp(interval.startMillis.coerceIn(firstTs, lastTs))
-                            val vEnd = readModel.visualXForTimestamp(interval.endMillis.coerceIn(firstTs, lastTs))
-                            if (vEnd >= domainLo && vStart <= domainHi) {
-                                val xStart = ((vStart - domainLo) / domainSpan * width).coerceIn(0f, width)
-                                val xEnd = ((vEnd - domainLo) / domainSpan * width).coerceIn(0f, width)
-                                val bandW = (xEnd - xStart).coerceAtLeast(3f)
-                                drawRect(liveCyan.copy(alpha = 0.14f), Offset(xStart, 0f), Size(bandW, height))
-                                drawRect(liveCyan.copy(alpha = 0.85f), Offset(xStart, 0f), Size(bandW, 4f))
-                                drawLine(liveCyan.copy(alpha = 0.7f), Offset(xStart, 0f), Offset(xStart, height), strokeWidth = 2f, pathEffect = dashEffect)
-                                drawLine(liveCyan.copy(alpha = 0.7f), Offset(xStart + bandW, 0f), Offset(xStart + bandW, height), strokeWidth = 2f, pathEffect = dashEffect)
+                        // Live Share intervals
+                        if (liveShareIntervals.isNotEmpty() && readModel.samples.size >= 2) {
+                            val firstTs = readModel.samples.first().timestampMillis
+                            val lastTs = readModel.samples.last().timestampMillis
+                            val liveCyan = Color(0xFF06B6D4)
+                            liveShareIntervals.forEach { interval ->
+                                if (interval.endMillis > firstTs && interval.startMillis < lastTs) {
+                                    val vStart = readModel.visualXForTimestamp(interval.startMillis.coerceIn(firstTs, lastTs))
+                                    val vEnd = readModel.visualXForTimestamp(interval.endMillis.coerceIn(firstTs, lastTs))
+                                    if (vEnd >= domainLo && vStart <= domainHi) {
+                                        val xStart = ((vStart - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                        val xEnd = ((vEnd - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                        val bandW = (xEnd - xStart).coerceAtLeast(3f)
+                                        drawRect(liveCyan.copy(alpha = 0.14f), Offset(xStart, 0f), Size(bandW, height))
+                                        drawRect(liveCyan.copy(alpha = 0.85f), Offset(xStart, 0f), Size(bandW, 4f))
+                                        drawLine(liveCyan.copy(alpha = 0.7f), Offset(xStart, 0f), Offset(xStart, height), strokeWidth = 2f, pathEffect = liveDashEffect)
+                                        drawLine(liveCyan.copy(alpha = 0.7f), Offset(xStart + bandW, 0f), Offset(xStart + bandW, height), strokeWidth = 2f, pathEffect = liveDashEffect)
+                                    }
+                                }
+                            }
+                        }
+
+                        // GPS signal gaps (> 25s outside explicit pauses)
+                        readModel.gapIntervals.forEach { gap ->
+                            if (gap.endVisualX >= domainLo && gap.startVisualX <= domainHi) {
+                                val x1 = ((gap.startVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                val x2 = ((gap.endVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                drawRect(Color.Red.copy(alpha = 0.10f), Offset(x1, 0f), Size((x2 - x1).coerceAtLeast(2f), height))
+                                drawLine(Color.Red.copy(alpha = 0.45f), Offset(x1, 0f), Offset(x1, height), strokeWidth = 1.5f, pathEffect = gapDashEffect)
+                            }
+                        }
+
+                        // Strict 3-way pause strips (only AUTO is hidden when showAutoPauses == false)
+                        visiblePauses.forEach { pause ->
+                            if (pause.endVisualX >= domainLo && pause.startVisualX <= domainHi) {
+                                val x1 = ((pause.startVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                val x2 = ((pause.endVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                val stripW = (x2 - x1).coerceAtLeast(4f)
+                                when (pause.kind) {
+                                    RidePauseKind.AUTO -> {
+                                        drawRect(AutoPauseStripColor.copy(alpha = 0.24f), Offset(x1, 0f), Size(stripW, height))
+                                        drawRect(AutoPauseStripColor.copy(alpha = 0.85f), Offset(x1, height - 6f), Size(stripW, 6f))
+                                    }
+                                    RidePauseKind.MANUAL -> {
+                                        drawRect(ManualPauseColor.copy(alpha = 0.18f), Offset(x1, 0f), Size(stripW, height))
+                                        drawLine(ManualPauseColor, Offset(x1, 0f), Offset(x1, height), strokeWidth = 2.5f, pathEffect = manualDashEffect)
+                                    }
+                                    RidePauseKind.UNKNOWN -> {
+                                        drawRect(UnknownPauseColor.copy(alpha = 0.20f), Offset(x1, 0f), Size(stripW, height))
+                                        drawLine(UnknownPauseColor, Offset(x1, 0f), Offset(x1, height), 2f)
+                                    }
+                                    RidePauseKind.NONE -> Unit
+                                }
+                            }
+                        }
+
+                        // Plot-width-bounded metric curves (altitude preserves min/max peak envelope per bucket)
+                        if (buckets.size >= 2) {
+                            val speedPath = Path()
+                            val altPath = Path()
+                            for (i in buckets.indices) {
+                                val b = buckets[i]
+                                val x = ((b.visualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                val sVal = effortValue(b.speedMps, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
+                                val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
+                                val aY = topPadding + usableHeight - (((b.altitude - minAlt) / altRange) * usableHeight)
+                                if (b.maxAltitude > b.minAltitude) {
+                                    val aMinY = topPadding + usableHeight - (((b.minAltitude - minAlt) / altRange) * usableHeight)
+                                    val aMaxY = topPadding + usableHeight - (((b.maxAltitude - minAlt) / altRange) * usableHeight)
+                                    drawLine(altColor.copy(alpha = 0.55f), Offset(x, aMaxY), Offset(x, aMinY), strokeWidth = 2.0f)
+                                }
+                                if (i == 0) {
+                                    speedPath.moveTo(x, sY)
+                                    altPath.moveTo(x, aY)
+                                } else {
+                                    speedPath.lineTo(x, sY)
+                                    altPath.lineTo(x, aY)
+                                }
+                            }
+                            drawPath(speedPath, color = speedColor, style = Stroke(width = 3.5f))
+                            drawPath(altPath, color = altColor, style = Stroke(width = 3.0f))
+                        }
+                    }
+
+                    // Lightweight scrub cursor overlay — reads scrubIndex only inside draw scope.
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val width = size.width
+                        val height = size.height
+                        val topPadding = 32f
+                        val bottomPadding = 16f
+                        val usableHeight = (height - topPadding - bottomPadding).coerceAtLeast(1f)
+                        val visualXCount = readModel.visualX.size
+                        if (visualXCount > 0 && readModel.samples.size == visualXCount) {
+                            val safeModelIdx = currentScrubIndexState.value.coerceIn(0, visualXCount - 1)
+                            val scrubVisualX = readModel.visualX[safeModelIdx]
+                            val rawIdx = readModel.samples[safeModelIdx].rawIndex
+                            val p = points.getOrNull(rawIdx) ?: points.getOrNull(safeModelIdx)
+                            if (p != null && scrubVisualX in domainLo..domainHi) {
+                                val scrubX = ((scrubVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
+                                drawLine(scrubLineColor, Offset(scrubX, 0f), Offset(scrubX, height), strokeWidth = 3.5f)
+                                val sVal = effortValue(p.speed, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
+                                val aVal = p.altitude.toFloat()
+                                val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
+                                val aY = topPadding + usableHeight - (((aVal - minAlt) / altRange) * usableHeight)
+
+                                drawCircle(speedColor, 8f, Offset(scrubX, sY))
+                                drawCircle(Color.White, 4f, Offset(scrubX, sY))
+                                val sText = if (usesPace) {
+                                    UnitFormatter.pace(p.speed.toDouble(), imperial)
+                                } else {
+                                    UnitFormatter.speed(p.speed.toDouble(), imperial)
+                                }
+                                val sLayout = speedPillCache.layout(sText)
+                                val sW = sLayout.size.width + 16f
+                                val sH = sLayout.size.height + 8f
+                                val sX = if (scrubX + 12f + sW < width) scrubX + 12f else (scrubX - 12f - sW).coerceAtLeast(4f)
+                                drawRoundRect(speedColor.copy(alpha = 0.88f), Offset(sX, (sY - sH - 4f).coerceAtLeast(4f)), Size(sW, sH), CornerRadius(4f, 4f))
+                                drawText(sLayout, topLeft = Offset(sX + 8f, (sY - sH).coerceAtLeast(8f)))
+
+                                drawCircle(altColor, 7f, Offset(scrubX, aY))
+                                drawCircle(Color.White, 3.5f, Offset(scrubX, aY))
+                                val aLayout = altPillCache.layout(String.format("%.0f m", aVal))
+                                val aW = aLayout.size.width + 16f
+                                val aH = aLayout.size.height + 8f
+                                val aX = if (scrubX + 12f + aW < width) scrubX + 12f else (scrubX - 12f - aW).coerceAtLeast(4f)
+                                drawRoundRect(altColor.copy(alpha = 0.88f), Offset(aX, (aY + 6f).coerceAtMost(height - aH - 4f)), Size(aW, aH), CornerRadius(4f, 4f))
+                                drawText(aLayout, topLeft = Offset(aX + 8f, (aY + 10f).coerceAtMost(height - aH)))
                             }
                         }
                     }
                 }
-
-                // GPS signal gaps (> 25s outside explicit pauses)
-                val gapDash = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
-                readModel.gapIntervals.forEach { gap ->
-                    if (gap.endVisualX >= domainLo && gap.startVisualX <= domainHi) {
-                        val x1 = ((gap.startVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
-                        val x2 = ((gap.endVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
-                        drawRect(Color.Red.copy(alpha = 0.10f), Offset(x1, 0f), Size((x2 - x1).coerceAtLeast(2f), height))
-                        drawLine(Color.Red.copy(alpha = 0.45f), Offset(x1, 0f), Offset(x1, height), strokeWidth = 1.5f, pathEffect = gapDash)
-                    }
-                }
-
-                // Strict 3-way pause strips (only AUTO is hidden when showAutoPauses == false)
-                val manualDash = PathEffect.dashPathEffect(floatArrayOf(8f, 4f), 0f)
-                visiblePauses.forEach { pause ->
-                    if (pause.endVisualX >= domainLo && pause.startVisualX <= domainHi) {
-                        val x1 = ((pause.startVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
-                        val x2 = ((pause.endVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
-                        val stripW = (x2 - x1).coerceAtLeast(4f)
-                        when (pause.kind) {
-                            RidePauseKind.AUTO -> {
-                                drawRect(AutoPauseStripColor.copy(alpha = 0.24f), Offset(x1, 0f), Size(stripW, height))
-                                drawRect(AutoPauseStripColor.copy(alpha = 0.85f), Offset(x1, height - 6f), Size(stripW, 6f))
-                            }
-                            RidePauseKind.MANUAL -> {
-                                drawRect(ManualPauseColor.copy(alpha = 0.18f), Offset(x1, 0f), Size(stripW, height))
-                                drawLine(ManualPauseColor, Offset(x1, 0f), Offset(x1, height), strokeWidth = 2.5f, pathEffect = manualDash)
-                            }
-                            RidePauseKind.UNKNOWN -> {
-                                drawRect(UnknownPauseColor.copy(alpha = 0.20f), Offset(x1, 0f), Size(stripW, height))
-                                drawLine(UnknownPauseColor, Offset(x1, 0f), Offset(x1, height), 2f)
-                            }
-                            RidePauseKind.NONE -> Unit
-                        }
-                    }
-                }
-
-                // Plot-width-bounded metric curves (altitude preserves min/max peak envelope per bucket)
-                if (buckets.size >= 2) {
-                    val speedPath = Path()
-                    val altPath = Path()
-                    for (i in buckets.indices) {
-                        val b = buckets[i]
-                        val x = ((b.visualX - domainLo) / domainSpan * width).coerceIn(0f, width)
-                        val sVal = effortValue(b.speedMps, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
-                        val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
-                        val aY = topPadding + usableHeight - (((b.altitude - minAlt) / altRange) * usableHeight)
-                        if (b.maxAltitude > b.minAltitude) {
-                            val aMinY = topPadding + usableHeight - (((b.minAltitude - minAlt) / altRange) * usableHeight)
-                            val aMaxY = topPadding + usableHeight - (((b.maxAltitude - minAlt) / altRange) * usableHeight)
-                            drawLine(altColor.copy(alpha = 0.55f), Offset(x, aMaxY), Offset(x, aMinY), strokeWidth = 2.0f)
-                        }
-                        if (i == 0) {
-                            speedPath.moveTo(x, sY)
-                            altPath.moveTo(x, aY)
-                        } else {
-                            speedPath.lineTo(x, sY)
-                            altPath.lineTo(x, aY)
-                        }
-                    }
-                    drawPath(speedPath, color = speedColor, style = Stroke(width = 3.5f))
-                    drawPath(altPath, color = altColor, style = Stroke(width = 3.0f))
-                }
-
-                // Scrubber indicator aligned with raw sample timestamp and bounded by the read model
-                val visualXCount = readModel.visualX.size
-                if (visualXCount > 0 && readModel.samples.size == visualXCount) {
-                    val safeModelIdx = scrubIndex.coerceIn(0, visualXCount - 1)
-                    val scrubVisualX = readModel.visualX[safeModelIdx]
-                    val rawIdx = readModel.samples[safeModelIdx].rawIndex
-                    val p = points.getOrNull(rawIdx) ?: points.getOrNull(safeModelIdx)
-                    if (p != null && scrubVisualX in domainLo..domainHi) {
-                        val scrubX = ((scrubVisualX - domainLo) / domainSpan * width).coerceIn(0f, width)
-                        drawLine(scrubLineColor, Offset(scrubX, 0f), Offset(scrubX, height), strokeWidth = 3.5f)
-                        val sVal = effortValue(p.speed, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
-                        val aVal = p.altitude.toFloat()
-                        val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
-                        val aY = topPadding + usableHeight - (((aVal - minAlt) / altRange) * usableHeight)
-
-                        drawCircle(speedColor, 8f, Offset(scrubX, sY))
-                        drawCircle(Color.White, 4f, Offset(scrubX, sY))
-                        val sText = if (usesPace) {
-                            UnitFormatter.pace(p.speed.toDouble(), imperial)
-                        } else {
-                            UnitFormatter.speed(p.speed.toDouble(), imperial)
-                        }
-                        val sLayout = textMeasurer.measure(sText, style = labelStyle.copy(color = Color.White))
-                        val sW = sLayout.size.width + 16f
-                        val sH = sLayout.size.height + 8f
-                        val sX = if (scrubX + 12f + sW < width) scrubX + 12f else (scrubX - 12f - sW).coerceAtLeast(4f)
-                        drawRoundRect(speedColor.copy(alpha = 0.88f), Offset(sX, (sY - sH - 4f).coerceAtLeast(4f)), Size(sW, sH), CornerRadius(4f, 4f))
-                        drawText(sLayout, topLeft = Offset(sX + 8f, (sY - sH).coerceAtLeast(8f)))
-
-                        drawCircle(altColor, 7f, Offset(scrubX, aY))
-                        drawCircle(Color.White, 3.5f, Offset(scrubX, aY))
-                        val aLayout = textMeasurer.measure(String.format("%.0f m", aVal), style = labelStyle.copy(color = Color.White))
-                        val aW = aLayout.size.width + 16f
-                        val aH = aLayout.size.height + 8f
-                        val aX = if (scrubX + 12f + aW < width) scrubX + 12f else (scrubX - 12f - aW).coerceAtLeast(4f)
-                        drawRoundRect(altColor.copy(alpha = 0.88f), Offset(aX, (aY + 6f).coerceAtMost(height - aH - 4f)), Size(aW, aH), CornerRadius(4f, 4f))
-                        drawText(aLayout, topLeft = Offset(aX + 8f, (aY + 10f).coerceAtMost(height - aH)))
-                    }
-                }
-            }
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -1083,4 +1105,22 @@ internal fun RoutePassPickerDialog(
             }
         },
     )
+}
+
+/**
+ * TASK-419 perf: bounded in-memory cache of shaped scrub-pill text layouts so dragging across
+ * unchanged formatted speed/altitude strings skips HarfBuzz/Skia shaping on the UI thread.
+ */
+private class PillTextLayoutCache(
+    private val measurer: androidx.compose.ui.text.TextMeasurer,
+    private val style: androidx.compose.ui.text.TextStyle,
+    private val maxEntries: Int = 64,
+) {
+    private val entries = object : java.util.LinkedHashMap<String, androidx.compose.ui.text.TextLayoutResult>(maxEntries, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, androidx.compose.ui.text.TextLayoutResult>?): Boolean =
+            size > maxEntries
+    }
+
+    fun layout(text: String): androidx.compose.ui.text.TextLayoutResult =
+        entries[text] ?: measurer.measure(text, style = style).also { entries[text] = it }
 }

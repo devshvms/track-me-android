@@ -207,20 +207,31 @@ internal object RunWalkRouteOverlay {
         }
 
         val groups = mutableListOf<MutableList<RouteDistanceMarker>>()
+        val sumLats = mutableListOf<Double>()
+        val sumLngs = mutableListOf<Double>()
         for (marker in filtered) {
-            val existing = groups.firstOrNull { group ->
-                val centerLat = group.map { it.latitude }.average()
-                val centerLng = group.map { it.longitude }.average()
-                haversineMeters(centerLat, centerLng, marker.latitude, marker.longitude) <= clusterRadiusMeters
+            var matchedIndex = -1
+            for (g in groups.indices) {
+                val count = groups[g].size
+                val centerLat = sumLats[g] / count
+                val centerLng = sumLngs[g] / count
+                if (haversineMeters(centerLat, centerLng, marker.latitude, marker.longitude) <= clusterRadiusMeters) {
+                    matchedIndex = g
+                    break
+                }
             }
-            if (existing != null) {
-                existing += marker
+            if (matchedIndex >= 0) {
+                groups[matchedIndex] += marker
+                sumLats[matchedIndex] += marker.latitude
+                sumLngs[matchedIndex] += marker.longitude
             } else {
                 groups += mutableListOf(marker)
+                sumLats += marker.latitude
+                sumLngs += marker.longitude
             }
         }
 
-        return groups.map { group ->
+        return groups.mapIndexed { g, group ->
             val ordered = group.sortedBy { it.unitNumber }
             val label = when {
                 ordered.size == 1 -> ordered[0].unitNumber.toString()
@@ -229,8 +240,8 @@ internal object RunWalkRouteOverlay {
             }
             RouteMarkerCluster(
                 markers = ordered,
-                latitude = ordered.map { it.latitude }.average(),
-                longitude = ordered.map { it.longitude }.average(),
+                latitude = sumLats[g] / ordered.size,
+                longitude = sumLngs[g] / ordered.size,
                 label = label,
             )
         }
