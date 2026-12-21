@@ -55,8 +55,8 @@ import `in`.shvms.trackme.ui.localization.AppStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** SCOPE_1.8.9 §9.1 — the two ways to make a share image. */
-enum class ExportPreviewMode { Templates, Custom }
+/** SCOPE_1.8.9 §9.1 — the ways to make a share image. Studio (TASK-421) exists only behind `rx_share_studio`. */
+enum class ExportPreviewMode { Studio, Templates, Custom }
 
 /**
  * What the Templates tab lets someone choose. Ratio and the privacy trim are **global** — they

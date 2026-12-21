@@ -1570,11 +1570,19 @@ fun RideDetailScreen(
             null
         }
 
+        // TASK-421: the Share Studio tab, only while `rx_share_studio` is on (fails closed).
+        val studioFlags by (context.applicationContext as? TrackMeApp)?.featureFlagsManager?.flags?.collectAsState()
+            ?: remember { mutableStateOf(emptyMap()) }
+        val studioRide = templateRide?.takeIf { studioFlags[FeatureFlag.RX_SHARE_STUDIO] == true }
+
         ExportPreviewDialog(
             title = strings.exportPreviewTitle,
             initialRatio = Pair(AppConfig.HQ_IMAGE_WIDTH, AppConfig.HQ_IMAGE_RATIO_9_16),
             initialPrivacyTrim = true,
             templates = templatesSupport,
+            studio = studioRide?.let { current ->
+                { modifier -> ShareStudioPanel(current, strings, imperial, onDone = { showExportDialog = false }, modifier = modifier) }
+            },
             canExport = exportCanRender,
             routeHiddenWhenTrimmed = routeHiddenWhenTrimmed,
             isExporting = exportInProgress,

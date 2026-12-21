@@ -453,11 +453,16 @@ object AnalyticsManager {
     }
 
     /** Written to the device gallery. A real outcome even when nothing is then shared. */
-    fun trackExportSavedToGallery(kind: ExportArtifactKind, success: Boolean) {
+    fun trackExportSavedToGallery(
+        kind: ExportArtifactKind,
+        success: Boolean,
+        /** A share card's `ShareCardContent.telemetryProperties`: what it shows, never a value. */
+        card: Map<String, Any> = emptyMap(),
+    ) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture(
             "export_saved_to_gallery",
-            properties = mapOf("kind" to kind.value, "success" to success)
+            properties = card + mapOf("kind" to kind.value, "success" to success)
         )
     }
 
@@ -487,11 +492,11 @@ object AnalyticsManager {
      * would genuinely inform the artifact design; it is not worth being the app that logs it.
      * Overruling this is shvm's call, and it should be a written one.
      */
-    fun trackExportShared(kind: ExportArtifactKind) {
+    fun trackExportShared(kind: ExportArtifactKind, card: Map<String, Any> = emptyMap()) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture(
             "export_shared",
-            properties = mapOf("kind" to kind.value)
+            properties = card + mapOf("kind" to kind.value)
         )
     }
 

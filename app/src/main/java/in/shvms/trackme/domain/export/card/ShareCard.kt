@@ -44,7 +44,33 @@ internal data class ShareCardChoices(
     val badgeKey: String? = null,
     /** In the rider's order. */
     val fields: List<ShareCardField> = listOf(ShareCardField.DISTANCE, ShareCardField.MOVING_TIME, ShareCardField.EFFORT),
-)
+) {
+    /** The fields that will draw: chosen, supported by this activity, in order, within the limit. */
+    fun shownFields(supported: Set<ShareCardField>): List<ShareCardField> =
+        fields.filter { it in supported }.take(composition.figureLimit)
+
+    /** Whether [field] can be switched on: a full card takes no more until one is switched off (§11). */
+    fun canAdd(field: ShareCardField, supported: Set<ShareCardField>): Boolean =
+        field in fields || shownFields(supported).size < composition.figureLimit
+
+    /** [field] switched on or off. Switching on past the limit changes nothing. */
+    fun withField(field: ShareCardField, on: Boolean, supported: Set<ShareCardField>): ShareCardChoices = when {
+        !on -> copy(fields = fields - field)
+        field in fields || !canAdd(field, supported) -> this
+        else -> copy(fields = fields + field)
+    }
+
+    /** [composition] chosen, keeping the first fields that fit, so every toggle that reads on draws. */
+    fun withComposition(composition: ShareCardComposition, supported: Set<ShareCardField>): ShareCardChoices {
+        val next = copy(composition = composition)
+        val shown = next.shownFields(supported)
+        return next.copy(fields = fields.filter { it !in supported || it in shown })
+    }
+}
+
+/** SCOPE_1.9.6 §11: up to 3 figures on the postcard and stickers, 4 on the receipt. */
+internal val ShareCardComposition.figureLimit: Int
+    get() = if (this == ShareCardComposition.RECEIPT) 4 else 3
 
 internal data class ShareCardFigure(val label: String, val value: String)
 

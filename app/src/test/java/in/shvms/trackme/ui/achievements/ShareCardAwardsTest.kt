@@ -34,13 +34,19 @@ class ShareCardAwardsTest {
             listOf(
                 ShareCardBadge("first_10k", "First 10 km", null),
                 ShareCardBadge("fastest_1k", "Fastest 1 km · 4:39", "Previous best 4:52"),
-                ShareCardBadge("longest_distance", "Longest distance · 10.2 km", "Previous best 9.0 km"),
+                // The one exception to Ride Details' name: a card has no "Earned on this run" heading, so
+                // longest distance names the activity (SCOPE_1.9.6 §11.4a). The value and unit are unchanged.
+                ShareCardBadge("longest_distance", "Longest run · 10.2 km", "Previous best 9.0 km"),
             ),
             badges,
         )
-        val line = awardLine(award(AchievementType.LONGEST_DISTANCE, 10_200.0, 9_000.0), strings, false, Locale.US) { "" }
-        assertEquals("${line.title} · ${line.value}", badges[2].headline)
-        assertEquals(line.previousBest, badges[2].subline)
+        val fastest = awardLine(award(AchievementType.FASTEST_1K, 279_600.0, 292_000.0), strings, false, Locale.US) { "" }
+        assertEquals("${fastest.title} · ${fastest.value}", badges[1].headline)
+        assertEquals(fastest.previousBest, badges[1].subline)
+        // Longest distance: Ride Details' value and previous best, under the activity's name.
+        val longest = awardLine(award(AchievementType.LONGEST_DISTANCE, 10_200.0, 9_000.0), strings, false, Locale.US) { "" }
+        assertEquals("${strings.achievementLongestRun} · ${longest.value}", badges[2].headline)
+        assertEquals(longest.previousBest, badges[2].subline)
     }
 
     @Test
