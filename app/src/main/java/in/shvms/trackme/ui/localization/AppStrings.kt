@@ -687,6 +687,14 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveSharePrivacySummary: String = s("liveSharePrivacySummary", "Anyone with the link can view your live location. Opening this page shares nothing.")
     val notifStandbyTitle: String = s("notifStandbyTitle", "TrackMe Auto-Trip Standby")
     val notifStandbyBody: String = s("notifStandbyBody", "Waiting for your next ride. Tap Stop standby to disable background GPS.")
+    // TASK-393: Play 27 Jan 2027 compliance — plain ready notification, one-time note, precise-location prompt.
+    val notifReadyForNextTripTitle: String = s("notifReadyForNextTripTitle", "Ready for next trip")
+    val notifReadyForNextTripBody: String = s("notifReadyForNextTripBody", "Tap Start to record your next trip. No location is used while waiting.")
+    val notifReadyForNextTripStartAction: String = s("notifReadyForNextTripStartAction", "Start")
+    val standbyOneTapNotice: String = s("standbyOneTapNotice", "Hands-free start now needs one tap: Android rule change")
+    val preciseLocationNeededTitle: String = s("preciseLocationNeededTitle", "Precise location needed")
+    val preciseLocationNeededBody: String = s("preciseLocationNeededBody", "Routes, distance and Live Share need precise location. TrackMe can't record with approximate location only.")
+    val allowPreciseLocation: String = s("allowPreciseLocation", "Allow precise")
     val debugModeEnabledMessage: String = s("debugModeEnabledMessage", "Debug mode is enabled")
     // Help & Feedback
     val helpFeedbackTitle: String = s("helpFeedbackTitle", "Help & Feedback")
@@ -1962,6 +1970,13 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "Permiso de ubicación necesario",
             "locationPermissionDesc" to "TrackMe necesita acceso a la ubicación para registrar tus viajes. Concede el permiso para usar la aplicación.",
             "grantPermission" to "Conceder permiso",
+            "notifReadyForNextTripTitle" to "Listo para el próximo viaje",
+            "notifReadyForNextTripBody" to "Toca Iniciar para grabar tu próximo viaje. No se usa la ubicación mientras esperas.",
+            "notifReadyForNextTripStartAction" to "Iniciar",
+            "standbyOneTapNotice" to "El inicio manos libres ahora requiere un toque: cambio en las reglas de Android",
+            "preciseLocationNeededTitle" to "Se necesita ubicación precisa",
+            "preciseLocationNeededBody" to "Las rutas, la distancia y Compartir en vivo necesitan ubicación precisa. No se puede grabar solo con ubicación aproximada.",
+            "allowPreciseLocation" to "Permitir precisa",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satélite",
             "mapTerrain" to "Terreno",
@@ -2879,6 +2894,13 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "Autorisation de localisation requise",
             "locationPermissionDesc" to "TrackMe a besoin d'accéder à votre position pour enregistrer vos trajets. Accordez l'autorisation pour utiliser l'application.",
             "grantPermission" to "Accorder l'autorisation",
+            "notifReadyForNextTripTitle" to "Prêt pour le prochain trajet",
+            "notifReadyForNextTripBody" to "Appuyez sur Démarrer pour enregistrer votre prochain trajet. Aucune localisation n'est utilisée en attente.",
+            "notifReadyForNextTripStartAction" to "Démarrer",
+            "standbyOneTapNotice" to "Le démarrage mains libres nécessite désormais un geste : changement de règle Android",
+            "preciseLocationNeededTitle" to "Localisation précise requise",
+            "preciseLocationNeededBody" to "Les itinéraires, la distance et le Partage en direct nécessitent la localisation précise. L'enregistrement est impossible en mode approximatif.",
+            "allowPreciseLocation" to "Autoriser précise",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satellite",
             "mapTerrain" to "Terrain",
@@ -3796,6 +3818,13 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "Standortberechtigung erforderlich",
             "locationPermissionDesc" to "TrackMe benötigt Zugriff auf den Standort, um Ihre Fahrten aufzuzeichnen. Bitte erteilen Sie die Berechtigung, um die App zu nutzen.",
             "grantPermission" to "Berechtigung erteilen",
+            "notifReadyForNextTripTitle" to "Bereit für die nächste Fahrt",
+            "notifReadyForNextTripBody" to "Tippe auf Starten, um deine nächste Fahrt aufzuzeichnen. Im Wartezustand wird kein Standort verwendet.",
+            "notifReadyForNextTripStartAction" to "Starten",
+            "standbyOneTapNotice" to "Freihandstart erfordert jetzt einen Tipp: Änderung der Android-Regeln",
+            "preciseLocationNeededTitle" to "Genauer Standort erforderlich",
+            "preciseLocationNeededBody" to "Routen, Distanz und Live-Freigabe benötigen den genauen Standort. Mit nur ungefährem Standort wird nicht aufgezeichnet.",
+            "allowPreciseLocation" to "Genauen erlauben",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satellit",
             "mapTerrain" to "Gelände",
@@ -4713,6 +4742,13 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "स्थान अनुमति आवश्यक",
             "locationPermissionDesc" to "TrackMe को आपकी यात्राएँ रिकॉर्ड करने के लिए लोकेशन एक्सेस चाहिए। ऐप इस्तेमाल करने के लिए अनुमति दें।",
             "grantPermission" to "अनुमति दें",
+            "notifReadyForNextTripTitle" to "अगली यात्रा के लिए तैयार",
+            "notifReadyForNextTripBody" to "अगली यात्रा रिकॉर्ड करने के लिए शुरू करें पर टैप करें। प्रतीक्षा के दौरान लोकेशन का उपयोग नहीं होता।",
+            "notifReadyForNextTripStartAction" to "शुरू करें",
+            "standbyOneTapNotice" to "हैंड्स-फ्री स्टार्ट के लिए अब एक टैप ज़रूरी है: Android नियम बदलाव",
+            "preciseLocationNeededTitle" to "सटीक लोकेशन आवश्यक है",
+            "preciseLocationNeededBody" to "रूट, दूरी और लाइव शेयर के लिए सटीक लोकेशन ज़रूरी है। केवल अनुमानित लोकेशन पर रिकॉर्डिंग नहीं होगी।",
+            "allowPreciseLocation" to "सटीक अनुमति दें",
             "mapNormal" to "सामान्य",
             "mapSatellite" to "सैटेलाइट",
             "mapTerrain" to "भू-भाग",
@@ -5630,6 +5666,13 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "位置情報の権限が必要です",
             "locationPermissionDesc" to "TrackMe は走行の記録のために位置情報へのアクセスが必要です。アプリを利用するには権限を許可してください。",
             "grantPermission" to "権限を許可",
+            "notifReadyForNextTripTitle" to "次のトリップの準備完了",
+            "notifReadyForNextTripBody" to "「開始」をタップすると記録を開始します。待機中は位置情報を使用しません。",
+            "notifReadyForNextTripStartAction" to "開始",
+            "standbyOneTapNotice" to "ハンズフリー開始には1タップが必要になりました（Androidルール変更）",
+            "preciseLocationNeededTitle" to "正確な位置情報が必要です",
+            "preciseLocationNeededBody" to "ルート、距離、ライブ共有には正確な位置情報が必要です。おおよその位置情報のみでは記録できません。",
+            "allowPreciseLocation" to "正確を許可",
             "mapNormal" to "標準",
             "mapSatellite" to "衛星",
             "mapTerrain" to "地形",
@@ -6547,6 +6590,13 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "需要位置权限",
             "locationPermissionDesc" to "TrackMe 需要访问位置信息才能记录行程。请授予权限以使用本应用。",
             "grantPermission" to "授予权限",
+            "notifReadyForNextTripTitle" to "已准备好开始下一段行程",
+            "notifReadyForNextTripBody" to "点按“开始”即可录制。等待期间不会使用位置信息。",
+            "notifReadyForNextTripStartAction" to "开始",
+            "standbyOneTapNotice" to "免提自动开始现在需要点按一次：Android 规则变更",
+            "preciseLocationNeededTitle" to "需要精确位置",
+            "preciseLocationNeededBody" to "路线、距离和实时共享需要精确位置。仅授予大致位置时无法录制。",
+            "allowPreciseLocation" to "允许精确位置",
             "mapNormal" to "普通",
             "mapSatellite" to "卫星",
             "mapTerrain" to "地形",

@@ -85,6 +85,10 @@ class AppPreferencesManager(private val context: Context) {
     private val _autoTripChainingTipDismissed = MutableStateFlow(prefs.getBoolean("auto_trip_chaining_tip_dismissed", false))
     val autoTripChainingTipDismissed: StateFlow<Boolean> = _autoTripChainingTipDismissed.asStateFlow()
 
+    // TASK-393: One-time notice for riders who had idle hands-free standby enabled before Play's rule change.
+    private val _showStandbyOneTapNotice = MutableStateFlow(resolveInitialStandbyOneTapNotice(prefs))
+    val showStandbyOneTapNotice: StateFlow<Boolean> = _showStandbyOneTapNotice.asStateFlow()
+
     private val _cloudLifetimeTotals = MutableStateFlow(
         CloudLifetimeTotals(
             activeDurationMillis = prefs.getLong(CLOUD_LIFETIME_DURATION_KEY, 0L),
@@ -297,6 +301,11 @@ class AppPreferencesManager(private val context: Context) {
         _cloudLifetimeTotals.value = CloudLifetimeTotals(activeDurationMillis, distanceMeters, ridesCount)
     }
 
+    fun dismissStandbyOneTapNotice() {
+        prefs.edit().putBoolean(KEY_STANDBY_ONE_TAP_NOTICE_DISMISSED, true).apply()
+        _showStandbyOneTapNotice.value = false
+    }
+
     fun clearCloudLifetimeTotals() {
         prefs.edit()
             .remove(CLOUD_LIFETIME_DURATION_KEY)
@@ -306,13 +315,28 @@ class AppPreferencesManager(private val context: Context) {
         _cloudLifetimeTotals.value = CloudLifetimeTotals()
     }
 
-    private companion object {
+    internal companion object {
         const val APP_LANGUAGE_KEY = "app_language"
         const val APP_LANGUAGE_MIGRATED_KEY = "app_language_system_migrated"
         const val DEFAULT_LANGUAGE = "en"
         const val CLOUD_LIFETIME_DURATION_KEY = "cloud_lifetime_active_duration_millis"
         const val CLOUD_LIFETIME_DISTANCE_KEY = "cloud_lifetime_distance_meters"
         const val CLOUD_LIFETIME_RIDES_KEY = "cloud_lifetime_rides_count"
+        const val KEY_STANDBY_HAD_LEGACY_AUTO_START = "standby_had_legacy_auto_start"
+        const val KEY_STANDBY_ONE_TAP_NOTICE_DISMISSED = "standby_one_tap_notice_dismissed"
+
+        fun resolveInitialStandbyOneTapNotice(prefs: SharedPreferences): Boolean {
+            if (prefs.getBoolean(KEY_STANDBY_ONE_TAP_NOTICE_DISMISSED, false)) return false
+            if (prefs.contains(KEY_STANDBY_HAD_LEGACY_AUTO_START)) {
+                return prefs.getBoolean(KEY_STANDBY_HAD_LEGACY_AUTO_START, false)
+            }
+            val hadLegacy = prefs.getBoolean(
+                HandsFreePreferencesMigration.KEY_STANDBY_AUTO_START_ENABLED,
+                prefs.getBoolean("auto_trip_chaining_enabled", false),
+            )
+            prefs.edit().putBoolean(KEY_STANDBY_HAD_LEGACY_AUTO_START, hadLegacy).apply()
+            return hadLegacy
+        }
     }
 }
 
