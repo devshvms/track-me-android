@@ -417,6 +417,7 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelNode(
 ) {
     val passed = node.state == GamificationTrail.NodeState.PASSED || node.state == GamificationTrail.NodeState.CURRENT
     val size = (26f * scale).coerceIn(20f, 34f)
+    val numberSize = with(LocalDensity.current) { (size * 0.42f).dp.toSp() }
     val level = GamificationEngine.levels[node.levelIndex]
     val status = if (passed) strings.gamificationMilestoneUnlocked else strings.gamificationMilestoneLocked
     // Each reached level wears its own accent, so the ladder reads as a progression. Levels still
@@ -456,7 +457,8 @@ private fun androidx.compose.foundation.layout.BoxScope.LevelNode(
                 // inside it doubled at accessibility scales and was clipped out of existence --
                 // every waypoint went blank at 200%. iOS is right by accident here: `.system(size:)`
                 // ignores Dynamic Type. A number bound to a fixed graphic is a graphic, not copy.
-                fontSize = with(LocalDensity.current) { (size * 0.42f).dp.toSp() },
+                fontSize = numberSize,
+                lineHeight = numberSize,
                 fontWeight = FontWeight.Bold,
                 color = if (passed) GamificationPalette.onAccent(darkTheme)
                 else MaterialTheme.colorScheme.onSurfaceVariant,
