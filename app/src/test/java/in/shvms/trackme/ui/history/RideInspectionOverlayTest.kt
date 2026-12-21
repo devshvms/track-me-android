@@ -69,6 +69,8 @@ class RideInspectionOverlayTest {
         model: RideChartReadModel,
         vp: RideChartViewport,
         scrubIndex: Int = points.lastIndex,
+        onScrub: (Int) -> Unit = {},
+        onFinished: () -> Unit = {},
         onVp: (RideChartViewport) -> Unit = {},
     ) {
         MaterialTheme {
@@ -86,7 +88,8 @@ class RideInspectionOverlayTest {
                 speedColor = Color.Blue,
                 altColor = Color.Green,
                 scrubIndex = scrubIndex,
-                onScrub = {},
+                onScrub = onScrub,
+                onScrubFinished = onFinished,
                 imperial = false,
                 liveShareIntervals = emptyList(),
                 strings = getAppStrings("en"),
@@ -204,6 +207,32 @@ class RideInspectionOverlayTest {
         }
         rule.waitForIdle()
         assertTrue("expected vertical swipe to scroll parent, got ${state.value}", state.value > 0)
+    }
+
+    @Test
+    fun dragUpdatesSelectionBeforeCommittingTheCameraOnce() {
+        val points = pts(400)
+        val model = RideChartReadModel.fromEntities(points)
+        var selection = -1
+        var committed = 0
+        rule.setContent {
+            Chart(
+                points, model, RideChartViewport.FULL,
+                onScrub = { selection = it }, onFinished = { committed++ },
+            )
+        }
+        val node = rule.onNodeWithTag("chart")
+        node.performTouchInput {
+            down(Offset(width * 0.2f, height * 0.3f))
+            moveTo(Offset(width * 0.65f, height * 0.3f))
+            moveTo(Offset(width * 0.8f, height * 0.3f))
+        }
+        rule.runOnIdle {
+            assertTrue(selection in 1 until points.lastIndex)
+            assertEquals(0, committed)
+        }
+        node.performTouchInput { up() }
+        rule.runOnIdle { assertEquals(1, committed) }
     }
 
     @Test
