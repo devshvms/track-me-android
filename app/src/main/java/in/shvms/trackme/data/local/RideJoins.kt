@@ -16,7 +16,7 @@ internal val RideEntity.metres get() = postRideCalculation?.distance ?: 0.0
 internal data class JoinPlan(val legs: List<RideWithPoints>) {
     val gaps = legs.zipWithNext { a, b -> b.ride.startTime - checkNotNull(a.ride.endTime) }
     val distance = legs.sumOf { it.ride.metres }
-    val credit = legs.filter { RideSource.earnsProgress(it.ride.source) }
+    val credit = legs.filter { RideSource.earnsProgress(it.ride.source) && it.ride.qualifiesForStats }
     val creditedDistance = credit.sumOf { it.ride.metres }
 
     // A negative navigation ID cannot be mistaken for an editable Room source row.

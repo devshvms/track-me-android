@@ -21,11 +21,13 @@ class RideJoinsTest {
     private fun leg(id: Long, start: Long, north: Double = 0.0, source: String = "RECORDED"): RideWithPoints {
         val ride = RideEntity(id, start, start + 60_000L, persona = "WALK", source = source,
             postRideCalculation = PostRideCalculation(2f, 50.0, 1f, 10000),
-            dashboardActiveDurationMillis = 50_000)
+            dashboardActiveDurationMillis = 50_000, qualifiesForStats = true)
         val point = GPSPointEntity(rideId = id, latitude = Math.toDegrees(north / 6_371_000.0),
             longitude = 0.0, altitude = 0.0, accuracy = 2f, speed = 1f, timestamp = start,
             isPaused = false, cumulativeDistanceMeters = 0.0)
-        return RideWithPoints(ride, listOf(point, point.copy(timestamp = start + 60_000, cumulativeDistanceMeters = 50.0)))
+        return RideWithPoints(ride, List(7) { index ->
+            point.copy(timestamp = start + index * 10_000L, cumulativeDistanceMeters = index * 50.0 / 6)
+        })
     }
 
     @Test fun exactBoundsAreInclusiveAndEveryPairMustPass() {
@@ -47,7 +49,9 @@ class RideJoinsTest {
         assertEquals(50.0, plan.creditedDistance, 0.0)
         assertEquals(20_000L, plan.gaps.single())
         assertEquals(100_000L, ride.ride.dashboardActiveDurationMillis)
-        assertEquals(listOf(0.0, 50.0, 50.0, 100.0), ride.points.map { it.cumulativeDistanceMeters })
+        assertEquals(50.0, checkNotNull(ride.points[6].cumulativeDistanceMeters), 0.0)
+        assertEquals(50.0, checkNotNull(ride.points[7].cumulativeDistanceMeters), 0.0)
+        assertEquals(100.0, checkNotNull(ride.points.last().cumulativeDistanceMeters), 0.0)
         assertEquals(2, RideGaps.recordedRuns(ride.points, RidePersona.WALK).size)
         assertFalse(first.points.last().isPaused)
     }
