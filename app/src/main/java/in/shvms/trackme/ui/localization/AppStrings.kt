@@ -893,6 +893,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val achievementEarnedOnWalk: String = s("achievementEarnedOnWalk", "Earned on this walk")
     val achievementCurrentRecord: String = s("achievementCurrentRecord", "Current record")
     val achievementEarnedOn: String = s("achievementEarnedOn", "Earned %1\$s")
+    val achievementMore: String = s("achievementMore", "%1\$d more")
     val retry: String = s("retry", "Retry")
     val exportRetryMessage: String = s("exportRetryMessage", "Map capture failed. Check that the preview is ready, then retry.")
     val notEnoughGpsDataForExport: String = s("notEnoughGpsDataForExport", "Not enough GPS data to create a share image.")
@@ -1810,6 +1811,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementEarnedOnWalk" to "Logrado en esta caminata",
             "achievementCurrentRecord" to "Récord actual",
             "achievementEarnedOn" to "Logrado el %1\$s",
+            "achievementMore" to "%1\$d más",
             "retry" to "Reintentar",
             "exportRetryMessage" to "No se pudo capturar el mapa. Comprueba la vista previa y reintenta.",
             "notEnoughGpsDataForExport" to "No hay suficientes datos GPS para crear una imagen para compartir.",
@@ -2726,6 +2728,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementEarnedOnWalk" to "Obtenu lors de cette marche",
             "achievementCurrentRecord" to "Record actuel",
             "achievementEarnedOn" to "Obtenu le %1\$s",
+            "achievementMore" to "%1\$d de plus",
             "retry" to "Réessayer",
             "exportRetryMessage" to "La capture de la carte a échoué. Vérifiez l’aperçu, puis réessayez.",
             "notEnoughGpsDataForExport" to "Pas assez de données GPS pour créer une image à partager.",
@@ -3642,6 +3645,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementEarnedOnWalk" to "Bei diesem Gehen erreicht",
             "achievementCurrentRecord" to "Aktueller Rekord",
             "achievementEarnedOn" to "Erreicht am %1\$s",
+            "achievementMore" to "%1\$d weitere",
             "retry" to "Erneut versuchen",
             "exportRetryMessage" to "Die Kartenaufnahme ist fehlgeschlagen. Prüfen Sie die Vorschau und versuchen Sie es erneut.",
             "notEnoughGpsDataForExport" to "Nicht genügend GPS-Daten für ein teilbares Bild.",
@@ -4558,6 +4562,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementEarnedOnWalk" to "इस पैदल सैर में अर्जित",
             "achievementCurrentRecord" to "मौजूदा रिकॉर्ड",
             "achievementEarnedOn" to "%1\$s को अर्जित",
+            "achievementMore" to "%1\$d और",
             "retry" to "फिर कोशिश करें",
             "exportRetryMessage" to "मैप कैप्चर विफल हुआ। प्रीव्यू तैयार है या नहीं जांचकर फिर कोशिश करें।",
             "notEnoughGpsDataForExport" to "शेयर इमेज बनाने के लिए पर्याप्त GPS डेटा नहीं है।",
@@ -5474,6 +5479,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementEarnedOnWalk" to "このウォーキングで獲得",
             "achievementCurrentRecord" to "現在の記録",
             "achievementEarnedOn" to "%1\$sに獲得",
+            "achievementMore" to "他%1\$d件",
             "retry" to "再試行",
             "exportRetryMessage" to "地図のキャプチャに失敗しました。プレビューを確認して再試行してください。",
             "notEnoughGpsDataForExport" to "共有画像を作成するにはGPSデータが不足しています。",
@@ -6390,6 +6396,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementEarnedOnWalk" to "本次步行获得",
             "achievementCurrentRecord" to "当前纪录",
             "achievementEarnedOn" to "%1\$s 获得",
+            "achievementMore" to "另外 %1\$d 项",
             "retry" to "重试",
             "exportRetryMessage" to "地图捕获失败。请确认预览已准备好后重试。",
             "notEnoughGpsDataForExport" to "GPS 数据不足，无法创建分享图片。",

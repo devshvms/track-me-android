@@ -2,6 +2,7 @@ package `in`.shvms.trackme.data.local
 
 import `in`.shvms.trackme.data.local.dao.EffortPointRow
 import `in`.shvms.trackme.data.local.dao.RideDao
+import `in`.shvms.trackme.data.local.entity.GPSPointEntity
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.domain.achievements.AchievementRecorder
 import `in`.shvms.trackme.domain.achievements.AchievementRide
@@ -47,4 +48,11 @@ internal fun effortSample(row: EffortPointRow) = EffortSample(
     timestampMillis = row.timestamp,
     cumulativeDistanceMeters = row.cumulativeDistanceMeters,
     isPauseBoundary = row.isPaused || row.pauseOrigin != null,
+)
+
+/** The same sample from a loaded point, for screens that already hold the ride's points. */
+internal fun effortSample(point: GPSPointEntity) = EffortSample(
+    timestampMillis = point.timestamp,
+    cumulativeDistanceMeters = point.cumulativeDistanceMeters,
+    isPauseBoundary = point.isPaused || point.pauseOrigin != null,
 )
