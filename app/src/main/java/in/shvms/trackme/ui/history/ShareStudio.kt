@@ -95,13 +95,37 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 
-/** A rendered card and the content it was drawn from: what is saved is what was previewed. */
+/**
+ * Everything a card is drawn from. The photo and the sticker arrangement live outside
+ * [ShareCardContent], so the preview is matched on the whole request: a changed photo, position or
+ * style makes the preview stale until it is redrawn, and Save/Share wait for that.
+ * The photo compares by identity: each pick decodes a new bitmap.
+ */
+internal data class ShareCardRequest(
+    val content: ShareCardContent,
+    val photo: Bitmap?,
+    val arrangement: StickerArrangement,
+) {
+    companion object {
+        /** Only photo stickers draw the photo and the arrangement; other cards ignore both. */
+        fun of(content: ShareCardContent, photo: Bitmap?, arrangement: StickerArrangement): ShareCardRequest =
+            if (content.composition == ShareCardComposition.PHOTO_STICKERS) {
+                ShareCardRequest(content, photo, arrangement)
+            } else {
+                ShareCardRequest(content, null, StickerArrangement(emptyMap()))
+            }
+    }
+}
+
+/** A rendered card and the request it was drawn from: what is saved is what was previewed. */
 internal class ShareCardRender(
     val bitmap: Bitmap,
-    val content: ShareCardContent,
+    val request: ShareCardRequest,
     /** Photo stickers only: where each landed, in design units, for drags. */
     val boxes: Map<StickerKind, PixelBox> = emptyMap(),
-)
+) {
+    val content: ShareCardContent get() = request.content
+}
 
 /**
  * Draws [content] at [widthPx]. The preview and the export call this with the same content and differ
@@ -111,12 +135,11 @@ internal class ShareCardRender(
  */
 internal suspend fun renderShareCard(
     context: Context,
-    content: ShareCardContent,
+    request: ShareCardRequest,
     widthPx: Int,
     conditionNote: String,
-    photo: Bitmap?,
-    arrangement: StickerArrangement,
 ): ShareCardRender? = withContext(Dispatchers.Default) {
+    val content = request.content
     val typeface = TemplateTypeface.get(context)
     val mark = ContextCompat.getDrawable(context, R.drawable.ic_trackme_logo_transparent)
     when (content.composition) {
@@ -132,13 +155,13 @@ internal suspend fun renderShareCard(
             } else {
                 null
             }
-            ShareCardRender(ShareCardRenderer.renderPostcard(content, typeface, widthPx, backdrop, mark, conditionNote), content)
+            ShareCardRender(ShareCardRenderer.renderPostcard(content, typeface, widthPx, backdrop, mark, conditionNote), request)
         }
         ShareCardComposition.RECEIPT ->
-            ShareCardRender(ShareCardRenderer.renderReceipt(content, typeface, widthPx, mark, conditionNote).bitmap, content)
-        ShareCardComposition.PHOTO_STICKERS -> photo?.let {
-            val plan = ShareCardRenderer.renderStickers(content, typeface, it, arrangement, widthPx, mark)
-            ShareCardRender(plan.bitmap, content, plan.boxes)
+            ShareCardRender(ShareCardRenderer.renderReceipt(content, typeface, widthPx, mark, conditionNote).bitmap, request)
+        ShareCardComposition.PHOTO_STICKERS -> request.photo?.let {
+            val plan = ShareCardRenderer.renderStickers(content, typeface, it, request.arrangement, widthPx, mark)
+            ShareCardRender(plan.bitmap, request, plan.boxes)
         }
     }
 }
@@ -272,15 +295,16 @@ internal fun ShareStudioPanel(
         }
     }
 
-    /** Renders [exported] at full size, then hands the file to the share sheet or the gallery. */
-    fun export(exported: ShareCardContent, share: Boolean) {
+    /** Renders [request] (the one on screen) at full size, then hands the file to the share sheet or the gallery. */
+    fun export(request: ShareCardRequest, share: Boolean) {
+        val exported = request.content
         if (busy) return
         busy = true
         failed = false
         val startedAt = SystemClock.elapsedRealtime()
         scope.launch {
             val file = runCatching {
-                val render = renderShareCard(context, exported, exported.size.canvas.widthPx, strings.shareCardConditionNote, photo, arrangement)
+                val render = renderShareCard(context, request, exported.size.canvas.widthPx, strings.shareCardConditionNote)
                     ?: error("share card render returned nothing")
                 withContext(Dispatchers.IO) { writeShareCardPng(context, render.bitmap, ride.ride.id, exported.composition) }
             }.getOrNull()
@@ -426,12 +450,14 @@ internal fun ShareStudioPanel(
             Text(strings.shareCardRenderFailed, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         HorizontalDivider()
-        val ready = preview?.content == content && !busy
+        val request = ShareCardRequest.of(content, photo, arrangement)
+        val shown = preview?.request
+        val ready = shown != null && shown == request && !busy
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { export(content, share = false) }, enabled = ready, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            OutlinedButton(onClick = { shown?.let { export(it, share = false) } }, enabled = ready, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(strings.save)
             }
-            Button(onClick = { export(content, share = true) }, enabled = ready, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Button(onClick = { shown?.let { export(it, share = true) } }, enabled = ready, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(strings.share)
             }
         }
@@ -470,7 +496,7 @@ private fun ShareCardStage(
                 onRendered(null)
                 return@LaunchedEffect
             }
-            onRendered(renderShareCard(context, content, widthPx, conditionNote, photo, arrangement))
+            onRendered(renderShareCard(context, ShareCardRequest.of(content, photo, arrangement), widthPx, conditionNote))
         }
         val current = preview
         when {
