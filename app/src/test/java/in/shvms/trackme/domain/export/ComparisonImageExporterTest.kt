@@ -11,7 +11,10 @@ import androidx.test.core.app.ApplicationProvider
 import `in`.shvms.trackme.data.local.entity.GPSPointEntity
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.data.local.entity.RideWithPoints
+import com.google.maps.android.compose.MapType
+import `in`.shvms.trackme.theme.BrandThemeConfig
 import `in`.shvms.trackme.ui.components.MapAttribution
+import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.history.ComparisonRoute
 import `in`.shvms.trackme.ui.history.ExportRenderScale
 import `in`.shvms.trackme.ui.history.StatsOverlayStyle
@@ -21,6 +24,7 @@ import `in`.shvms.trackme.ui.history.comparisonLabel
 import `in`.shvms.trackme.ui.history.comparisonOverlayPlan
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -30,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /**
@@ -163,6 +168,52 @@ class ComparisonImageExporterTest {
                 )
                 save(saved, "$name-${placement.name}-${if (dark) "dark" else "light"}")
             }
+        }
+    }
+
+    @Test
+    fun `a basemap is light unless it is imagery or under the night rules`() {
+        assertTrue(isLightExportBasemap(MapType.NORMAL, darkTheme = false))
+        assertFalse(isLightExportBasemap(MapType.NORMAL, darkTheme = true))
+        // Terrain can't be styled, so Dark theme leaves it light.
+        assertTrue(isLightExportBasemap(MapType.TERRAIN, darkTheme = false))
+        assertTrue(isLightExportBasemap(MapType.TERRAIN, darkTheme = true))
+        for (dark in listOf(true, false)) {
+            assertFalse(isLightExportBasemap(MapType.SATELLITE, dark))
+            assertFalse(isLightExportBasemap(MapType.HYBRID, dark))
+        }
+    }
+
+    @Test
+    fun `the TrackMe mark takes navy ink on a light map and stays white on a dark one`() = runBlocking {
+        // TASK-430 / SCOPE_1.9.6 §4, with no panel: the case where Dark theme now stays enabled.
+        val density = context.resources.displayMetrics.density
+        val plan = plan(StatsOverlayStyle.entries.first { !it.isVisible }, false, square)
+        val navy = BrandThemeConfig.navy900.let { Triple((it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
+        for (light in listOf(true, false)) {
+            val snapshot = standInMap(plan)
+            val file = ComparisonImageExporter(plan, darkTheme = !light, typeface = TemplateTypeface.get(context), onLightMap = light)
+                .export(snapshot, context)
+            val saved = BitmapFactory.decodeFile(file.path)
+            file.delete()
+            val logo = googleLogo(plan, density)
+            val mark = Rect(logo.right, logo.top - 12, logo.right + (90 * density).toInt(), logo.bottom + 12)
+            var navyInk = 0
+            var whiteInk = 0
+            for (y in mark.top until mark.bottom) for (x in mark.left until mark.right) {
+                val c = saved.getPixel(x, y)
+                val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+                if (abs(r - navy.first) <= 12 && abs(g - navy.second) <= 12 && abs(b - navy.third) <= 12) navyInk++
+                if (r > 240 && g > 240 && b > 240) whiteInk++
+            }
+            if (light) {
+                assertTrue("light map: no navy ink", navyInk > 20)
+                assertEquals("light map: white ink", 0, whiteInk)
+            } else {
+                assertTrue("dark map: no white ink", whiteInk > 20)
+                assertEquals("dark map: navy ink", 0, navyInk)
+            }
+            save(saved, "mark-${if (light) "light" else "dark"}-map")
         }
     }
 
