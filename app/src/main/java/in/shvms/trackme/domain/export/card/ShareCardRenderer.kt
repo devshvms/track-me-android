@@ -162,7 +162,7 @@ internal object ShareCardRenderer {
     }
 }
 
-private const val BRAND_CHIP_HEIGHT = 56f
+internal const val BRAND_CHIP_HEIGHT = 56f
 private const val MIN_CHART_HEIGHT = 160f
 
 /** The receipt as drawn, with where each section landed in design units, so tests can check the stack. */
@@ -194,7 +194,7 @@ internal fun postcardMetaLine(content: ShareCardContent, yourNote: (String) -> S
         .joinToString(" · ")
         .takeIf { it.isNotEmpty() }
 
-private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface) {
+internal class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface) {
     fun px(value: Float) = value * u
 
     fun rect(box: PixelBox) = RectF(px(box.left), px(box.top), px(box.right), px(box.bottom))
@@ -361,13 +361,19 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
         canvas.drawText(label, px(540f), px(baseline + sizes.label * 1.8f), labelPaint)
     }
 
-    fun drawBadge(badge: ShareCardBadge, origin: PixelPoint, sizes: PostcardLayout.Sizes) {
+    /** Draws the badge pill at [origin] and returns its width in design units; [draw] false only measures. */
+    fun drawBadge(
+        badge: ShareCardBadge,
+        origin: PixelPoint,
+        sizes: PostcardLayout.Sizes,
+        maxWidth: Float = 1080f - origin.x - PostcardLayout.MARGIN,
+        draw: Boolean = true,
+    ): Float {
         val height = sizes.badgeHeight
         val padding = 20f
         val glyph = height * 0.42f
         val headlinePaint = paint(sizes.badgeText, ShareCardColors.GOLD, weight = 600)
         val sublinePaint = paint(sizes.badgeText, ShareCardColors.MUTED, weight = 500)
-        val maxWidth = 1080f - origin.x - PostcardLayout.MARGIN
         val textLeft = origin.x + padding + glyph + 14f
         val headline = ellipsize(badge.headline, headlinePaint, maxWidth - (textLeft - origin.x) - padding)
         val headlineWidth = headlinePaint.measureText(headline) / u
@@ -375,6 +381,7 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
         val subline = badge.subline?.takeIf { room > 80f }?.let { ellipsize(it, sublinePaint, room) }
         val sublineWidth = subline?.let { 14f + sublinePaint.measureText(it) / u } ?: 0f
         val right = textLeft + headlineWidth + sublineWidth + padding
+        if (!draw) return right - origin.x
         val pill = RectF(px(origin.x), px(origin.y), px(right), px(origin.y + height))
         val radius = px(height / 2f)
         canvas.drawRoundRect(pill, radius, radius, fill(ShareCardColors.NAVY_900_90))
@@ -387,6 +394,7 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
         val baseline = origin.y + height / 2f + sizes.badgeText * 0.36f
         canvas.drawText(headline, px(textLeft), px(baseline), headlinePaint)
         subline?.let { canvas.drawText(it, px(textLeft + headlineWidth + 14f), px(baseline), sublinePaint) }
+        return right - origin.x
     }
 
     /** A vector medal: a disc hanging from a two-tailed ribbon. No emoji (§11.0). */
@@ -600,15 +608,17 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
     }
 
     /** "Google | TrackMe": the TrackMe chip sits right of Google's logo, bottom of the map area, 16 px in. */
-    fun drawBrandRow(bottom: Float, mark: Drawable?, googleMarkWidthPx: Float, inset: Float = 16f) {
+    /** Draws the brand chip; with [alignRight] set, its right edge sits there instead. Returns its box. */
+    fun drawBrandRow(bottom: Float, mark: Drawable?, googleMarkWidthPx: Float, inset: Float = 16f, alignRight: Float? = null): PixelBox {
         val chipHeight = BRAND_CHIP_HEIGHT
-        val left = inset + (if (googleMarkWidthPx > 0f) googleMarkWidthPx / u + 12f else 0f)
         val top = bottom - chipHeight
         val markSize = 40f
         val domainPaint = paint(24f, ShareCardColors.TEXT, weight = 500)
         val domain = "trackme.shvms.in"
         val markWidth = if (mark != null) markSize + 10f else 0f
-        val right = left + 12f + markWidth + domainPaint.measureText(domain) / u + 14f
+        val width = 12f + markWidth + domainPaint.measureText(domain) / u + 14f
+        val left = alignRight?.let { it - width } ?: (inset + (if (googleMarkWidthPx > 0f) googleMarkWidthPx / u + 12f else 0f))
+        val right = left + width
         val chip = RectF(px(left), px(top), px(right), px(bottom))
         canvas.drawRoundRect(chip, px(chipHeight / 2f), px(chipHeight / 2f), fill(ShareCardColors.NAVY_900_90))
         mark?.let {
@@ -617,21 +627,28 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
             it.draw(canvas)
         }
         canvas.drawText(domain, px(left + 12f + markWidth), px(top + chipHeight / 2f + 24f * 0.36f), domainPaint)
+        return PixelBox(left, top, right, bottom)
     }
 
     /** §11.0: cyan line with a navy casing and round joins; cyan start dot ringed white, white finish dot ringed navy. */
-    fun drawRoute(runs: List<List<PixelPoint>>, joins: List<List<PixelPoint>>, strokeDesign: Float) {
+    fun drawRoute(
+        runs: List<List<PixelPoint>>,
+        joins: List<List<PixelPoint>>,
+        strokeDesign: Float,
+        lineColor: Int = ShareCardColors.CYAN,
+        casingColor: Int = ShareCardColors.NAVY_900,
+    ) {
         val stroke = px(strokeDesign)
         val casing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = stroke + px(6f)
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = ShareCardColors.NAVY_900
+            color = casingColor
         }
         val line = Paint(casing).apply {
             strokeWidth = stroke
-            color = ShareCardColors.CYAN
+            color = lineColor
         }
         // A gap in the recording is drawn as dots, so it never reads as a road that was travelled.
         val dotted = Paint(line).apply {
@@ -650,7 +667,7 @@ private class CardScope(val canvas: Canvas, val u: Float, val typeface: Typeface
         canvas.drawCircle(finish.x, finish.y, radius + ring, fill(ShareCardColors.NAVY_900))
         canvas.drawCircle(finish.x, finish.y, radius, fill(ShareCardColors.WHITE))
         canvas.drawCircle(start.x, start.y, radius + ring, fill(ShareCardColors.WHITE))
-        canvas.drawCircle(start.x, start.y, radius, fill(ShareCardColors.CYAN))
+        canvas.drawCircle(start.x, start.y, radius, fill(lineColor))
     }
 
     private fun pathOf(points: List<PixelPoint>, stroke: Float): Path {
