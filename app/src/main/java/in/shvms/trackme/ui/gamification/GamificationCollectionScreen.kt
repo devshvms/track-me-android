@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -79,6 +81,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 import `in`.shvms.trackme.theme.LocalTrackMeMotion
+import `in`.shvms.trackme.theme.CyanBright
+import `in`.shvms.trackme.TrackMeApp
+import `in`.shvms.trackme.data.remote.FeatureFlag
 
 /**
  * TASK-276: My Progress as a route rather than a dial.
@@ -108,6 +113,9 @@ fun GamificationCollectionScreen(
     onOpenRunWalk: (() -> Unit)? = null,
     onNavigateBack: () -> Unit,
 ) {
+    val manager = (LocalContext.current.applicationContext as? TrackMeApp)?.featureFlagsManager
+    val flags = manager?.flags?.collectAsState()?.value
+    val illustratedTrail = flags?.get(FeatureFlag.RX_PROGRESS_TRAIL) == true
     Scaffold(
         topBar = {
             TopAppBar(
@@ -129,7 +137,7 @@ fun GamificationCollectionScreen(
             if (landscape) {
                 Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
-                        TrailPanel(snapshot, achievements, strings, imperial, Modifier.fillMaxHeight()) {
+                        TrailPanel(snapshot, achievements, strings, imperial, illustratedTrail, Modifier.fillMaxHeight()) {
                             selectedLevel = it
                         }
                     }
@@ -173,7 +181,7 @@ fun GamificationCollectionScreen(
                         Modifier.fillMaxWidth().weight(1f)
                     }
                     Box(trailModifier, Alignment.Center) {
-                        TrailPanel(snapshot, achievements, strings, imperial, Modifier.fillMaxSize()) {
+                        TrailPanel(snapshot, achievements, strings, imperial, illustratedTrail, Modifier.fillMaxSize()) {
                             selectedLevel = it
                         }
                     }
@@ -212,6 +220,7 @@ private fun TrailPanel(
     achievements: List<GamificationLedger.LevelAchievement>,
     strings: AppStrings,
     imperial: Boolean,
+    illustratedTrail: Boolean,
     modifier: Modifier = Modifier,
     onSelectionChanged: (Int) -> Unit = {},
 ) {
@@ -252,8 +261,9 @@ private fun TrailPanel(
         val boardW = GamificationTrail.WIDTH * scale
         val boardH = GamificationTrail.HEIGHT * scale
         val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
-        val accent = GamificationPalette.accent(GamificationTrail.levelIndexOf(snapshot), darkTheme)
-        val ahead = MaterialTheme.colorScheme.outlineVariant
+        val currentLevel = GamificationTrail.levelIndexOf(snapshot)
+        val accent = if (illustratedTrail) CyanBright else GamificationPalette.accent(currentLevel, darkTheme)
+        val ahead = if (illustratedTrail) Color(0xFF94A3B8) else MaterialTheme.colorScheme.outlineVariant
         val surface = MaterialTheme.colorScheme.surface
 
         Box(
@@ -268,6 +278,9 @@ private fun TrailPanel(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 ) { selected = -1 }
         ) {
+            if (illustratedTrail) {
+                GamificationLandscape(currentLevel, selected, darkTheme, Modifier.fillMaxSize())
+            }
             // Touch-aware bloom: a wash of the tapped level's colour spreading from the point that
             // was touched, then gone. One response, finite, no idle loop.
             //
@@ -276,7 +289,7 @@ private fun TrailPanel(
             // the first version read as a dim flash that never left rather than a wash that passes.
             val bloom = remember { Animatable(0f) }
             LaunchedEffect(selected) {
-                if (selected >= 0) {
+                if (selected >= 0 && !illustratedTrail) {
                     bloom.snapTo(0f)
                     bloom.animateTo(1f, tween(BLOOM_MILLIS, easing = BloomEasing))
                 } else {
@@ -331,9 +344,10 @@ private fun TrailPanel(
                     // TASK-276 / LEVEL-THEME-01: one accent today. The gradient through the palettes
                     // a rider has passed lands with the level palette, which is still with
                     // Product/CX -- shipping an invented ladder here would pre-empt that decision.
-                    if (drawn > 0f) {
+                    val progress = if (illustratedTrail) markerFraction else drawn
+                    if (progress > 0f) {
                         drawPath(
-                            path = trailPath(drawn),
+                            path = trailPath(progress),
                             color = accent,
                             style = Stroke(width = 5f, cap = StrokeCap.Round),
                         )
