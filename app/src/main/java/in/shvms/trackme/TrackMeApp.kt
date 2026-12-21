@@ -1,5 +1,6 @@
 package `in`.shvms.trackme
 
+import `in`.shvms.trackme.data.local.joinMembership
 import android.app.Application
 import android.os.StrictMode
 import androidx.room.Room
@@ -266,6 +267,7 @@ class TrackMeApp : Application() {
 
         homeDashboardRepository = `in`.shvms.trackme.data.local.HomeDashboardRepository(
             dashboardDao = database.homeDashboardDao(),
+            membership = database.joinMembership(featureFlagsManager),
             rideDao = database.rideDao(),
             preferencesManager = preferencesManager,
         )
@@ -298,7 +300,7 @@ class TrackMeApp : Application() {
             errorLogger.setUserId(user?.uid)
         }.launchIn(applicationScope)
 
-        firestoreSyncManager = FirestoreSyncManager(database.rideDao(), authManager, errorLogger, preferencesManager)
+        firestoreSyncManager = FirestoreSyncManager(database.rideDao(), authManager, errorLogger, preferencesManager, database, featureFlagsManager)
         achievementSync = `in`.shvms.trackme.domain.achievements.AchievementSync(
             recorder = `in`.shvms.trackme.domain.achievements.AchievementRecorder(
                 `in`.shvms.trackme.data.local.RoomAchievementStore(database.rideDao())

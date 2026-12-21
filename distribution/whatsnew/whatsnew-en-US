@@ -1,4 +1,5 @@
 TrackMe 1.9.6
-• Fixed a background crash when Live Share ended while a ride was running or stopping.
-• Hardened ride saving on manual and automatic stop so trips persist before Live Share closes and any save error is surfaced honestly while still ending the share link.
-• Deduplicated concurrent Live Share stop requests and ensured expired links notify viewers cleanly.
+• Zoom in on a saved trip and scrub the chart to find the same moment on the map.
+• See where you paused and how long each stop lasted.
+• Choose a light or dark map when comparing trips, even with the stats panel hidden.
+• Fixed a crash that could interrupt recording when Live Share ended.

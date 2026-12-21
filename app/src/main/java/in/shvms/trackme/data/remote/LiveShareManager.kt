@@ -201,6 +201,7 @@ class LiveShareManager internal constructor(
         powerSaveMode: Boolean = false,
         isPaused: Boolean = false,
         pauseReason: String? = null,
+        sampledAtMs: Long? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val currentState = _state.value
         val activeSessionId = currentState.sessionId
@@ -228,6 +229,7 @@ class LiveShareManager internal constructor(
                 effectivePowerSave = effectivePowerSave,
                 isPaused = isPaused,
                 pauseReason = pauseReason,
+                sampledAtMs = sampledAtMs,
             ).toString()
 
             val endpoint = String.format(AppConfig.LIVE_SHARE_LOCATION_ENDPOINT_TEMPLATE, activeSessionId)
@@ -452,6 +454,7 @@ class LiveShareManager internal constructor(
             isPaused: Boolean = false,
             pauseReason: String? = null,
             timestampIso: String = DateTimeFormatter.ISO_INSTANT.format(Instant.now()),
+            sampledAtMs: Long? = null,
         ): JSONObject {
             val sanitizedSpeed = if (isPaused) 0f else speed
             val sanitizedHeading = if (isPaused) null else heading
@@ -474,6 +477,7 @@ class LiveShareManager internal constructor(
                 put("isPaused", isPaused)
                 if (normalizedReason != null) put("pauseReason", normalizedReason)
                 put("timestamp", timestampIso)
+                if (!isPaused && sampledAtMs != null && sampledAtMs > 0) put("sampledAtMs", sampledAtMs)
             }
         }
 

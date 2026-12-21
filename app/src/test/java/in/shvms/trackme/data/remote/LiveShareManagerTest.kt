@@ -229,8 +229,10 @@ class LiveShareManagerTest {
             effectivePowerSave = false,
             isPaused = true,
             pauseReason = "AUTO",
+            sampledAtMs = 1700000000000L,
             timestampIso = "2026-11-15T04:00:00Z",
         )
+        assertEquals(false, pausedPayload.has("sampledAtMs"))
         assertEquals(true, pausedPayload.getBoolean("isPaused"))
         assertEquals("auto", pausedPayload.getString("pauseReason"))
         assertEquals(0.0, pausedPayload.getDouble("speed"), 0.0001)
@@ -246,8 +248,10 @@ class LiveShareManagerTest {
             effectivePowerSave = false,
             isPaused = false,
             pauseReason = "manual",
+            sampledAtMs = 1700000000000L,
             timestampIso = "2026-11-15T04:00:10Z",
         )
+        assertEquals(1700000000000L, activePayload.getLong("sampledAtMs"))
         assertEquals(false, activePayload.getBoolean("isPaused"))
         assertEquals(false, activePayload.has("pauseReason"))
         assertEquals(true, activePayload.getDouble("speed") > 0)
