@@ -674,6 +674,16 @@ class TrackingService : Service() {
             configuredIntervalMs = configuredIntervalMs,
             isPowerSaveOrLowBattery = effectivePowerSave,
         )
+        // TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
+        // period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
+        // cadence above, and the switch off is exactly the shipped behaviour.
+        val presenceIdle = LivePresence.isIdle(
+            enabled = (application as? TrackMeApp)?.featureFlagsManager
+                ?.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_IDLE_CADENCE) == true,
+            track = liveShareManager.presenceTrack(liveShareState.sessionId),
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+        )
+        val pushIntervalMs = LivePresence.intervalMs(hibernation.effectiveIntervalMs, presenceIdle)
         if (liveShareState.isZeroViewerHibernating != hibernation.isHibernating ||
             liveShareState.zeroViewersSinceEpochMs != hibernation.zeroViewersSinceEpochMs
         ) {
@@ -692,7 +702,8 @@ class TrackingService : Service() {
                     sessionId = activeId,
                     isHibernating = true,
                     idleSeconds = hibernation.idleDurationMs / 1000L,
-                    intervalSeconds = hibernation.effectiveIntervalMs / 1000L,
+                    // TASK-426: the interval uploads actually use, idle minute included.
+                    intervalSeconds = pushIntervalMs / 1000L,
                 )
             }
         } else if (!hibernation.isHibernating && lastReportedZeroViewerHibernating == true) {
@@ -702,20 +713,10 @@ class TrackingService : Service() {
                     sessionId = activeId,
                     isHibernating = false,
                     idleSeconds = 0L,
-                    intervalSeconds = hibernation.effectiveIntervalMs / 1000L,
+                    intervalSeconds = pushIntervalMs / 1000L,
                 )
             }
         }
-        // TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
-        // period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
-        // cadence above, and the switch off is exactly the shipped behaviour.
-        val presenceIdle = LivePresence.isIdle(
-            enabled = (application as? TrackMeApp)?.featureFlagsManager
-                ?.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_IDLE_CADENCE) == true,
-            track = liveShareManager.presenceTrack(liveShareState.sessionId),
-            nowElapsedMs = SystemClock.elapsedRealtime(),
-        )
-        val pushIntervalMs = LivePresence.intervalMs(hibernation.effectiveIntervalMs, presenceIdle)
         val maxPushDelayMs = maxOf(
             15_000L,
             pushIntervalMs + if (hibernation.isHibernating || presenceIdle) 15_000L else 0L
