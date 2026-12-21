@@ -96,4 +96,48 @@ class Task393PlayLocationComplianceTest {
         assertTrue(QuickStartRequest.shouldStart(req, nowMillis = 2_000L, isTrackingIdle = true))
         assertFalse(QuickStartRequest.shouldStart(req, nowMillis = 2_000L, isTrackingIdle = false))
     }
+
+    @Test
+    fun `ready for next trip body opens Home and only the Start button starts a ride`() {
+        val context = RuntimeEnvironment.getApplication()
+        val intents = `in`.shvms.trackme.service.TrackingService.readyForNextTripIntents(context)
+        // Body: plain open of the app, carrying nothing QuickStartRequest would act on.
+        assertEquals(null, intents.open.action)
+        assertEquals(null, QuickStartRequest.parse(
+            action = intents.open.action,
+            personaName = intents.open.getStringExtra(QuickStartRequest.EXTRA_PERSONA),
+            sourceName = intents.open.getStringExtra(QuickStartRequest.EXTRA_SOURCE),
+            nowMillis = 1_000L,
+        ))
+        // Start button: the quick-start request, as before.
+        val start = QuickStartRequest.parse(
+            action = intents.start.action,
+            personaName = intents.start.getStringExtra(QuickStartRequest.EXTRA_PERSONA),
+            sourceName = intents.start.getStringExtra(QuickStartRequest.EXTRA_SOURCE),
+            nowMillis = 1_000L,
+        )
+        assertNotNull(start)
+        assertEquals(RidePersona.AUTO, start!!.persona)
+        // Distinct PendingIntents: different request codes, and the intents differ by action.
+        assertFalse(intents.open.filterEquals(intents.start))
+        assertTrue(
+            `in`.shvms.trackme.service.TrackingService.READY_FOR_NEXT_TRIP_OPEN_REQUEST_CODE !=
+                `in`.shvms.trackme.service.TrackingService.READY_FOR_NEXT_TRIP_NOTIFICATION_ID,
+        )
+    }
+
+    @Test
+    fun `hands-free copy no longer promises auto-start, in all 7 locales`() {
+        val en = getAppStrings("en")
+        assertEquals(
+            "Ends your ride automatically when you stop indoors. Start the next one with one tap from the notification.",
+            en.autoTripChainingSubtitle,
+        )
+        assertEquals("Auto-stop trips indoors · one tap to start the next", en.handsFreeTipSubtitle)
+        for (lang in listOf("es", "fr", "de", "hi", "ja", "zh")) {
+            val s = getAppStrings(lang)
+            assertTrue("$lang autoTripChainingSubtitle not translated", s.autoTripChainingSubtitle != en.autoTripChainingSubtitle)
+            assertTrue("$lang handsFreeTipSubtitle not translated", s.handsFreeTipSubtitle != en.handsFreeTipSubtitle)
+        }
+    }
 }
