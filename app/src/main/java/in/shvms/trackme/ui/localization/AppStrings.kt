@@ -164,6 +164,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val hudLiveSharingPill: String = s("hudLiveSharingPill", "Live sharing")
     val hudPowerSavingPill: String = s("hudPowerSavingPill", "Power saving")
     val hudPowerSavingA11y: String = s("hudPowerSavingA11y", "Power saving mode active: broadcast interval spaced out")
+    val hudIdleMinutePill: String = s("hudIdleMinutePill", "Eco · 1 min")
     val hudHibernatingPill: String = s("hudHibernatingPill", "Eco · 30s")
     val hudOfflineShieldPill: String = s("hudOfflineShieldPill", "Offline shield active")
     val hudTouchLockPill: String = s("hudTouchLockPill", "Lock")
@@ -653,25 +654,25 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val intelligentAutoPauseTitle: String = s("intelligentAutoPauseTitle", "Intelligent Auto-Pause")
     val intelligentAutoPauseDescription: String = s("intelligentAutoPauseDescription", "Dynamically pauses moving time based on the activity speed profile.")
     val autoTripChainingTitle: String = s("autoTripChainingTitle", "Continuous Trip Tracking")
-    val autoTripChainingSubtitle: String = s("autoTripChainingSubtitle", "Automatically completes your ride when stopped indoors, and auto-starts the next ride when moving again.")
+    val autoTripChainingSubtitle: String = s("autoTripChainingSubtitle", "Ends your ride automatically when you stop indoors. Start the next one with one tap from the notification.")
     val autoEndDwellMinutesTitle: String = s("autoEndDwellMinutesTitle", "Auto-End Inactivity Window")
     val autoEndDwellMinutesSubtitle: String = s("autoEndDwellMinutesSubtitle", "Duration of dwelling indoors before automatically ending the ride (%1\$d minutes).")
     val autoEndCropDwellTitle: String = s("autoEndCropDwellTitle", "Trim Indoor Dwell Points")
     val autoEndCropDwellSubtitle: String = s("autoEndCropDwellSubtitle", "Prunes trailing GPS points recorded while stationary indoors so distance and pace stay accurate.")
     val notifAutoTripSavedTitle: String = s("notifAutoTripSavedTitle", "Ride Automatically Completed")
     val notifAutoTripSavedBody: String = s("notifAutoTripSavedBody", "Your %1\$s ride of %2\$s has been saved to History.")
-    val notifAutoTripStartedTitle: String = s("notifAutoTripStartedTitle", "New Ride Automatically Started")
+    val notifAutoTripStartedTitle: String = s("notifAutoTripStartedTitle", "Ride started")
     val standbyBannerTitle: String = s("standbyBannerTitle", "Auto-trip standby active")
-    val standbyBannerSubtitle: String = s("standbyBannerSubtitle", "Waiting for your next ride to auto-start (stops automatically after 2 hours).")
+    val standbyBannerSubtitle: String = s("standbyBannerSubtitle", "Ready for your next ride. Tap Start in the notification when you head out (stops after 2 hours).")
     val stopStandby: String = s("stopStandby", "Stop standby")
-    val discardRideHandsFreeMessage: String = s("discardRideHandsFreeMessage", "No movement detected (<50m). Testing indoors? Discard this test and turn on Hands-Free Auto-Start so TrackMe records automatically when you head out.")
-    val discardAndAutoStartNextTrip: String = s("discardAndAutoStartNextTrip", "Discard & Auto-Start Next Trip")
+    val discardRideHandsFreeMessage: String = s("discardRideHandsFreeMessage", "No movement detected (<50 m). Testing indoors? Discard this test. With hands-free on, TrackMe ends rides by itself and your next one starts with one tap.")
+    val discardAndAutoStartNextTrip: String = s("discardAndAutoStartNextTrip", "Discard & get ready for next trip")
     val justDiscard: String = s("justDiscard", "Just Discard")
     val handsFreeTipTitle: String = s("handsFreeTipTitle", "Hands-free mode")
-    val handsFreeTipSubtitle: String = s("handsFreeTipSubtitle", "Auto-stop trips indoors & auto-start when you head out")
+    val handsFreeTipSubtitle: String = s("handsFreeTipSubtitle", "Auto-stop trips indoors · one tap to start the next")
     val handsFreeTipEnable: String = s("handsFreeTipEnable", "Enable")
     val dismissHandsFreeTip: String = s("dismissHandsFreeTip", "Dismiss hands-free tip")
-    val postRideHandsFreeChip: String = s("postRideHandsFreeChip", "Auto-start & auto-stop future trips hands-free")
+    val postRideHandsFreeChip: String = s("postRideHandsFreeChip", "Auto-stop rides · one-tap start next time")
     val handsFreeEnabledConfirmation: String = s("handsFreeEnabledConfirmation", "Hands-free enabled")
     val liveLocationUpdatesTitle: String = s("liveLocationUpdatesTitle", "Live location updates")
     val liveShareSliderLessBattery: String = s("liveShareSliderLessBattery", "Less battery use")
@@ -687,6 +688,28 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveSharePrivacySummary: String = s("liveSharePrivacySummary", "Anyone with the link can view your live location. Opening this page shares nothing.")
     val notifStandbyTitle: String = s("notifStandbyTitle", "TrackMe Auto-Trip Standby")
     val notifStandbyBody: String = s("notifStandbyBody", "Waiting for your next ride. Tap Stop standby to disable background GPS.")
+    // TASK-393: Play 27 Jan 2027 compliance — plain ready notification, one-time note, precise-location prompt.
+    val notifReadyForNextTripTitle: String = s("notifReadyForNextTripTitle", "Ready for next trip")
+    val notifReadyForNextTripBody: String = s("notifReadyForNextTripBody", "Tap Start to record your next trip. No location is used while waiting.")
+    val notifReadyForNextTripStartAction: String = s("notifReadyForNextTripStartAction", "Start")
+    val standbyOneTapNotice: String = s("standbyOneTapNotice", "Hands-free start now needs one tap: Android rule change")
+    val preciseLocationNeededTitle: String = s("preciseLocationNeededTitle", "Precise location needed")
+    val preciseLocationNeededBody: String = s("preciseLocationNeededBody", "Routes, distance and Live Share need precise location. TrackMe can't record with approximate location only.")
+    val allowPreciseLocation: String = s("allowPreciseLocation", "Allow precise")
+    // TASK-421: the rider's own condition note on a share card, so it reads as an observation, not a measurement.
+    val shareCardConditionNote: String = s("shareCardConditionNote", "%1\$s (your note)")
+    val shareStudioTab: String = s("shareStudioTab", "Share Studio")
+    val shareCardPostcard: String = s("shareCardPostcard", "Route postcard")
+    val shareCardReceipt: String = s("shareCardReceipt", "Training receipt")
+    val shareCardStickers: String = s("shareCardStickers", "Photo stickers")
+    val shareCardShowRoute: String = s("shareCardShowRoute", "Show route")
+    val shareCardChoosePhoto: String = s("shareCardChoosePhoto", "Choose photo")
+    val shareCardResetPositions: String = s("shareCardResetPositions", "Reset positions")
+    val shareCardEditDetails: String = s("shareCardEditDetails", "Edit details")
+    val shareCardShowDate: String = s("shareCardShowDate", "Show date")
+    val shareCardShowBadge: String = s("shareCardShowBadge", "Show badge")
+    val shareCardRenderFailed: String = s("shareCardRenderFailed", "Couldn't create the image. Try again.")
+    val imageSaved: String = s("imageSaved", "Image saved")
     val debugModeEnabledMessage: String = s("debugModeEnabledMessage", "Debug mode is enabled")
     // Help & Feedback
     val helpFeedbackTitle: String = s("helpFeedbackTitle", "Help & Feedback")
@@ -731,6 +754,18 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val helpDiagnosticNotificationPermission: String = s("helpDiagnosticNotificationPermission", "Notification permission")
     val helpDiagnosticBatteryOptimization: String = s("helpDiagnosticBatteryOptimization", "Battery optimization")
     val helpDiagnosticSignedIn: String = s("helpDiagnosticSignedIn", "Signed in")
+    val showAutoPauses: String = s("showAutoPauses", "Show auto-pauses")
+    val autoPauseLabel: String = s("autoPauseLabel", "Auto-pause")
+    val manualPauseLabel: String = s("manualPauseLabel", "Manual stop")
+    val unknownPauseLabel: String = s("unknownPauseLabel", "Pause")
+    val fullRide: String = s("fullRide", "Full ride")
+    val expandChart: String = s("expandChart", "Expand chart")
+    val expandMap: String = s("expandMap", "Expand map")
+    val zoomInLabel: String = s("zoomInLabel", "Zoom in")
+    val zoomOutLabel: String = s("zoomOutLabel", "Zoom out")
+    val movingTimeAxis: String = s("movingTimeAxis", "Moving time")
+    val elapsedTimeLabel: String = s("elapsedTimeLabel", "Elapsed")
+    val routePassesTitle: String = s("routePassesTitle", "Select pass")
     val guest: String = s("guest", "Guest")
     val rideHistoryLocalOnly: String = s("rideHistoryLocalOnly", "Ride history is saved locally only.")
     val signInWithGoogle: String = s("signInWithGoogle", "Sign in with Google")
@@ -871,9 +906,23 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val awardHeadlineFirst: String = s("awardHeadlineFirst", "First ride")
     val awardHeadlineMilestone: String = s("awardHeadlineMilestone", "%1\$d rides")
     val awardPreviousBest: String = s("awardPreviousBest", "Previous best %1\$s")
+    val achievementFirst10k: String = s("achievementFirst10k", "First 10 km")
+    val achievementFirst5k: String = s("achievementFirst5k", "First 5 km")
+    val achievementFastest5k: String = s("achievementFastest5k", "Fastest 5 km")
+    val achievementFastest1k: String = s("achievementFastest1k", "Fastest 1 km")
+    val achievementLongestDistance: String = s("achievementLongestDistance", "Longest distance")
+    val achievementLongestRun: String = s("achievementLongestRun", "Longest run")
+    val achievementLongestWalk: String = s("achievementLongestWalk", "Longest walk")
+    val achievementLongestMovingTime: String = s("achievementLongestMovingTime", "Longest moving time")
+    val achievementEarnedOnRun: String = s("achievementEarnedOnRun", "Earned on this run")
+    val achievementEarnedOnWalk: String = s("achievementEarnedOnWalk", "Earned on this walk")
+    val achievementCurrentRecord: String = s("achievementCurrentRecord", "Current record")
+    val achievementEarnedOn: String = s("achievementEarnedOn", "Earned %1\$s")
+    val achievementMore: String = s("achievementMore", "%1\$d more")
     val retry: String = s("retry", "Retry")
     val exportRetryMessage: String = s("exportRetryMessage", "Map capture failed. Check that the preview is ready, then retry.")
     val notEnoughGpsDataForExport: String = s("notEnoughGpsDataForExport", "Not enough GPS data to create a share image.")
+    val routeHiddenTooShortToTrim: String = s("routeHiddenTooShortToTrim", "Route hidden: too short to trim")
     val mapStyle: String = s("mapStyle", "Map Style:")
     val routeColor: String = s("routeColor", "Route Color:")
     val statsOverlay: String = s("statsOverlay", "Stats Overlay:")
@@ -924,6 +973,8 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val rideDiscardedNoGps: String =
         s("rideDiscardedNoGps", "Ride discarded — no GPS data was recorded.")
     val rideDiscarded: String = s("rideDiscarded", "Ride discarded.")
+    val rideSaveFailed: String =
+        s("rideSaveFailed", "Could not finish saving this ride. Your recorded points were kept locally.")
     val saveAnyway: String = s("saveAnyway", "Save anyway")
     val selectExpirationMode: String = s("selectExpirationMode", "Select expiration mode:")
     val autoStopWhenRideEnds: String = s("autoStopWhenRideEnds", "Stops when tracking finishes")
@@ -1588,6 +1639,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "Descartar",
             "rideDiscardedNoGps" to "Recorrido descartado: no se registraron datos de GPS.",
             "rideDiscarded" to "Recorrido descartado.",
+            "rideSaveFailed" to "No se pudo terminar de guardar este recorrido. Tus puntos registrados se conservaron localmente.",
             "saveAnyway" to "Guardar de todos modos",
             "liveShareAuthExpired" to "Tu sesión ha caducado. Vuelve a iniciar sesión para compartir tu ubicación.",
             "liveShareRateLimitShort" to "Se han creado demasiados enlaces en vivo recientemente. Espera unos minutos y vuelve a intentarlo.",
@@ -1604,6 +1656,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "Compartiendo en vivo",
             "hudPowerSavingPill" to "Ahorro de batería",
             "hudPowerSavingA11y" to "Modo de ahorro de batería activo: intervalo de transmisión espaciado",
+            "hudIdleMinutePill" to "Ahorro · 1 min",
             "hudHibernatingPill" to "Eco · 30 s",
             "hudOfflineShieldPill" to "Escudo sin conexión activo",
             "hudTouchLockPill" to "Bloquear",
@@ -1774,9 +1827,23 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "awardHeadlineFirst" to "Primer viaje",
             "awardHeadlineMilestone" to "%1\$d viajes",
             "awardPreviousBest" to "Mejor anterior: %1\$s",
+            "achievementFirst10k" to "Primeros 10 km",
+            "achievementFirst5k" to "Primeros 5 km",
+            "achievementFastest5k" to "5 km más rápidos",
+            "achievementFastest1k" to "1 km más rápido",
+            "achievementLongestDistance" to "Mayor distancia",
+            "achievementLongestRun" to "Carrera más larga",
+            "achievementLongestWalk" to "Caminata más larga",
+            "achievementLongestMovingTime" to "Mayor tiempo en movimiento",
+            "achievementEarnedOnRun" to "Logrado en esta carrera",
+            "achievementEarnedOnWalk" to "Logrado en esta caminata",
+            "achievementCurrentRecord" to "Récord actual",
+            "achievementEarnedOn" to "Logrado el %1\$s",
+            "achievementMore" to "%1\$d más",
             "retry" to "Reintentar",
             "exportRetryMessage" to "No se pudo capturar el mapa. Comprueba la vista previa y reintenta.",
             "notEnoughGpsDataForExport" to "No hay suficientes datos GPS para crear una imagen para compartir.",
+            "routeHiddenTooShortToTrim" to "Ruta oculta: demasiado corta para recortar",
             "totalDistance" to "Distancia Total",
             "elevationGain" to "Ganancia de Altitud",
             "signOut" to "Cerrar Sesión",
@@ -1923,6 +1990,26 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "Permiso de ubicación necesario",
             "locationPermissionDesc" to "TrackMe necesita acceso a la ubicación para registrar tus viajes. Concede el permiso para usar la aplicación.",
             "grantPermission" to "Conceder permiso",
+            "notifReadyForNextTripTitle" to "Listo para el próximo viaje",
+            "notifReadyForNextTripBody" to "Toca Iniciar para grabar tu próximo viaje. No se usa la ubicación mientras esperas.",
+            "notifReadyForNextTripStartAction" to "Iniciar",
+            "standbyOneTapNotice" to "El inicio manos libres ahora requiere un toque: cambio en las reglas de Android",
+            "preciseLocationNeededTitle" to "Se necesita ubicación precisa",
+            "preciseLocationNeededBody" to "Las rutas, la distancia y Compartir en vivo necesitan ubicación precisa. No se puede grabar solo con ubicación aproximada.",
+            "allowPreciseLocation" to "Permitir precisa",
+            "shareCardConditionNote" to "%1\$s (tu nota)",
+            "shareStudioTab" to "Estudio de tarjetas",
+            "shareCardPostcard" to "Postal del recorrido",
+            "shareCardReceipt" to "Ficha de entrenamiento",
+            "shareCardStickers" to "Pegatinas para fotos",
+            "shareCardShowRoute" to "Mostrar recorrido",
+            "shareCardChoosePhoto" to "Elegir foto",
+            "shareCardResetPositions" to "Restablecer posiciones",
+            "shareCardEditDetails" to "Editar detalles",
+            "shareCardShowDate" to "Mostrar fecha",
+            "shareCardShowBadge" to "Mostrar insignia",
+            "shareCardRenderFailed" to "No se pudo crear la imagen. Inténtalo de nuevo.",
+            "imageSaved" to "Imagen guardada",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satélite",
             "mapTerrain" to "Terreno",
@@ -1954,25 +2041,25 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "Pausa automática inteligente",
             "intelligentAutoPauseDescription" to "Pausa dinámicamente el tiempo en movimiento según el perfil de velocidad de la actividad.",
             "autoTripChainingTitle" to "Seguimiento Continuo de Viajes",
-            "autoTripChainingSubtitle" to "Completa automáticamente la ruta al detenerte en interiores e inicia la siguiente cuando te mueves.",
+            "autoTripChainingSubtitle" to "Termina tu ruta automáticamente al detenerte en interiores. Inicia la siguiente con un toque desde la notificación.",
             "autoEndDwellMinutesTitle" to "Tiempo de Espera para Finalización Automática",
             "autoEndDwellMinutesSubtitle" to "Duración de estancia en interiores antes de finalizar la ruta automáticamente (%1\$d minutos).",
             "autoEndCropDwellTitle" to "Recortar Puntos de Estancia en Interiores",
             "autoEndCropDwellSubtitle" to "Elimina los puntos de GPS registrados durante la parada en interiores para mantener la precisión de la distancia y el ritmo.",
             "notifAutoTripSavedTitle" to "Ruta Completada Automáticamente",
             "notifAutoTripSavedBody" to "Tu ruta en %1\$s de %2\$s se ha guardado en el Historial.",
-            "notifAutoTripStartedTitle" to "Nueva Ruta Iniciada Automáticamente",
+            "notifAutoTripStartedTitle" to "Ruta iniciada",
             "standbyBannerTitle" to "Modo de espera automático activo",
-            "standbyBannerSubtitle" to "Esperando tu próxima ruta para iniciar automáticamente (se detiene tras 2 horas).",
+            "standbyBannerSubtitle" to "Listo para tu próxima ruta. Toca Iniciar en la notificación cuando salgas (se detiene tras 2 horas).",
             "stopStandby" to "Detener espera",
-            "discardRideHandsFreeMessage" to "No se detectó movimiento (<50 m). ¿Probando en interiores? Descarta esta prueba y activa el inicio automático manos libres para que TrackMe grabe al salir.",
-            "discardAndAutoStartNextTrip" to "Descartar y auto-iniciar",
+            "discardRideHandsFreeMessage" to "No se detectó movimiento (<50 m). ¿Probando en interiores? Descarta esta prueba. Con manos libres activado, TrackMe termina las rutas por sí solo y la siguiente empieza con un toque.",
+            "discardAndAutoStartNextTrip" to "Descartar y preparar el próximo viaje",
             "justDiscard" to "Solo descartar",
             "handsFreeTipTitle" to "Modo manos libres",
-            "handsFreeTipSubtitle" to "Detiene viajes en interiores y los inicia automáticamente al salir",
+            "handsFreeTipSubtitle" to "Fin automático en interiores · un toque para iniciar la siguiente",
             "handsFreeTipEnable" to "Activar",
             "dismissHandsFreeTip" to "Descartar aviso de manos libres",
-            "postRideHandsFreeChip" to "Iniciar y detener futuros viajes en manos libres",
+            "postRideHandsFreeChip" to "Fin automático · inicio con un toque la próxima vez",
             "handsFreeEnabledConfirmation" to "Manos libres activado",
             "liveLocationUpdatesTitle" to "Actualizaciones en vivo",
             "liveShareSliderLessBattery" to "Menos batería",
@@ -2028,6 +2115,18 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "Permiso de notificaciones",
             "helpDiagnosticBatteryOptimization" to "Optimización de batería",
             "helpDiagnosticSignedIn" to "Sesión iniciada",
+            "showAutoPauses" to "Mostrar autopausas",
+            "autoPauseLabel" to "Autopausa",
+            "manualPauseLabel" to "Parada manual",
+            "unknownPauseLabel" to "Pausa",
+            "fullRide" to "Recorrido completo",
+            "expandChart" to "Ampliar gráfico",
+            "expandMap" to "Ampliar mapa",
+            "zoomInLabel" to "Acercar",
+            "zoomOutLabel" to "Alejar",
+            "movingTimeAxis" to "Tiempo en movimiento",
+            "elapsedTimeLabel" to "Transcurrido",
+            "routePassesTitle" to "Seleccionar paso",
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
@@ -2480,6 +2579,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "Supprimer",
             "rideDiscardedNoGps" to "Trajet supprimé : aucune donnée GPS enregistrée.",
             "rideDiscarded" to "Trajet supprimé.",
+            "rideSaveFailed" to "Impossible de terminer l'enregistrement de ce trajet. Vos points enregistrés ont été conservés localement.",
             "saveAnyway" to "Enregistrer quand même",
             "liveShareAuthExpired" to "Votre session a expiré. Reconnectez-vous pour partager votre position.",
             "liveShareRateLimitShort" to "Trop de liens de partage en direct créés récemment. Patientez quelques minutes et réessayez.",
@@ -2496,6 +2596,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "Partage en direct",
             "hudPowerSavingPill" to "Économie d'énergie",
             "hudPowerSavingA11y" to "Mode économie d'énergie actif : intervalle de diffusion espacé",
+            "hudIdleMinutePill" to "Éco · 1 min",
             "hudHibernatingPill" to "Éco · 30 s",
             "hudOfflineShieldPill" to "Bouclier hors ligne actif",
             "hudTouchLockPill" to "Verrouiller",
@@ -2666,9 +2767,23 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "awardHeadlineFirst" to "Premier trajet",
             "awardHeadlineMilestone" to "%1\$d trajets",
             "awardPreviousBest" to "Meilleur précédent : %1\$s",
+            "achievementFirst10k" to "Premiers 10 km",
+            "achievementFirst5k" to "Premiers 5 km",
+            "achievementFastest5k" to "5 km les plus rapides",
+            "achievementFastest1k" to "1 km le plus rapide",
+            "achievementLongestDistance" to "Plus longue distance",
+            "achievementLongestRun" to "Plus longue course",
+            "achievementLongestWalk" to "Plus longue marche",
+            "achievementLongestMovingTime" to "Plus long temps en mouvement",
+            "achievementEarnedOnRun" to "Obtenu lors de cette course",
+            "achievementEarnedOnWalk" to "Obtenu lors de cette marche",
+            "achievementCurrentRecord" to "Record actuel",
+            "achievementEarnedOn" to "Obtenu le %1\$s",
+            "achievementMore" to "%1\$d de plus",
             "retry" to "Réessayer",
             "exportRetryMessage" to "La capture de la carte a échoué. Vérifiez l’aperçu, puis réessayez.",
             "notEnoughGpsDataForExport" to "Pas assez de données GPS pour créer une image à partager.",
+            "routeHiddenTooShortToTrim" to "Parcours masqué : trop court pour être rogné",
             "totalDistance" to "Distance Totale",
             "elevationGain" to "Gain d'altitude",
             "signOut" to "Se déconnecter",
@@ -2815,6 +2930,26 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "Autorisation de localisation requise",
             "locationPermissionDesc" to "TrackMe a besoin d'accéder à votre position pour enregistrer vos trajets. Accordez l'autorisation pour utiliser l'application.",
             "grantPermission" to "Accorder l'autorisation",
+            "notifReadyForNextTripTitle" to "Prêt pour le prochain trajet",
+            "notifReadyForNextTripBody" to "Appuyez sur Démarrer pour enregistrer votre prochain trajet. Aucune localisation n'est utilisée en attente.",
+            "notifReadyForNextTripStartAction" to "Démarrer",
+            "standbyOneTapNotice" to "Le démarrage mains libres nécessite désormais un geste : changement de règle Android",
+            "preciseLocationNeededTitle" to "Localisation précise requise",
+            "preciseLocationNeededBody" to "Les itinéraires, la distance et le Partage en direct nécessitent la localisation précise. L'enregistrement est impossible en mode approximatif.",
+            "allowPreciseLocation" to "Autoriser précise",
+            "shareCardConditionNote" to "%1\$s (votre note)",
+            "shareStudioTab" to "Studio de cartes",
+            "shareCardPostcard" to "Carte postale du trajet",
+            "shareCardReceipt" to "Reçu d’entraînement",
+            "shareCardStickers" to "Autocollants photo",
+            "shareCardShowRoute" to "Afficher le trajet",
+            "shareCardChoosePhoto" to "Choisir une photo",
+            "shareCardResetPositions" to "Réinitialiser les positions",
+            "shareCardEditDetails" to "Modifier les détails",
+            "shareCardShowDate" to "Afficher la date",
+            "shareCardShowBadge" to "Afficher le badge",
+            "shareCardRenderFailed" to "Impossible de créer l'image. Réessayez.",
+            "imageSaved" to "Image enregistrée",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satellite",
             "mapTerrain" to "Terrain",
@@ -2846,25 +2981,25 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "Pause automatique intelligente",
             "intelligentAutoPauseDescription" to "Met dynamiquement en pause le temps de déplacement selon le profil de vitesse de l’activité.",
             "autoTripChainingTitle" to "Suivi Continu des Trajets",
-            "autoTripChainingSubtitle" to "Termine automatiquement le trajet à l'arrêt en intérieur et démarre le suivant dès que vous repartez.",
+            "autoTripChainingSubtitle" to "Termine automatiquement votre trajet à l'arrêt en intérieur. Lancez le suivant d'un seul appui depuis la notification.",
             "autoEndDwellMinutesTitle" to "Délai de Fin Automatique",
             "autoEndDwellMinutesSubtitle" to "Durée d'inactivité en intérieur avant la fin automatique du trajet (%1\$d minutes).",
             "autoEndCropDwellTitle" to "Tronquer les Points d'Arrêt en Intérieur",
             "autoEndCropDwellSubtitle" to "Supprime les points GPS enregistrés à l'arrêt en intérieur pour préserver la précision de la distance et de l'allure.",
             "notifAutoTripSavedTitle" to "Trajet Terminé Automatiquement",
             "notifAutoTripSavedBody" to "Votre trajet en %1\$s de %2\$s a été enregistré dans l'Historique.",
-            "notifAutoTripStartedTitle" to "Nouveau Trajet Démarré Automatiquement",
+            "notifAutoTripStartedTitle" to "Trajet démarré",
             "standbyBannerTitle" to "Veille de trajet automatique active",
-            "standbyBannerSubtitle" to "En attente du prochain trajet à démarrer automatiquement (arrêt automatique après 2 heures).",
+            "standbyBannerSubtitle" to "Prêt pour votre prochain trajet. Appuyez sur Démarrer dans la notification au départ (arrêt après 2 heures).",
             "stopStandby" to "Arrêter la veille",
-            "discardRideHandsFreeMessage" to "Aucun mouvement détecté (<50 m). Test en intérieur ? Supprimez ce test et activez le démarrage auto mains libres pour enregistrer dès que vous sortez.",
-            "discardAndAutoStartNextTrip" to "Supprimer et auto-démarrer",
+            "discardRideHandsFreeMessage" to "Aucun mouvement détecté (<50 m). Test en intérieur ? Supprimez ce test. Avec le mode mains libres, TrackMe termine les trajets tout seul et le suivant démarre d'un seul appui.",
+            "discardAndAutoStartNextTrip" to "Supprimer et préparer le prochain trajet",
             "justDiscard" to "Supprimer seulement",
             "handsFreeTipTitle" to "Mode mains libres",
-            "handsFreeTipSubtitle" to "Arrêt auto en intérieur et démarrage auto dès votre départ",
+            "handsFreeTipSubtitle" to "Arrêt auto en intérieur · un appui pour lancer le suivant",
             "handsFreeTipEnable" to "Activer",
             "dismissHandsFreeTip" to "Fermer l'astuce mains libres",
-            "postRideHandsFreeChip" to "Démarrer et arrêter les prochains trajets en mains libres",
+            "postRideHandsFreeChip" to "Arrêt auto · démarrage en un appui la prochaine fois",
             "handsFreeEnabledConfirmation" to "Mains libres activé",
             "liveLocationUpdatesTitle" to "Mises à jour en direct",
             "liveShareSliderLessBattery" to "Moins de batterie",
@@ -2920,6 +3055,18 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "Autorisation de notifications",
             "helpDiagnosticBatteryOptimization" to "Optimisation de la batterie",
             "helpDiagnosticSignedIn" to "Session ouverte",
+            "showAutoPauses" to "Afficher les pauses auto",
+            "autoPauseLabel" to "Pause auto",
+            "manualPauseLabel" to "Arrêt manuel",
+            "unknownPauseLabel" to "Pause",
+            "fullRide" to "Trajet complet",
+            "expandChart" to "Agrandir le graphique",
+            "expandMap" to "Agrandir la carte",
+            "zoomInLabel" to "Zoom avant",
+            "zoomOutLabel" to "Zoom arrière",
+            "movingTimeAxis" to "Temps en mouvement",
+            "elapsedTimeLabel" to "Écoulé",
+            "routePassesTitle" to "Choisir le passage",
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
@@ -3372,6 +3519,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "Verwerfen",
             "rideDiscardedNoGps" to "Fahrt verworfen – keine GPS-Daten aufgezeichnet.",
             "rideDiscarded" to "Fahrt verworfen.",
+            "rideSaveFailed" to "Diese Fahrt konnte nicht fertig gespeichert werden. Deine aufgezeichneten Punkte wurden lokal behalten.",
             "saveAnyway" to "Trotzdem speichern",
             "liveShareAuthExpired" to "Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an, um Ihren Standort zu teilen.",
             "liveShareRateLimitShort" to "Zu viele Live-Freigabelinks in kurzer Zeit erstellt. Bitte warte ein paar Minuten und versuche es erneut.",
@@ -3388,6 +3536,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "Live-Freigabe",
             "hudPowerSavingPill" to "Energiesparen",
             "hudPowerSavingA11y" to "Energiesparmodus aktiv: Übertragungsintervall verlängert",
+            "hudIdleMinutePill" to "Sparmodus · 1 Min.",
             "hudHibernatingPill" to "Sparmodus · 30 s",
             "hudOfflineShieldPill" to "Offline-Schutz aktiv",
             "hudTouchLockPill" to "Sperren",
@@ -3558,9 +3707,23 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "awardHeadlineFirst" to "Erste Fahrt",
             "awardHeadlineMilestone" to "%1\$d Fahrten",
             "awardPreviousBest" to "Bisherige Bestmarke %1\$s",
+            "achievementFirst10k" to "Erste 10 km",
+            "achievementFirst5k" to "Erste 5 km",
+            "achievementFastest5k" to "Schnellste 5 km",
+            "achievementFastest1k" to "Schnellster 1 km",
+            "achievementLongestDistance" to "Längste Distanz",
+            "achievementLongestRun" to "Längster Lauf",
+            "achievementLongestWalk" to "Längster Spaziergang",
+            "achievementLongestMovingTime" to "Längste Bewegungszeit",
+            "achievementEarnedOnRun" to "Bei diesem Laufen erreicht",
+            "achievementEarnedOnWalk" to "Bei diesem Gehen erreicht",
+            "achievementCurrentRecord" to "Aktueller Rekord",
+            "achievementEarnedOn" to "Erreicht am %1\$s",
+            "achievementMore" to "%1\$d weitere",
             "retry" to "Erneut versuchen",
             "exportRetryMessage" to "Die Kartenaufnahme ist fehlgeschlagen. Prüfen Sie die Vorschau und versuchen Sie es erneut.",
             "notEnoughGpsDataForExport" to "Nicht genügend GPS-Daten für ein teilbares Bild.",
+            "routeHiddenTooShortToTrim" to "Strecke ausgeblendet: zu kurz zum Kürzen",
             "totalDistance" to "Gesamtdistanz",
             "elevationGain" to "Höhengewinn",
             "signOut" to "Abmelden",
@@ -3707,6 +3870,26 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "Standortberechtigung erforderlich",
             "locationPermissionDesc" to "TrackMe benötigt Zugriff auf den Standort, um Ihre Fahrten aufzuzeichnen. Bitte erteilen Sie die Berechtigung, um die App zu nutzen.",
             "grantPermission" to "Berechtigung erteilen",
+            "notifReadyForNextTripTitle" to "Bereit für die nächste Fahrt",
+            "notifReadyForNextTripBody" to "Tippe auf Starten, um deine nächste Fahrt aufzuzeichnen. Im Wartezustand wird kein Standort verwendet.",
+            "notifReadyForNextTripStartAction" to "Starten",
+            "standbyOneTapNotice" to "Freihandstart erfordert jetzt einen Tipp: Änderung der Android-Regeln",
+            "preciseLocationNeededTitle" to "Genauer Standort erforderlich",
+            "preciseLocationNeededBody" to "Routen, Distanz und Live-Freigabe benötigen den genauen Standort. Mit nur ungefährem Standort wird nicht aufgezeichnet.",
+            "allowPreciseLocation" to "Genauen erlauben",
+            "shareCardConditionNote" to "%1\$s (deine Notiz)",
+            "shareStudioTab" to "Kartenstudio",
+            "shareCardPostcard" to "Routenpostkarte",
+            "shareCardReceipt" to "Trainingsbeleg",
+            "shareCardStickers" to "Fotosticker",
+            "shareCardShowRoute" to "Route anzeigen",
+            "shareCardChoosePhoto" to "Foto auswählen",
+            "shareCardResetPositions" to "Positionen zurücksetzen",
+            "shareCardEditDetails" to "Details bearbeiten",
+            "shareCardShowDate" to "Datum anzeigen",
+            "shareCardShowBadge" to "Abzeichen anzeigen",
+            "shareCardRenderFailed" to "Das Bild konnte nicht erstellt werden. Bitte erneut versuchen.",
+            "imageSaved" to "Bild gespeichert",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satellit",
             "mapTerrain" to "Gelände",
@@ -3738,25 +3921,25 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "Intelligente automatische Pause",
             "intelligentAutoPauseDescription" to "Pausiert die Bewegungszeit dynamisch anhand des Geschwindigkeitsprofils der Aktivität.",
             "autoTripChainingTitle" to "Kontinuierliche Fahrtenaufzeichnung",
-            "autoTripChainingSubtitle" to "Beendet Fahrten bei längeren Stopps in Innenräumen automatisch und startet die nächste Fahrt bei Bewegung.",
+            "autoTripChainingSubtitle" to "Beendet deine Fahrt automatisch, wenn du drinnen anhältst. Starte die nächste mit einem Tippen in der Benachrichtigung.",
             "autoEndDwellMinutesTitle" to "Zeitfenster für automatisches Beenden",
             "autoEndDwellMinutesSubtitle" to "Verweildauer im Innenbereich bis zum automatischen Beenden (%1\$d Minuten).",
             "autoEndCropDwellTitle" to "Verweilpunkte in Innenräumen abschneiden",
             "autoEndCropDwellSubtitle" to "Entfernt nachgelagerte GPS-Punkte im Stillstand in Innenräumen für präzise Distanz- und Tempowerte.",
             "notifAutoTripSavedTitle" to "Fahrt automatisch abgeschlossen",
             "notifAutoTripSavedBody" to "Deine %1\$s-Fahrt über %2\$s wurde im Verlauf gespeichert.",
-            "notifAutoTripStartedTitle" to "Neue Fahrt automatisch gestartet",
+            "notifAutoTripStartedTitle" to "Fahrt gestartet",
             "standbyBannerTitle" to "Auto-Trip-Standby aktiv",
-            "standbyBannerSubtitle" to "Wartet auf deine nächste Fahrt zum automatischen Starten (stoppt automatisch nach 2 Stunden).",
+            "standbyBannerSubtitle" to "Bereit für deine nächste Fahrt. Tippe beim Losfahren in der Benachrichtigung auf Starten (stoppt nach 2 Stunden).",
             "stopStandby" to "Standby stoppen",
-            "discardRideHandsFreeMessage" to "Keine Bewegung erkannt (<50 m). Test in Innenräumen? Verwirf diesen Test und aktiviere Freihand-Autostart, damit TrackMe automatisch aufzeichnet, sobald du losgehst.",
-            "discardAndAutoStartNextTrip" to "Verwerfen & Autostart",
+            "discardRideHandsFreeMessage" to "Keine Bewegung erkannt (<50 m). Test in Innenräumen? Verwirf diesen Test. Mit Freihand beendet TrackMe Fahrten von selbst und die nächste startet mit einem Tippen.",
+            "discardAndAutoStartNextTrip" to "Verwerfen & nächste Fahrt vorbereiten",
             "justDiscard" to "Nur verwerfen",
             "handsFreeTipTitle" to "Freihand-Modus",
-            "handsFreeTipSubtitle" to "Stoppt Fahrten drinnen automatisch und startet, wenn du losgehst",
+            "handsFreeTipSubtitle" to "Stoppt Fahrten drinnen automatisch · ein Tippen startet die nächste",
             "handsFreeTipEnable" to "Aktivieren",
             "dismissHandsFreeTip" to "Freihand-Hinweis schließen",
-            "postRideHandsFreeChip" to "Künftige Fahrten automatisch starten & stoppen",
+            "postRideHandsFreeChip" to "Fahrten automatisch beenden · nächstes Mal mit einem Tippen starten",
             "handsFreeEnabledConfirmation" to "Freihand aktiviert",
             "liveLocationUpdatesTitle" to "Live-Standort-Updates",
             "liveShareSliderLessBattery" to "Weniger Akku",
@@ -3812,6 +3995,18 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "Benachrichtigungsberechtigung",
             "helpDiagnosticBatteryOptimization" to "Akkuoptimierung",
             "helpDiagnosticSignedIn" to "Angemeldet",
+            "showAutoPauses" to "Auto-Pausen anzeigen",
+            "autoPauseLabel" to "Auto-Pause",
+            "manualPauseLabel" to "Manueller Stopp",
+            "unknownPauseLabel" to "Pause",
+            "fullRide" to "Ganze Tour",
+            "expandChart" to "Diagramm vergrößern",
+            "expandMap" to "Karte vergrößern",
+            "zoomInLabel" to "Vergrößern",
+            "zoomOutLabel" to "Verkleinern",
+            "movingTimeAxis" to "Bewegungszeit",
+            "elapsedTimeLabel" to "Verstrichen",
+            "routePassesTitle" to "Durchgang wählen",
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
@@ -4264,6 +4459,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "हटाएं",
             "rideDiscardedNoGps" to "राइड हटाई गई — कोई GPS डेटा रिकॉर्ड नहीं हुआ।",
             "rideDiscarded" to "राइड हटाई गई।",
+            "rideSaveFailed" to "इस राइड को सहेजना पूरा नहीं हो सका। आपके रिकॉर्ड किए गए पॉइंट लोकली सुरक्षित रखे गए हैं।",
             "saveAnyway" to "फिर भी सहेजें",
             "liveShareAuthExpired" to "आपका साइन-इन समाप्त हो गया है। अपना स्थान साझा करने के लिए फिर से साइन इन करें।",
             "liveShareRateLimitShort" to "हाल ही में बहुत ज़्यादा लाइव शेयर लिंक बनाए गए हैं। कृपया कुछ मिनट रुकें और फिर से कोशिश करें।",
@@ -4280,6 +4476,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "लाइव साझा",
             "hudPowerSavingPill" to "बैटरी बचत",
             "hudPowerSavingA11y" to "बैटरी बचत मोड सक्रिय: प्रसारण अंतराल बढ़ाया गया",
+            "hudIdleMinutePill" to "इको · 1 मिनट",
             "hudHibernatingPill" to "इको · 30 सेकंड",
             "hudOfflineShieldPill" to "ऑफ़लाइन शील्ड सक्रिय",
             "hudTouchLockPill" to "लॉक करें",
@@ -4450,9 +4647,23 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "awardHeadlineFirst" to "पहली राइड",
             "awardHeadlineMilestone" to "%1\$d राइड्स",
             "awardPreviousBest" to "पिछला सर्वश्रेष्ठ %1\$s",
+            "achievementFirst10k" to "पहले 10 किमी",
+            "achievementFirst5k" to "पहले 5 किमी",
+            "achievementFastest5k" to "सबसे तेज़ 5 किमी",
+            "achievementFastest1k" to "सबसे तेज़ 1 किमी",
+            "achievementLongestDistance" to "सबसे लंबी दूरी",
+            "achievementLongestRun" to "सबसे लंबी दौड़",
+            "achievementLongestWalk" to "सबसे लंबी पैदल सैर",
+            "achievementLongestMovingTime" to "सबसे लंबा गति समय",
+            "achievementEarnedOnRun" to "इस दौड़ में अर्जित",
+            "achievementEarnedOnWalk" to "इस पैदल सैर में अर्जित",
+            "achievementCurrentRecord" to "मौजूदा रिकॉर्ड",
+            "achievementEarnedOn" to "%1\$s को अर्जित",
+            "achievementMore" to "%1\$d और",
             "retry" to "फिर कोशिश करें",
             "exportRetryMessage" to "मैप कैप्चर विफल हुआ। प्रीव्यू तैयार है या नहीं जांचकर फिर कोशिश करें।",
             "notEnoughGpsDataForExport" to "शेयर इमेज बनाने के लिए पर्याप्त GPS डेटा नहीं है।",
+            "routeHiddenTooShortToTrim" to "मार्ग छिपाया गया: ट्रिम करने के लिए बहुत छोटा है",
             "totalDistance" to "कुल दूरी",
             "elevationGain" to "कुल ऊंचाई",
             "signOut" to "साइन आउट",
@@ -4599,6 +4810,26 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "स्थान अनुमति आवश्यक",
             "locationPermissionDesc" to "TrackMe को आपकी यात्राएँ रिकॉर्ड करने के लिए लोकेशन एक्सेस चाहिए। ऐप इस्तेमाल करने के लिए अनुमति दें।",
             "grantPermission" to "अनुमति दें",
+            "notifReadyForNextTripTitle" to "अगली यात्रा के लिए तैयार",
+            "notifReadyForNextTripBody" to "अगली यात्रा रिकॉर्ड करने के लिए शुरू करें पर टैप करें। प्रतीक्षा के दौरान लोकेशन का उपयोग नहीं होता।",
+            "notifReadyForNextTripStartAction" to "शुरू करें",
+            "standbyOneTapNotice" to "हैंड्स-फ्री स्टार्ट के लिए अब एक टैप ज़रूरी है: Android नियम बदलाव",
+            "preciseLocationNeededTitle" to "सटीक लोकेशन आवश्यक है",
+            "preciseLocationNeededBody" to "रूट, दूरी और लाइव शेयर के लिए सटीक लोकेशन ज़रूरी है। केवल अनुमानित लोकेशन पर रिकॉर्डिंग नहीं होगी।",
+            "allowPreciseLocation" to "सटीक अनुमति दें",
+            "shareCardConditionNote" to "%1\$s (आपका नोट)",
+            "shareStudioTab" to "शेयर स्टूडियो",
+            "shareCardPostcard" to "रूट पोस्टकार्ड",
+            "shareCardReceipt" to "ट्रेनिंग रसीद",
+            "shareCardStickers" to "फ़ोटो स्टिकर",
+            "shareCardShowRoute" to "रूट दिखाएँ",
+            "shareCardChoosePhoto" to "फ़ोटो चुनें",
+            "shareCardResetPositions" to "जगहें रीसेट करें",
+            "shareCardEditDetails" to "जानकारी बदलें",
+            "shareCardShowDate" to "तारीख दिखाएं",
+            "shareCardShowBadge" to "बैज दिखाएँ",
+            "shareCardRenderFailed" to "इमेज नहीं बन सकी। फिर से प्रयास करें।",
+            "imageSaved" to "इमेज सेव हो गई",
             "mapNormal" to "सामान्य",
             "mapSatellite" to "सैटेलाइट",
             "mapTerrain" to "भू-भाग",
@@ -4630,25 +4861,25 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "स्मार्ट ऑटो-पॉज़",
             "intelligentAutoPauseDescription" to "गतिविधि की गति प्रोफ़ाइल के अनुसार चलते समय को अपने-आप रोकता है।",
             "autoTripChainingTitle" to "निरंतर यात्रा ट्रैकिंग",
-            "autoTripChainingSubtitle" to "घर या दफ्तर में रुकने पर यात्रा अपने आप पूरी हो जाती है, और फिर से चलने पर अगली यात्रा शुरू हो जाती है।",
+            "autoTripChainingSubtitle" to "घर के अंदर रुकने पर आपकी यात्रा अपने-आप समाप्त हो जाती है। अगली यात्रा सूचना से एक टैप में शुरू करें।",
             "autoEndDwellMinutesTitle" to "स्वतः समाप्ति निष्क्रियता समय",
             "autoEndDwellMinutesSubtitle" to "यात्रा स्वतः समाप्त होने से पहले घर के अंदर रुकने की अवधि (%1\$d मिनट)।",
             "autoEndCropDwellTitle" to "घर के अंदर के ठहराव बिंदु हटाएं",
             "autoEndCropDwellSubtitle" to "घर के अंदर स्थिर रहने के दौरान रिकॉर्ड किए गए जीपीएस बिंदुओं को हटाता है ताकि दूरी और गति सटीक रहे।",
             "notifAutoTripSavedTitle" to "यात्रा स्वतः पूरी हो गई",
             "notifAutoTripSavedBody" to "आपकी %1\$s की %2\$s यात्रा इतिहास में सुरक्षित कर ली गई है।",
-            "notifAutoTripStartedTitle" to "नई यात्रा स्वतः शुरू हो गई",
+            "notifAutoTripStartedTitle" to "यात्रा शुरू हुई",
             "standbyBannerTitle" to "ऑटो-ट्रिप स्टैंडबाय सक्रिय है",
-            "standbyBannerSubtitle" to "अगली यात्रा स्वतः शुरू होने की प्रतीक्षा में (2 घंटे बाद अपने-आप बंद हो जाता है)।",
+            "standbyBannerSubtitle" to "अगली यात्रा के लिए तैयार। निकलते समय सूचना में शुरू करें पर टैप करें (2 घंटे बाद बंद हो जाता है)।",
             "stopStandby" to "स्टैंडबाय बंद करें",
-            "discardRideHandsFreeMessage" to "कोई हलचल नहीं मिली (<50 मी)। घर के अंदर टेस्ट कर रहे हैं? इसे हटाएं और हैंड्स-फ़्री ऑटो-स्टार्ट चालू करें ताकि बाहर निकलते ही TrackMe अपने-आप रिकॉर्ड करे।",
-            "discardAndAutoStartNextTrip" to "हटाएं और ऑटो-स्टार्ट करें",
+            "discardRideHandsFreeMessage" to "कोई हलचल नहीं मिली (<50 मी)। घर के अंदर टेस्ट कर रहे हैं? यह टेस्ट हटाएं। हैंड्स-फ़्री चालू होने पर TrackMe यात्राएं अपने-आप समाप्त करता है और अगली एक टैप में शुरू होती है।",
+            "discardAndAutoStartNextTrip" to "हटाएं और अगली यात्रा के लिए तैयार रहें",
             "justDiscard" to "सिर्फ़ हटाएं",
             "handsFreeTipTitle" to "हैंड्स-फ़्री मोड",
-            "handsFreeTipSubtitle" to "अंदर रुकने पर अपने-आप समाप्त और निकलते ही ऑटो-स्टार्ट",
+            "handsFreeTipSubtitle" to "अंदर रुकने पर अपने-आप समाप्त · एक टैप में अगली शुरू करें",
             "handsFreeTipEnable" to "चालू करें",
             "dismissHandsFreeTip" to "हैंड्स-फ़्री सुझाव बंद करें",
-            "postRideHandsFreeChip" to "आने वाली यात्राएं अपने-आप शुरू और बंद करें",
+            "postRideHandsFreeChip" to "यात्राएं अपने-आप समाप्त · अगली बार एक टैप में शुरू",
             "handsFreeEnabledConfirmation" to "हैंड्स-फ़्री चालू है",
             "liveLocationUpdatesTitle" to "लाइव लोकेशन अपडेट",
             "liveShareSliderLessBattery" to "कम बैटरी उपयोग",
@@ -4704,6 +4935,18 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "सूचना अनुमति",
             "helpDiagnosticBatteryOptimization" to "बैटरी अनुकूलन",
             "helpDiagnosticSignedIn" to "साइन इन",
+            "showAutoPauses" to "ऑटो-पॉज़ दिखाएँ",
+            "autoPauseLabel" to "ऑटो-पॉज़",
+            "manualPauseLabel" to "मैनुअल स्टॉप",
+            "unknownPauseLabel" to "पॉज़",
+            "fullRide" to "पूरी राइड",
+            "expandChart" to "चार्ट बड़ा करें",
+            "expandMap" to "मैप बड़ा करें",
+            "zoomInLabel" to "ज़ूम इन",
+            "zoomOutLabel" to "ज़ूम आउट",
+            "movingTimeAxis" to "गति समय",
+            "elapsedTimeLabel" to "बीता समय",
+            "routePassesTitle" to "पास चुनें",
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
@@ -5156,6 +5399,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "破棄",
             "rideDiscardedNoGps" to "GPSデータが記録されなかったため、ライドを破棄しました。",
             "rideDiscarded" to "ライドを破棄しました。",
+            "rideSaveFailed" to "このライドの保存を完了できませんでした。記録されたポイントは端末に保持されています。",
             "saveAnyway" to "そのまま保存",
             "liveShareAuthExpired" to "サインインの有効期限が切れました。位置情報を共有するには、もう一度サインインしてください。",
             "liveShareRateLimitShort" to "短時間にライブ共有リンクを作成しすぎました。数分待ってからもう一度お試しください。",
@@ -5172,6 +5416,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "ライブ共有中",
             "hudPowerSavingPill" to "省電力モード",
             "hudPowerSavingA11y" to "省電力モード有効: 配信間隔が延長されています",
+            "hudIdleMinutePill" to "省エネ · 1分",
             "hudHibernatingPill" to "省エネ · 30秒",
             "hudOfflineShieldPill" to "オフライン保護中",
             "hudTouchLockPill" to "ロック",
@@ -5342,9 +5587,23 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "awardHeadlineFirst" to "初めてのライド",
             "awardHeadlineMilestone" to "%1\$d 回のライド",
             "awardPreviousBest" to "これまでのベスト %1\$s",
+            "achievementFirst10k" to "初の10 km",
+            "achievementFirst5k" to "初の5 km",
+            "achievementFastest5k" to "最速5 km",
+            "achievementFastest1k" to "最速1 km",
+            "achievementLongestDistance" to "最長距離",
+            "achievementLongestRun" to "最長ランニング",
+            "achievementLongestWalk" to "最長ウォーキング",
+            "achievementLongestMovingTime" to "最長移動時間",
+            "achievementEarnedOnRun" to "このランニングで獲得",
+            "achievementEarnedOnWalk" to "このウォーキングで獲得",
+            "achievementCurrentRecord" to "現在の記録",
+            "achievementEarnedOn" to "%1\$sに獲得",
+            "achievementMore" to "他%1\$d件",
             "retry" to "再試行",
             "exportRetryMessage" to "地図のキャプチャに失敗しました。プレビューを確認して再試行してください。",
             "notEnoughGpsDataForExport" to "共有画像を作成するにはGPSデータが不足しています。",
+            "routeHiddenTooShortToTrim" to "ルート非表示：短すぎてトリミングできません",
             "totalDistance" to "総走行距離",
             "elevationGain" to "獲得標高",
             "signOut" to "サインアウト",
@@ -5491,6 +5750,26 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "位置情報の権限が必要です",
             "locationPermissionDesc" to "TrackMe は走行の記録のために位置情報へのアクセスが必要です。アプリを利用するには権限を許可してください。",
             "grantPermission" to "権限を許可",
+            "notifReadyForNextTripTitle" to "次のトリップの準備完了",
+            "notifReadyForNextTripBody" to "「開始」をタップすると記録を開始します。待機中は位置情報を使用しません。",
+            "notifReadyForNextTripStartAction" to "開始",
+            "standbyOneTapNotice" to "ハンズフリー開始には1タップが必要になりました（Androidルール変更）",
+            "preciseLocationNeededTitle" to "正確な位置情報が必要です",
+            "preciseLocationNeededBody" to "ルート、距離、ライブ共有には正確な位置情報が必要です。おおよその位置情報のみでは記録できません。",
+            "allowPreciseLocation" to "正確を許可",
+            "shareCardConditionNote" to "%1\$s（あなたのメモ）",
+            "shareStudioTab" to "シェアスタジオ",
+            "shareCardPostcard" to "ルートのポストカード",
+            "shareCardReceipt" to "トレーニング記録",
+            "shareCardStickers" to "写真ステッカー",
+            "shareCardShowRoute" to "ルートを表示",
+            "shareCardChoosePhoto" to "写真を選択",
+            "shareCardResetPositions" to "位置をリセット",
+            "shareCardEditDetails" to "詳細を編集",
+            "shareCardShowDate" to "日付を表示",
+            "shareCardShowBadge" to "バッジを表示",
+            "shareCardRenderFailed" to "画像を作成できませんでした。もう一度お試しください。",
+            "imageSaved" to "画像を保存しました",
             "mapNormal" to "標準",
             "mapSatellite" to "衛星",
             "mapTerrain" to "地形",
@@ -5522,25 +5801,25 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "インテリジェント自動一時停止",
             "intelligentAutoPauseDescription" to "アクティビティの速度特性に応じて移動時間を自動的に一時停止します。",
             "autoTripChainingTitle" to "継続的なトリップトラッキング",
-            "autoTripChainingSubtitle" to "屋内での停止時に乗車を自動完了し、再び移動を始めると次の乗車を自動開始します。",
+            "autoTripChainingSubtitle" to "屋内で停止すると乗車を自動で終了します。次の乗車は通知からワンタップで開始できます。",
             "autoEndDwellMinutesTitle" to "自動終了までの待機時間",
             "autoEndDwellMinutesSubtitle" to "乗車が自動終了するまでの屋内滞在時間（%1\$d分）。",
             "autoEndCropDwellTitle" to "屋内の滞在ポイントをトリミング",
             "autoEndCropDwellSubtitle" to "距離とペースの正確性を保つため、屋内で静止中に記録されたGPSポイントを削除します。",
             "notifAutoTripSavedTitle" to "乗車が自動完了しました",
             "notifAutoTripSavedBody" to "あなたの%1\$s（%2\$s）の乗車が履歴に保存されました。",
-            "notifAutoTripStartedTitle" to "新しい乗車が自動開始されました",
+            "notifAutoTripStartedTitle" to "乗車を開始しました",
             "standbyBannerTitle" to "自動トリップ待機中",
-            "standbyBannerSubtitle" to "次の乗車の自動開始を待機しています（2時間後に自動停止します）。",
+            "standbyBannerSubtitle" to "次の乗車の準備ができました。出発時に通知の「開始」をタップしてください（2時間後に停止します）。",
             "stopStandby" to "待機を停止",
-            "discardRideHandsFreeMessage" to "移動が検出されませんでした（50m未満）。室内テスト中ですか？このテストを破棄してハンズフリー自動開始をオンにすると、外出時に自動で記録を開始します。",
-            "discardAndAutoStartNextTrip" to "破棄して次回を自動開始",
+            "discardRideHandsFreeMessage" to "移動が検出されませんでした（50m未満）。室内テスト中ですか？このテストを破棄してください。ハンズフリーをオンにすると、TrackMeが乗車を自動で終了し、次の乗車はワンタップで開始できます。",
+            "discardAndAutoStartNextTrip" to "破棄して次の乗車に備える",
             "justDiscard" to "破棄のみ",
             "handsFreeTipTitle" to "ハンズフリーモード",
-            "handsFreeTipSubtitle" to "室内で自動終了し、出発時に自動で記録開始",
+            "handsFreeTipSubtitle" to "室内で自動終了 · ワンタップで次を開始",
             "handsFreeTipEnable" to "有効にする",
             "dismissHandsFreeTip" to "ハンズフリーのヒントを閉じる",
-            "postRideHandsFreeChip" to "今後の移動をハンズフリーで自動開始・自動終了",
+            "postRideHandsFreeChip" to "乗車を自動終了 · 次回はワンタップで開始",
             "handsFreeEnabledConfirmation" to "ハンズフリーを有効にしました",
             "liveLocationUpdatesTitle" to "ライブ位置情報の更新",
             "liveShareSliderLessBattery" to "省バッテリー",
@@ -5596,6 +5875,18 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "通知の権限",
             "helpDiagnosticBatteryOptimization" to "バッテリー最適化",
             "helpDiagnosticSignedIn" to "サインイン済み",
+            "showAutoPauses" to "自動一時停止を表示",
+            "autoPauseLabel" to "自動一時停止",
+            "manualPauseLabel" to "手動停止",
+            "unknownPauseLabel" to "一時停止",
+            "fullRide" to "全体表示",
+            "expandChart" to "グラフを拡大",
+            "expandMap" to "地図を拡大",
+            "zoomInLabel" to "拡大",
+            "zoomOutLabel" to "縮小",
+            "movingTimeAxis" to "移動時間",
+            "elapsedTimeLabel" to "経過",
+            "routePassesTitle" to "通過を選択",
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
@@ -6048,6 +6339,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "discardRide" to "丢弃",
             "rideDiscardedNoGps" to "未记录到 GPS 数据，已放弃本次骑行。",
             "rideDiscarded" to "已放弃本次骑行。",
+            "rideSaveFailed" to "无法完成本次骑行的保存，已记录的轨迹点仍保留在本地。",
             "saveAnyway" to "仍然保存",
             "liveShareAuthExpired" to "您的登录已过期。请重新登录以共享位置。",
             "liveShareRateLimitShort" to "最近创建的实时分享链接过多。请等待几分钟后再试。",
@@ -6064,6 +6356,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "hudLiveSharingPill" to "实时共享中",
             "hudPowerSavingPill" to "省电模式",
             "hudPowerSavingA11y" to "省电模式已开启：播报间隔已延长",
+            "hudIdleMinutePill" to "节能 · 1分钟",
             "hudHibernatingPill" to "节能 · 30秒",
             "hudOfflineShieldPill" to "离线保护已启用",
             "hudTouchLockPill" to "锁定",
@@ -6234,9 +6527,23 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "awardHeadlineFirst" to "首次骑行",
             "awardHeadlineMilestone" to "%1\$d 次骑行",
             "awardPreviousBest" to "此前最佳 %1\$s",
+            "achievementFirst10k" to "首个 10 km",
+            "achievementFirst5k" to "首个 5 km",
+            "achievementFastest5k" to "最快 5 km",
+            "achievementFastest1k" to "最快 1 km",
+            "achievementLongestDistance" to "最长距离",
+            "achievementLongestRun" to "最长跑步",
+            "achievementLongestWalk" to "最长步行",
+            "achievementLongestMovingTime" to "最长移动时间",
+            "achievementEarnedOnRun" to "本次跑步获得",
+            "achievementEarnedOnWalk" to "本次步行获得",
+            "achievementCurrentRecord" to "当前纪录",
+            "achievementEarnedOn" to "%1\$s 获得",
+            "achievementMore" to "另外 %1\$d 项",
             "retry" to "重试",
             "exportRetryMessage" to "地图捕获失败。请确认预览已准备好后重试。",
             "notEnoughGpsDataForExport" to "GPS 数据不足，无法创建分享图片。",
+            "routeHiddenTooShortToTrim" to "路线已隐藏：太短无法裁剪",
             "totalDistance" to "总距离",
             "elevationGain" to "累计爬升",
             "signOut" to "退出登录",
@@ -6383,6 +6690,26 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "locationPermissionRequired" to "需要位置权限",
             "locationPermissionDesc" to "TrackMe 需要访问位置信息才能记录行程。请授予权限以使用本应用。",
             "grantPermission" to "授予权限",
+            "notifReadyForNextTripTitle" to "已准备好开始下一段行程",
+            "notifReadyForNextTripBody" to "点按“开始”即可录制。等待期间不会使用位置信息。",
+            "notifReadyForNextTripStartAction" to "开始",
+            "standbyOneTapNotice" to "免提自动开始现在需要点按一次：Android 规则变更",
+            "preciseLocationNeededTitle" to "需要精确位置",
+            "preciseLocationNeededBody" to "路线、距离和实时共享需要精确位置。仅授予大致位置时无法录制。",
+            "allowPreciseLocation" to "允许精确位置",
+            "shareCardConditionNote" to "%1\$s（你的备注）",
+            "shareStudioTab" to "分享工作室",
+            "shareCardPostcard" to "路线明信片",
+            "shareCardReceipt" to "训练凭证",
+            "shareCardStickers" to "照片贴纸",
+            "shareCardShowRoute" to "显示路线",
+            "shareCardChoosePhoto" to "选择照片",
+            "shareCardResetPositions" to "重置位置",
+            "shareCardEditDetails" to "编辑详情",
+            "shareCardShowDate" to "显示日期",
+            "shareCardShowBadge" to "显示徽章",
+            "shareCardRenderFailed" to "无法创建图片，请重试。",
+            "imageSaved" to "图片已保存",
             "mapNormal" to "普通",
             "mapSatellite" to "卫星",
             "mapTerrain" to "地形",
@@ -6414,25 +6741,25 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "intelligentAutoPauseTitle" to "智能自动暂停",
             "intelligentAutoPauseDescription" to "根据活动速度特征动态暂停移动计时。",
             "autoTripChainingTitle" to "持续行程追踪",
-            "autoTripChainingSubtitle" to "室内停留时自动结束行程，再次出发时自动开始下一次行程。",
+            "autoTripChainingSubtitle" to "在室内停下时自动结束行程。可从通知中一键开始下一次行程。",
             "autoEndDwellMinutesTitle" to "自动结束等待时间",
             "autoEndDwellMinutesSubtitle" to "自动结束行程前的室内停留时长（%1\$d分钟）。",
             "autoEndCropDwellTitle" to "修剪室内停留轨迹点",
             "autoEndCropDwellSubtitle" to "剔除室内静止时漂移记录的GPS点，确保距离与配速准确无误。",
             "notifAutoTripSavedTitle" to "行程已自动完成",
             "notifAutoTripSavedBody" to "您的%1\$s行程（%2\$s）已保存至历史记录。",
-            "notifAutoTripStartedTitle" to "新行程已自动开始",
+            "notifAutoTripStartedTitle" to "行程已开始",
             "standbyBannerTitle" to "自动行程待机中",
-            "standbyBannerSubtitle" to "正在等待下一段行程自动开始（2小时后自动停止）。",
+            "standbyBannerSubtitle" to "已准备好开始下一段行程。出发时点按通知中的“开始”（2小时后停止）。",
             "stopStandby" to "停止待机",
-            "discardRideHandsFreeMessage" to "未检测到移动（<50米）。正在室内测试？丢弃此次测试并开启免提自动开始，出发时 TrackMe 将自动记录行程。",
-            "discardAndAutoStartNextTrip" to "丢弃并自动开始下次行程",
+            "discardRideHandsFreeMessage" to "未检测到移动（<50米）。正在室内测试？请丢弃此次测试。开启免提后，TrackMe 会自动结束行程，下一次行程一键即可开始。",
+            "discardAndAutoStartNextTrip" to "丢弃并准备下一次行程",
             "justDiscard" to "仅丢弃",
             "handsFreeTipTitle" to "免提模式",
-            "handsFreeTipSubtitle" to "室内自动结束行程，出门后自动开始记录",
+            "handsFreeTipSubtitle" to "室内自动结束行程 · 一键开始下一次",
             "handsFreeTipEnable" to "开启",
             "dismissHandsFreeTip" to "关闭免提提示",
-            "postRideHandsFreeChip" to "未来行程免提自动开始与自动结束",
+            "postRideHandsFreeChip" to "自动结束行程 · 下次一键开始",
             "handsFreeEnabledConfirmation" to "已开启免提模式",
             "liveLocationUpdatesTitle" to "实时位置更新",
             "liveShareSliderLessBattery" to "更省电",
@@ -6488,4 +6815,16 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "helpDiagnosticNotificationPermission" to "通知权限",
             "helpDiagnosticBatteryOptimization" to "电池优化",
             "helpDiagnosticSignedIn" to "已登录",
+            "showAutoPauses" to "显示自动暂停",
+            "autoPauseLabel" to "自动暂停",
+            "manualPauseLabel" to "手动停止",
+            "unknownPauseLabel" to "暂停",
+            "fullRide" to "全程",
+            "expandChart" to "展开图表",
+            "expandMap" to "展开地图",
+            "zoomInLabel" to "放大",
+            "zoomOutLabel" to "缩小",
+            "movingTimeAxis" to "移动时间",
+            "elapsedTimeLabel" to "经过",
+            "routePassesTitle" to "选择分段",
         ))

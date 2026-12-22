@@ -1,5 +1,6 @@
 package `in`.shvms.trackme
 
+import `in`.shvms.trackme.data.local.joinMembership
 import android.app.Application
 import android.os.StrictMode
 import androidx.room.Room
@@ -15,6 +16,9 @@ import `in`.shvms.trackme.data.remote.LiveShareManager
 
 import `in`.shvms.trackme.utils.logger.ErrorLogger
 import `in`.shvms.trackme.utils.logger.CrashlyticsErrorLogger
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
@@ -24,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class TrackMeApp : Application() {
     lateinit var database: AppDatabase
@@ -146,6 +151,14 @@ class TrackMeApp : Application() {
     lateinit var appUpdateChecker: `in`.shvms.trackme.ui.update.AppUpdateChecker
         private set
 
+    /** TASK-418 / SCOPE_1.9.6 §3: fail-closed `config/feature_flags` reader (decoupled from telemetry). */
+    lateinit var featureFlagsManager: `in`.shvms.trackme.data.remote.FeatureFlagsManager
+        private set
+
+    /** TASK-422 Slice 2b: keeps stored Run/Walk awards in step with the history ("Wait" gate). */
+    internal lateinit var achievementSync: `in`.shvms.trackme.domain.achievements.AchievementSync
+        private set
+
     private val _recoveryNotice = MutableStateFlow<`in`.shvms.trackme.domain.recovery.OrphanedRideRecoveryManager.RecoverySummary?>(null)
     val recoveryNotice = _recoveryNotice.asStateFlow()
 
@@ -235,6 +248,10 @@ class TrackMeApp : Application() {
         }
 
         preferencesManager = AppPreferencesManager(this)
+        // TASK-425 (G8): versioned one-time split strictly AFTER OnboardingGate.resolve() above.
+        preferencesManager.migrateHandsFreePrefsIfNeeded()
+        featureFlagsManager = `in`.shvms.trackme.data.remote.FeatureFlagsManager(this)
+        featureFlagsManager.startRemoteSync()
         ageSignalManager = `in`.shvms.trackme.data.AgeSignalManager(this)
         rideStatsStore = `in`.shvms.trackme.data.local.RideStatsStore(this)
         pendingRevealStore = `in`.shvms.trackme.data.local.PendingRevealStore(this)
@@ -244,12 +261,13 @@ class TrackMeApp : Application() {
             AppDatabase::class.java,
             "trackme_db"
         )
-        .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17, AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
+        .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17, AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24)
         .fallbackToDestructiveMigration()
         .build()
 
         homeDashboardRepository = `in`.shvms.trackme.data.local.HomeDashboardRepository(
             dashboardDao = database.homeDashboardDao(),
+            membership = database.joinMembership(featureFlagsManager),
             rideDao = database.rideDao(),
             preferencesManager = preferencesManager,
         )
@@ -282,7 +300,42 @@ class TrackMeApp : Application() {
             errorLogger.setUserId(user?.uid)
         }.launchIn(applicationScope)
 
-        firestoreSyncManager = FirestoreSyncManager(database.rideDao(), authManager, errorLogger, preferencesManager)
+        firestoreSyncManager = FirestoreSyncManager(database.rideDao(), authManager, errorLogger, preferencesManager, database, featureFlagsManager)
+        achievementSync = `in`.shvms.trackme.domain.achievements.AchievementSync(
+            recorder = `in`.shvms.trackme.domain.achievements.AchievementRecorder(
+                `in`.shvms.trackme.data.local.RoomAchievementStore(database.rideDao())
+            ),
+            achievementsOn = { featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_ACHIEVEMENTS) },
+            fastestSplitsOn = { featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_FASTEST_SPLITS) },
+            historyComplete = {
+                `in`.shvms.trackme.domain.achievements.HistoryCompleteness.isComplete(
+                    signedIn = authManager.currentUser.value != null,
+                    serverCloudRideCount = firestoreSyncManager.serverCloudRideCount.value,
+                    localCloudRideCount = database.rideDao().getKnownFirestoreIds().size,
+                )
+            },
+            earned = `in`.shvms.trackme.analytics.AnalyticsManager::trackAchievementEarned,
+        )
+        // TASK-422 Slice 2b: a silent recompute whenever the gate's inputs change: launch, a switch
+        // turning on, sign-in or out, a fresh server count, or cloud rides arriving (how the history
+        // completes). Keyed on cloud-linked rides only: a ride just recorded gains its cloud id after
+        // `rideSaved` has run, so this can't store its awards first and swallow `achievement_earned`.
+        // Idempotent: an unchanged history writes nothing.
+        val cloudLinkedRides = database.rideDao().getAllCompletedRideSummaries()
+            .map { rides -> rides.count { it.firestoreId != null } }
+            .distinctUntilChanged()
+        combine(
+            featureFlagsManager.flags,
+            firestoreSyncManager.serverCloudRideCount,
+            authManager.currentUser,
+            cloudLinkedRides,
+        ) { _, _, _, _ -> }
+            .onEach {
+                withContext(Dispatchers.IO) {
+                    runCatching { achievementSync.reconcile() }.onFailure { errorLogger.recordException(it) }
+                }
+            }
+            .launchIn(applicationScope)
         appUpdateChecker = `in`.shvms.trackme.ui.update.AppUpdateChecker(this)
         `in`.shvms.trackme.data.remote.SyncWorker.schedulePeriodicSync(this)
         // §6.1.2 scenario 8: the recap has to reach people who do not open the app, so it runs on a

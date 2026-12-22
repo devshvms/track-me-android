@@ -228,6 +228,52 @@ object AnalyticsManager {
         PostHog.capture("help_opened")
     }
 
+    /** TASK-419 / SCOPE_1.9.6 §6 — coarse UI surface only; zero location/route data. */
+    internal fun rideDetailExpandedProperties(surface: String): Map<String, Any> {
+        val normalized = if (surface == "map") "map" else "chart"
+        return mapOf("surface" to normalized)
+    }
+
+    fun trackRideJoin(undo: Boolean, legs: Int) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(if (undo) "ride_join_undone" else "ride_join_created", properties = mapOf("legs" to legs))
+    }
+
+    fun trackRideDetailExpanded(surface: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture("ride_detail_expanded", properties = rideDetailExpandedProperties(surface))
+    }
+
+    /** TASK-422 / SCOPE_1.9.6 §6 — the award type only; never a value, date, place or ride. */
+    internal fun achievementProperties(type: `in`.shvms.trackme.domain.achievements.AchievementType): Map<String, Any> =
+        mapOf("type" to type.wireName)
+
+    /** A card badge's key as event properties, or null for a key that is not a TASK-422 award. */
+    internal fun achievementAddedToCardProperties(badgeKey: String?): Map<String, Any>? =
+        `in`.shvms.trackme.domain.achievements.AchievementType.fromWireName(badgeKey)?.let(::achievementProperties)
+
+    /** For the ride just saved only, never for awards a backfill or restore recomputes. */
+    fun trackAchievementEarned(type: `in`.shvms.trackme.domain.achievements.AchievementType) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture("achievement_earned", properties = achievementProperties(type))
+    }
+
+    /** When a card carrying an award is saved or shared; [badgeKey] is that `ShareCardBadge.key`. */
+    fun trackAchievementAddedToCard(badgeKey: String?) {
+        if (!_isTelemetryEnabled.value) return
+        val properties = achievementAddedToCardProperties(badgeKey) ?: return
+        PostHog.capture("achievement_added_to_card", properties = properties)
+    }
+
+    /** TASK-419 / SCOPE_1.9.6 §6 — toggle state only; zero location/route data. */
+    internal fun autoPauseToggledProperties(shown: Boolean): Map<String, Any> =
+        mapOf("shown" to shown)
+
+    fun trackAutoPauseToggled(shown: Boolean) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture("auto_pause_toggled", properties = autoPauseToggledProperties(shown))
+    }
+
     fun trackSupportContactStarted(faqExpandedCount: Int) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture("support_contact_started", properties = mapOf("faq_expanded_count" to faqExpandedCount))
@@ -281,15 +327,52 @@ object AnalyticsManager {
     }
 
     // distance_km is Double for cross-platform type parity (decision_log 2026-07-20 — no
-    // Float/Double fragmentation in PostHog).
-    fun trackRideCompleted(rideId: String, durationSeconds: Long, distanceKm: Double) {
+    // Float/Double fragmentation in PostHog). TASK-418 adds coarse `persona` and `source_kind`
+    // only (zero coordinates, place names, or route data).
+    internal fun rideCompletedProperties(
+        rideId: String,
+        durationSeconds: Long,
+        distanceKm: Double,
+        persona: String = "auto",
+        sourceKind: String = "recorded",
+    ): Map<String, Any> = mapOf(
+        "ride_id" to rideId,
+        "duration_seconds" to durationSeconds,
+        "distance_km" to distanceKm,
+        "persona" to normalizeRidePersona(persona),
+        "source_kind" to normalizeRideSourceKind(sourceKind),
+    )
+
+    internal fun normalizeRidePersona(raw: String?): String = when (raw?.trim()?.uppercase()) {
+        "WALK" -> "walk"
+        "RUN" -> "run"
+        "CYCLING" -> "cycling"
+        "BIKE_DRIVE" -> "bike_drive"
+        "CAR_DRIVE" -> "car_drive"
+        else -> "auto"
+    }
+
+    internal fun normalizeRideSourceKind(raw: String?): String = when (raw?.trim()?.uppercase()) {
+        "IMPORTED" -> "imported"
+        else -> "recorded"
+    }
+
+    fun trackRideCompleted(
+        rideId: String,
+        durationSeconds: Long,
+        distanceKm: Double,
+        persona: String = "auto",
+        sourceKind: String = "recorded",
+    ) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture(
             "ride_completed",
-            properties = mapOf(
-                "ride_id" to rideId,
-                "duration_seconds" to durationSeconds,
-                "distance_km" to distanceKm
+            properties = rideCompletedProperties(
+                rideId = rideId,
+                durationSeconds = durationSeconds,
+                distanceKm = distanceKm,
+                persona = persona,
+                sourceKind = sourceKind,
             )
         )
     }
@@ -370,11 +453,16 @@ object AnalyticsManager {
     }
 
     /** Written to the device gallery. A real outcome even when nothing is then shared. */
-    fun trackExportSavedToGallery(kind: ExportArtifactKind, success: Boolean) {
+    fun trackExportSavedToGallery(
+        kind: ExportArtifactKind,
+        success: Boolean,
+        /** A share card's `ShareCardContent.telemetryProperties`: what it shows, never a value. */
+        card: Map<String, Any> = emptyMap(),
+    ) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture(
             "export_saved_to_gallery",
-            properties = mapOf("kind" to kind.value, "success" to success)
+            properties = card + mapOf("kind" to kind.value, "success" to success)
         )
     }
 
@@ -404,11 +492,11 @@ object AnalyticsManager {
      * would genuinely inform the artifact design; it is not worth being the app that logs it.
      * Overruling this is shvm's call, and it should be a written one.
      */
-    fun trackExportShared(kind: ExportArtifactKind) {
+    fun trackExportShared(kind: ExportArtifactKind, card: Map<String, Any> = emptyMap()) {
         if (!_isTelemetryEnabled.value) return
         PostHog.capture(
             "export_shared",
-            properties = mapOf("kind" to kind.value)
+            properties = card + mapOf("kind" to kind.value)
         )
     }
 

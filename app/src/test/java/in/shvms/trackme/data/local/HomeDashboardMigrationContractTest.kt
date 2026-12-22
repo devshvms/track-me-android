@@ -8,7 +8,9 @@ class HomeDashboardMigrationContractTest {
     @Test fun `database upgrades add and register all dashboard metadata`() {
         val database = read("data/local/AppDatabase.kt")
         val app = read("TrackMeApp.kt")
-        assertTrue(database.contains("version = 23"))
+        assertTrue(database.contains("version = 24"))
+        assertTrue(database.contains("MIGRATION_23_24"))
+        assertTrue(app.contains("AppDatabase.MIGRATION_23_24"))
         assertTrue(database.contains("MIGRATION_22_23"))
         assertTrue(app.contains("AppDatabase.MIGRATION_22_23"))
         assertTrue(database.contains("MIGRATION_21_22"))

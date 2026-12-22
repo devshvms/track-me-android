@@ -2,6 +2,7 @@ package `in`.shvms.trackme.ui.home
 
 import androidx.compose.material3.SnackbarDuration
 import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
+import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.components.icon
 import `in`.shvms.trackme.ui.components.rememberMessenger
 import `in`.shvms.trackme.ui.components.rememberMapStyle
@@ -49,8 +50,7 @@ import com.google.maps.android.compose.*
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.ContentCopy
 import `in`.shvms.trackme.data.remote.LiveShareStatus
-import java.time.Instant
-import java.time.Duration
+import `in`.shvms.trackme.domain.live.runLiveShareExpiryWatchdog
 import android.os.SystemClock
 import kotlinx.coroutines.delay
 import androidx.compose.animation.*
@@ -207,6 +207,8 @@ fun HomeScreen(
     var dashboardSelectionCameFromPicker by rememberSaveable { mutableStateOf(false) }
     var hasRequestedStartRideUndo by remember { mutableStateOf(false) }
     var showV2MotionPermissionPrimer by rememberSaveable { mutableStateOf(false) }
+    var showPreciseLocationDialog by remember { mutableStateOf(false) }
+    val showStandbyOneTapNotice by app.preferencesManager.showStandbyOneTapNotice.collectAsState()
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -215,6 +217,11 @@ fun HomeScreen(
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         )
     }
+    fun hasCoarseLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     val uiState by viewModel.uiState.collectAsState()
     val dashboardRoute by viewModel.dashboardRoute.collectAsState()
     val groupSession by app.groupSessionManager.state.collectAsState()
@@ -225,13 +232,84 @@ fun HomeScreen(
         explicitGroupMap = explicitGroupMap,
     )
     val isInteractiveMap = presentationMode != HomePresentationMode.IDLE_DASHBOARD
-    val animationsEnabled = remember(context.contentResolver) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isLifecycleVisible by remember { mutableStateOf(true) }
+    var thermalLevel by remember { mutableStateOf(`in`.shvms.trackme.domain.tracking.ThermalLevel.NOMINAL) }
+    val isInteractiveMapState = rememberUpdatedState(isInteractiveMap)
+    DisposableEffect(lifecycleOwner, context) {
+        val powerManager = context.getSystemService(android.os.PowerManager::class.java)
+        val thermalListener = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && powerManager != null) {
+            android.os.PowerManager.OnThermalStatusChangedListener { status ->
+                thermalLevel = `in`.shvms.trackme.domain.tracking.ThermalLevel.fromAndroidStatus(status)
+            }.also { listener ->
+                thermalLevel = `in`.shvms.trackme.domain.tracking.ThermalLevel.fromAndroidStatus(powerManager.currentThermalStatus)
+                powerManager.addThermalStatusListener(listener)
+            }
+        } else {
+            null
+        }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            val nextVisible = when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START,
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME,
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                -> true
+                androidx.lifecycle.Lifecycle.Event.ON_STOP,
+                -> false
+                else -> isLifecycleVisible
+            }
+            isLifecycleVisible = nextVisible
+            app.trackingManager.setMapVisible(isInteractiveMapState.value && nextVisible)
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val fineNow = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                hasLocationPermission = fineNow
+                if (fineNow) {
+                    showPreciseLocationDialog = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            app.trackingManager.setMapVisible(false)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && thermalListener != null) {
+                powerManager?.removeThermalStatusListener(thermalListener)
+            }
+        }
+    }
+    val mapGeometryGate = remember {
+        `in`.shvms.trackme.domain.tracking.VisibleMapGeometryGate<com.google.android.gms.maps.model.LatLng>()
+    }
+    var wasMapVisible by remember { mutableStateOf(false) }
+    val isMapVisibleNow = isInteractiveMap && isLifecycleVisible
+    SideEffect {
+        app.trackingManager.setMapVisible(isMapVisibleNow)
+    }
+    val renderBudget = remember(isMapVisibleNow, thermalLevel) {
+        `in`.shvms.trackme.domain.tracking.MapPresentationPolicy.budget(isMapVisibleNow, thermalLevel)
+    }
+    val displayedPathPoints = remember(uiState.pathPoints, isMapVisibleNow, thermalLevel) {
+        val forceReturn = isMapVisibleNow && !wasMapVisible
+        wasMapVisible = isMapVisibleNow
+        mapGeometryGate.update(
+            source = uiState.pathPoints,
+            isMapVisible = isMapVisibleNow,
+            thermalLevel = thermalLevel,
+            nowMillis = android.os.SystemClock.elapsedRealtime(),
+            forceReturnFrame = forceReturn,
+        )
+    }
+    val systemAnimationsEnabled = remember(context.contentResolver) {
         android.provider.Settings.Global.getFloat(
             context.contentResolver,
             android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
             1f,
         ) != 0f
     }
+    val animationsEnabled = systemAnimationsEnabled && renderBudget.allowHeavyAnimations
     BackHandler(enabled = presentationMode == HomePresentationMode.EXPLICIT_GROUP_MAP) {
         explicitGroupMap = false
     }
@@ -433,6 +511,8 @@ fun HomeScreen(
                     messenger.show(strings.rideDiscardedNoGps, duration = SnackbarDuration.Long)
                 `in`.shvms.trackme.service.RideEndOutcome.DISCARDED_BY_USER ->
                     messenger.show(strings.rideDiscarded)
+                `in`.shvms.trackme.service.RideEndOutcome.SAVE_FAILED ->
+                    messenger.show(strings.rideSaveFailed, duration = SnackbarDuration.Long)
             }
         }
     }
@@ -527,6 +607,9 @@ fun HomeScreen(
             pendingDirectLiveShareDuration = durationMinutes
             pendingDirectLiveShareNotifyOnEnd = notifyWatchersOnEnd
             pendingStartPersona = RidePersona.AUTO
+            if (hasCoarseLocationPermission()) {
+                showPreciseLocationDialog = true
+            }
             return
         }
         if (requestNotificationPermissionIfNeeded()) {
@@ -551,21 +634,37 @@ fun HomeScreen(
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
         onResult = { permissions ->
-            val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
+            val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val hasCoarse = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                hasCoarseLocationPermission()
             hasLocationPermission = granted
             val persona = pendingStartPersona
             val directShareDuration = pendingDirectLiveShareDuration
             val directShareNotifyOnEnd = pendingDirectLiveShareNotifyOnEnd
-            pendingStartPersona = null
-            pendingDirectLiveShareDuration = null
             if (granted && directShareDuration != null) {
+                pendingStartPersona = null
+                pendingDirectLiveShareDuration = null
+                showPreciseLocationDialog = false
                 launchDirectLiveShare(directShareDuration, directShareNotifyOnEnd)
             } else if (granted && persona != null) {
+                pendingStartPersona = null
+                pendingDirectLiveShareDuration = null
+                showPreciseLocationDialog = false
                 if (requestNotificationPermissionIfNeeded()) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 viewModel.startTracking(persona)
-            } else if (!granted && persona != null) {
+            } else if (!granted && hasCoarse && (persona != null || directShareDuration != null)) {
+                // TASK-393: never fail silently on approximate-only location.
+                showPreciseLocationDialog = true
+            } else if (!granted && (persona != null || directShareDuration != null)) {
+                pendingStartPersona = null
+                pendingDirectLiveShareDuration = null
+                showPreciseLocationDialog = false
                 AnalyticsManager.trackRideStartAborted(RideStartAbortMethod.PRE_COMMIT)
             }
         }
@@ -807,20 +906,18 @@ fun HomeScreen(
     // ride is still running. (The ride-end teardown lives in TrackingService; this is the other
     // trigger.) There is no countdown UI to feed any more — the share drawer on the ride HUD owns
     // live-share presentation now.
-    LaunchedEffect(uiState.liveShareState) {
-        if (uiState.liveShareState.status == LiveShareStatus.ACTIVE && uiState.liveShareState.expiresAt != null) {
-            while (true) {
-                val duration = Duration.between(Instant.now(), uiState.liveShareState.expiresAt)
-                if (duration.isNegative || duration.isZero) {
-                    viewModel.stopLiveShare(
-                        reason = "Max ride duration reached, stopping.",
-                        stopKind = `in`.shvms.trackme.data.remote.LiveShareStopKind.EXPIRED,
-                    )
-                    break
-                }
-                delay(1000)
-            }
-        }
+    val liveShare = uiState.liveShareState
+    LaunchedEffect(liveShare.status, liveShare.sessionId, liveShare.expiresAt) {
+        runLiveShareExpiryWatchdog(
+            initialState = liveShare,
+            currentStateProvider = { uiState.liveShareState },
+            onExpired = {
+                viewModel.stopLiveShare(
+                    reason = "Max ride duration reached, stopping.",
+                    stopKind = `in`.shvms.trackme.data.remote.LiveShareStopKind.EXPIRED,
+                )
+            },
+        )
     }
 
     // B1: surface the post-ride reveal once, when Home is composed after a good ride. Telemetry
@@ -962,6 +1059,9 @@ fun HomeScreen(
         AnalyticsManager.trackActivityStartCtaTapped(persona, method)
         if (!hasLocationPermission) {
             pendingStartPersona = persona
+            if (hasCoarseLocationPermission()) {
+                showPreciseLocationDialog = true
+            }
             return
         }
         if (requestNotificationPermissionIfNeeded()) {
@@ -983,7 +1083,45 @@ fun HomeScreen(
         app.consumePendingQuickStart()
     }
 
-    if (pendingStartPersona != null && !hasLocationPermission) {
+    if (showPreciseLocationDialog && !hasLocationPermission) {
+        AlertDialog(
+            onDismissRequest = {
+                showPreciseLocationDialog = false
+                pendingStartPersona = null
+                pendingDirectLiveShareDuration = null
+                AnalyticsManager.trackRideStartAborted(RideStartAbortMethod.PRE_COMMIT)
+            },
+            title = { Text(strings.preciseLocationNeededTitle) },
+            text = { Text(strings.preciseLocationNeededBody) },
+            confirmButton = {
+                Button(onClick = {
+                    showPreciseLocationDialog = false
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                        )
+                    )
+                }) { Text(strings.allowPreciseLocation) }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        showPreciseLocationDialog = false
+                        openAppSettings(context)
+                    }) { Text(strings.openSettings) }
+                    TextButton(onClick = {
+                        showPreciseLocationDialog = false
+                        pendingStartPersona = null
+                        pendingDirectLiveShareDuration = null
+                        AnalyticsManager.trackRideStartAborted(RideStartAbortMethod.PRE_COMMIT)
+                    }) { Text(strings.cancel) }
+                }
+            },
+        )
+    }
+
+    if (pendingStartPersona != null && !hasLocationPermission && !showPreciseLocationDialog) {
         AlertDialog(
             onDismissRequest = {
                 pendingStartPersona = null
@@ -1221,9 +1359,9 @@ fun HomeScreen(
                     contentPadding = mapContentPadding
                 ) {
                     if (isInteractiveMap) {
-                    if (uiState.pathPoints.isNotEmpty()) {
+                    if (displayedPathPoints.isNotEmpty()) {
                         Polyline(
-                            points = uiState.pathPoints,
+                            points = displayedPathPoints,
                             // Now that the basemap follows the theme, the route can too: the
                             // lighter dark-theme primary reads on the night map, the darker
                             // light-theme one reads on the day map. Pinned to TrackMeBlue this
@@ -1383,6 +1521,7 @@ fun HomeScreen(
                 TrackMeMapAttribution(
                     modifier = Modifier.align(Alignment.BottomStart),
                     bottomOffset = mapContentPadding.calculateBottomPadding(),
+                    onLightMap = isLightExportBasemap(mapType, darkTheme = mapStyle != null),
                 )
             }
 
@@ -1891,6 +2030,39 @@ fun HomeScreen(
                     },
                     onDismissHandsFreeTip = viewModel::dismissHandsFreeTip,
                 )
+            }
+
+            // TASK-393: one-time notice for riders who had idle hands-free standby enabled pre-1.9.6.
+            if (showStandbyOneTapNotice && uiState.trackingState == TrackingState.IDLE) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.standbyOneTapNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = app.preferencesManager::dismissStandbyOneTapNotice) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = strings.cancel,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
             }
 
             var radialInteractionActive by remember { mutableStateOf(false) }

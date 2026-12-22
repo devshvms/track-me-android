@@ -52,11 +52,30 @@ class AppPreferencesManager(private val context: Context) {
     )
     val lastStartedPersona: StateFlow<RidePersona> = _lastStartedPersona.asStateFlow()
 
-    // TASK-369: Continuous trip chaining & auto-start/end rides
+    // TASK-369 + TASK-425 (G8): Continuous trip chaining split into auto-complete & standby keys.
+    // Call `migrateHandsFreePrefsIfNeeded()` strictly after `OnboardingGate.resolve()`.
     private val _autoTripChainingEnabled = MutableStateFlow(prefs.getBoolean("auto_trip_chaining_enabled", false))
     val autoTripChainingEnabled: StateFlow<Boolean> = _autoTripChainingEnabled.asStateFlow()
 
-    private val _autoEndDwellMinutes = MutableStateFlow(prefs.getInt("auto_end_dwell_minutes", 10))
+    private val _autoCompleteRideEnabled = MutableStateFlow(
+        prefs.getBoolean(
+            HandsFreePreferencesMigration.KEY_AUTO_COMPLETE_ENABLED,
+            prefs.getBoolean("auto_trip_chaining_enabled", false),
+        )
+    )
+    val autoCompleteRideEnabled: StateFlow<Boolean> = _autoCompleteRideEnabled.asStateFlow()
+
+    private val _standbyAutoStartEnabled = MutableStateFlow(
+        prefs.getBoolean(
+            HandsFreePreferencesMigration.KEY_STANDBY_AUTO_START_ENABLED,
+            prefs.getBoolean("auto_trip_chaining_enabled", false),
+        )
+    )
+    val standbyAutoStartEnabled: StateFlow<Boolean> = _standbyAutoStartEnabled.asStateFlow()
+
+    private val _autoEndDwellMinutes = MutableStateFlow(
+        prefs.getInt("auto_end_dwell_minutes", HandsFreePreferencesMigration.DEFAULT_UNSET_DWELL_MINUTES)
+    )
     val autoEndDwellMinutes: StateFlow<Int> = _autoEndDwellMinutes.asStateFlow()
 
     private val _autoEndCropDwellEnabled = MutableStateFlow(prefs.getBoolean("auto_end_crop_dwell_enabled", true))
@@ -65,6 +84,10 @@ class AppPreferencesManager(private val context: Context) {
     // TASK-372: Dismissal flag for the Home top-slot Hands-Free discovery card
     private val _autoTripChainingTipDismissed = MutableStateFlow(prefs.getBoolean("auto_trip_chaining_tip_dismissed", false))
     val autoTripChainingTipDismissed: StateFlow<Boolean> = _autoTripChainingTipDismissed.asStateFlow()
+
+    // TASK-393: One-time notice for riders who had idle hands-free standby enabled before Play's rule change.
+    private val _showStandbyOneTapNotice = MutableStateFlow(resolveInitialStandbyOneTapNotice(prefs))
+    val showStandbyOneTapNotice: StateFlow<Boolean> = _showStandbyOneTapNotice.asStateFlow()
 
     private val _cloudLifetimeTotals = MutableStateFlow(
         CloudLifetimeTotals(
@@ -77,9 +100,35 @@ class AppPreferencesManager(private val context: Context) {
 
     init { updateProcessLocale(_appLanguage.value) }
 
+    /** TASK-425 (G8): run strictly after `OnboardingGate.resolve()`. */
+    fun migrateHandsFreePrefsIfNeeded(): HandsFreePreferencesMigration.Result {
+        val result = HandsFreePreferencesMigration.migrateIfNeeded(prefs)
+        _autoCompleteRideEnabled.value = result.autoCompleteEnabled
+        _standbyAutoStartEnabled.value = result.standbyAutoStartEnabled
+        _autoEndDwellMinutes.value = result.autoEndDwellMinutes
+        _autoEndCropDwellEnabled.value = result.autoEndCropDwellEnabled
+        return result
+    }
+
+    fun setAutoCompleteRideEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(HandsFreePreferencesMigration.KEY_AUTO_COMPLETE_ENABLED, enabled).apply()
+        _autoCompleteRideEnabled.value = enabled
+    }
+
+    fun setStandbyAutoStartEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(HandsFreePreferencesMigration.KEY_STANDBY_AUTO_START_ENABLED, enabled).apply()
+        _standbyAutoStartEnabled.value = enabled
+    }
+
     fun setAutoTripChainingEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean("auto_trip_chaining_enabled", enabled).apply()
+        prefs.edit()
+            .putBoolean("auto_trip_chaining_enabled", enabled)
+            .putBoolean(HandsFreePreferencesMigration.KEY_AUTO_COMPLETE_ENABLED, enabled)
+            .putBoolean(HandsFreePreferencesMigration.KEY_STANDBY_AUTO_START_ENABLED, enabled)
+            .apply()
         _autoTripChainingEnabled.value = enabled
+        _autoCompleteRideEnabled.value = enabled
+        _standbyAutoStartEnabled.value = enabled
     }
 
     fun setAutoEndDwellMinutes(minutes: Int) {
@@ -252,6 +301,11 @@ class AppPreferencesManager(private val context: Context) {
         _cloudLifetimeTotals.value = CloudLifetimeTotals(activeDurationMillis, distanceMeters, ridesCount)
     }
 
+    fun dismissStandbyOneTapNotice() {
+        prefs.edit().putBoolean(KEY_STANDBY_ONE_TAP_NOTICE_DISMISSED, true).apply()
+        _showStandbyOneTapNotice.value = false
+    }
+
     fun clearCloudLifetimeTotals() {
         prefs.edit()
             .remove(CLOUD_LIFETIME_DURATION_KEY)
@@ -261,13 +315,28 @@ class AppPreferencesManager(private val context: Context) {
         _cloudLifetimeTotals.value = CloudLifetimeTotals()
     }
 
-    private companion object {
+    internal companion object {
         const val APP_LANGUAGE_KEY = "app_language"
         const val APP_LANGUAGE_MIGRATED_KEY = "app_language_system_migrated"
         const val DEFAULT_LANGUAGE = "en"
         const val CLOUD_LIFETIME_DURATION_KEY = "cloud_lifetime_active_duration_millis"
         const val CLOUD_LIFETIME_DISTANCE_KEY = "cloud_lifetime_distance_meters"
         const val CLOUD_LIFETIME_RIDES_KEY = "cloud_lifetime_rides_count"
+        const val KEY_STANDBY_HAD_LEGACY_AUTO_START = "standby_had_legacy_auto_start"
+        const val KEY_STANDBY_ONE_TAP_NOTICE_DISMISSED = "standby_one_tap_notice_dismissed"
+
+        fun resolveInitialStandbyOneTapNotice(prefs: SharedPreferences): Boolean {
+            if (prefs.getBoolean(KEY_STANDBY_ONE_TAP_NOTICE_DISMISSED, false)) return false
+            if (prefs.contains(KEY_STANDBY_HAD_LEGACY_AUTO_START)) {
+                return prefs.getBoolean(KEY_STANDBY_HAD_LEGACY_AUTO_START, false)
+            }
+            val hadLegacy = prefs.getBoolean(
+                HandsFreePreferencesMigration.KEY_STANDBY_AUTO_START_ENABLED,
+                prefs.getBoolean("auto_trip_chaining_enabled", false),
+            )
+            prefs.edit().putBoolean(KEY_STANDBY_HAD_LEGACY_AUTO_START, hadLegacy).apply()
+            return hadLegacy
+        }
     }
 }
 

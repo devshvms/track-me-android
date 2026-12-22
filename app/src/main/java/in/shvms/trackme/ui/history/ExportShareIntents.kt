@@ -34,11 +34,16 @@ internal fun buildExportShareChooserIntent(
     file: File,
     kind: ExportArtifactKind,
     chooserTitle: String,
+    /** Text sent beside the file: a share card's own link, `utm_source=share_card`. */
+    text: String? = null,
+    /** A share card's telemetry properties, passed on to `export_shared`. Strings and booleans only. */
+    card: Map<String, Any> = emptyMap(),
 ): Intent {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = if (kind == ExportArtifactKind.VIDEO) "video/mp4" else "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
+        if (text != null) putExtra(Intent.EXTRA_TEXT, text)
         clipData = ClipData.newRawUri(chooserTitle, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
@@ -54,7 +59,15 @@ internal fun buildExportShareChooserIntent(
         SHARE_REQUEST_CODE_BASE + kind.ordinal,
         Intent(context, ExportSharedReceiver::class.java)
             .setAction(ExportSharedReceiver.ACTION)
-            .putExtra(ExportSharedReceiver.EXTRA_KIND, kind.value),
+            .putExtra(ExportSharedReceiver.EXTRA_KIND, kind.value)
+            .apply {
+                card.forEach { (key, value) ->
+                    when (value) {
+                        is String -> putExtra(ExportSharedReceiver.CARD_EXTRA_PREFIX + key, value)
+                        is Boolean -> putExtra(ExportSharedReceiver.CARD_EXTRA_PREFIX + key, value)
+                    }
+                }
+            },
         PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0),
     )
@@ -68,12 +81,16 @@ internal fun shareExportedArtifact(
     file: File,
     kind: ExportArtifactKind,
     chooserTitle: String,
+    text: String? = null,
+    card: Map<String, Any> = emptyMap(),
 ) {
     val chooser = buildExportShareChooserIntent(
         context = context,
         file = file,
         kind = kind,
         chooserTitle = chooserTitle,
+        text = text,
+        card = card,
     )
     AnalyticsManager.trackExportShareSheetOpened(kind)
     context.startActivity(chooser)

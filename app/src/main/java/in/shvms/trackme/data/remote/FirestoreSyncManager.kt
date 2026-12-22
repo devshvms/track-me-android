@@ -1,5 +1,6 @@
 package `in`.shvms.trackme.data.remote
 
+import `in`.shvms.trackme.data.local.AppDatabase
 import android.util.Log
 import `in`.shvms.trackme.auth.AuthManager
 import `in`.shvms.trackme.data.local.HOME_DASHBOARD_METADATA_VERSION
@@ -209,7 +210,27 @@ class FirestoreSyncManager(
     private val authManager: AuthManager,
     private val errorLogger: `in`.shvms.trackme.utils.logger.ErrorLogger,
     private val preferencesManager: `in`.shvms.trackme.data.local.AppPreferencesManager? = null,
+    private val database: AppDatabase? = null,
+    private val flags: FeatureFlagsManager? = null,
 ) {
+    private suspend fun syncGroups(uid: String) {
+        try {
+            database?.syncRideGroups(firestore.collection("users").document(uid)) {
+                flags?.isEnabled(FeatureFlag.RX_JOIN_RIDES) == true && authManager.currentUser.value?.uid == uid
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // Join metadata can be retried independently of a successful ride backup.
+            errorLogger.recordException(error)
+        }
+    }
+
+    fun requestGroupSync() {
+        val uid = authManager.currentUser.value?.uid ?: return
+        syncScope.launch { syncGroups(uid) }
+    }
+
     private val firestore = FirebaseFirestore.getInstance()
 
     // A background sync failure must never kill the process: an unhandled exception
@@ -225,6 +246,13 @@ class FirestoreSyncManager(
     val syncResult: StateFlow<SyncResult> = _syncResult.asStateFlow()
 
     val totalCloudRidesCount = MutableStateFlow(0)
+
+    /**
+     * TASK-422 Slice 2b: the rider's cloud ride count from a SERVER read in this session, or null
+     * until one succeeds. [totalCloudRidesCount] starts at 0 and stays 0 when its read fails, so the
+     * achievement "Wait" gate (`HistoryCompleteness`) can't tell "no cloud rides" from "unknown" by it.
+     */
+    val serverCloudRideCount = MutableStateFlow<Int?>(null)
 
     private val periodicSyncMutex = Mutex()
     private val periodicSyncThrottle = PeriodicSyncThrottle()
@@ -297,6 +325,7 @@ class FirestoreSyncManager(
     fun refreshCloudCount() {
         val user = authManager.currentUser.value ?: run {
             totalCloudRidesCount.value = 0
+            serverCloudRideCount.value = null
             preferencesManager?.clearCloudLifetimeTotals()
             return
         }
@@ -316,6 +345,7 @@ class FirestoreSyncManager(
                 val distance = (snapshot.get(com.google.firebase.firestore.AggregateField.sum("distance")) as? Number)?.toDouble() ?: 0.0
 
                 totalCloudRidesCount.value = count
+                serverCloudRideCount.value = count
                 preferencesManager?.setCloudLifetimeTotals(activeDuration, distance, count)
             } catch (e: Exception) {
                 errorLogger.log("Failed to refresh cloud count: ${e.message}")
@@ -337,6 +367,7 @@ class FirestoreSyncManager(
 
                 // --- DOWNSTREAM: Cloud → Local (Full Sync All) ---
                 val downloaded = downloadFromCloud(user.uid, null)
+                syncGroups(user.uid)
                 refreshCloudCount()
                 _syncResult.value = if (uploadOutcome.failedCount > 0) {
                     SyncResult.Error(uploadOutcome.firstFailureMessage ?: "Some rides failed to upload")
@@ -369,6 +400,7 @@ class FirestoreSyncManager(
 
             // --- DOWNSTREAM: Cloud → Local (Lazy Load Top 10 for Periodic Sync) ---
             val downloaded = downloadFromCloud(user.uid, 10)
+            syncGroups(user.uid)
             refreshCloudCount()
 
             return if (uploadOutcome.failedCount > 0) {
@@ -601,6 +633,7 @@ class FirestoreSyncManager(
                 startTime = startTime,
                 endTime = endTime,
                 sourceInfo = sourceInfo,
+                source = doc.getString("source") ?: "RECORDED",
                 isBroadcasted = syncedIsBroadcasted,
                 isSynced = true,
                 firestoreId = docId,
@@ -613,6 +646,7 @@ class FirestoreSyncManager(
                 revealMilestoneCount = doc.getLong("revealMilestoneCount")?.toInt(),
                 liveShareMode = syncedLiveShareMode,
                 liveShareIntervalsJson = syncedLiveShareIntervalsJson,
+                earnedAchievementsJson = doc.getString("earnedAchievementsJson"),
                 postRideCalculation = calc
             )
             val reconstructedActiveDuration =
@@ -729,7 +763,7 @@ class FirestoreSyncManager(
             val rideDocRef = firestore.collection("users")
                 .document(user.uid)
                 .collection("rides")
-                .document(rideId.toString())
+                .document(rideWithPoints.ride.firestoreId ?: rideId.toString())
             val pointsRef = rideDocRef.collection(RideChunking.POINTS_SUBCOLLECTION)
 
             // How many chunks the cloud copy currently has, so surplus can be cleaned up after.
@@ -753,6 +787,7 @@ class FirestoreSyncManager(
                 "startTime" to rideWithPoints.ride.startTime,
                 "endTime" to rideWithPoints.ride.endTime,
                 "sourceInfo" to rideWithPoints.ride.sourceInfo,
+                "source" to rideWithPoints.ride.source,
                 "title" to (rideWithPoints.ride.title ?: RideUtils.getDefaultTitle(rideWithPoints.ride.startTime)),
                 "persona" to rideWithPoints.ride.persona,
                 "maxSpeed" to (calc?.maxSpeed ?: 0f),
@@ -769,13 +804,14 @@ class FirestoreSyncManager(
                 "isBroadcasted" to rideWithPoints.ride.isBroadcasted,
                 "liveShareMode" to rideWithPoints.ride.liveShareMode,
                 "liveShareIntervalsJson" to rideWithPoints.ride.liveShareIntervalsJson,
+                "earnedAchievementsJson" to rideWithPoints.ride.earnedAchievementsJson,
                 RideChunking.CHUNK_COUNT_FIELD to chunkCount
             ) + dashboardCloudMetadata(rideWithPoints.ride, rideWithPoints.points.size)
 
             // LAST. Everything above can be retried; this is what makes the ride real.
             rideDocRef.set(rideData).await()
 
-            val updatedRide = rideWithPoints.ride.copy(isSynced = true, firestoreId = rideId.toString())
+            val updatedRide = rideWithPoints.ride.copy(isSynced = true, firestoreId = rideDocRef.id)
             rideDao.updateRide(updatedRide)
 
             // Surplus from a longer previous upload (post-processing compressed 10 chunks to 2).
@@ -933,6 +969,10 @@ class FirestoreSyncManager(
                     }
                 rideDoc.reference.delete().await()
             }
+
+            val groups = firestore.collection("users").document(uid).collection("ride_groups")
+            for (group in groups.get().await()) group.reference.delete().await()
+            database?.rideGroupDao()?.clearGroups()
 
             // Delete emergency configuration and delivery logs owned by this user.
             val emergencyConfigSnapshot = firestore.collection("users").document(uid)

@@ -1,6 +1,14 @@
 package `in`.shvms.trackme.ui.history
 
 import android.app.Application
+import androidx.room.withTransaction
+import `in`.shvms.trackme.data.local.*
+import `in`.shvms.trackme.data.remote.FeatureFlag
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import `in`.shvms.trackme.analytics.AnalyticsManager
@@ -57,7 +65,10 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
     private val errorLogger = app.errorLogger
     private val actionMutex = Mutex()
 
-    val rides: StateFlow<List<HistoryRideSummary>> = rideDao.getAllCompletedRideSummaries()
+    private val groups = db.joinMembership(app.featureFlagsManager).map { it.validGroups() }
+    val rides: StateFlow<List<HistoryRideSummary>> = combine(
+        rideDao.getAllCompletedRideSummaries(), groups, ::projectHistory
+    )
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -99,6 +110,64 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    internal val joinPreview = combine(selectedRideIds, app.featureFlagsManager.flags, groups) { ids, flags, active ->
+        ids.takeIf {
+            flags[FeatureFlag.RX_JOIN_RIDES] == true && ids.size >= 2 && ids.all { it > 0 } &&
+                active.values.none { group -> group.any(ids::contains) }
+        }
+    }.mapLatest { ids ->
+        if (ids == null) null else withContext(Dispatchers.IO) {
+            try {
+                db.planForIds(ids)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                errorLogger.recordException(error)
+                null
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), null)
+
+    internal fun join(plan: JoinPlan) = changeJoin(plan.legs.size, false) {
+        val ids = plan.legs.map { it.ride.id }.toSet()
+        ids == selectedRideIds.value && db.createJoin(ids, app.featureFlagsManager)
+    }
+
+    fun undoJoin(projectedId: Long) = changeJoin(0, true) {
+        db.withTransaction {
+            val dao = db.rideGroupDao()
+            val entry = dao.membership().validGroups().entries.firstOrNull { it.value.first() == -projectedId }
+                ?: return@withTransaction false
+            if (!app.featureFlagsManager.isEnabled(FeatureFlag.RX_JOIN_RIDES)) return@withTransaction false
+            dao.deactivateGroup(entry.key, System.currentTimeMillis()) == 1
+        }
+    }
+
+    private fun changeJoin(legs: Int, undo: Boolean, change: suspend () -> Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            actionMutex.withLock {
+                val count = if (undo) {
+                    db.rideGroupDao().membership().validGroups().values
+                        .firstOrNull { -it.first() in selectedRideIds.value }?.size ?: 0
+                } else legs
+                val changed = try {
+                    change()
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    errorLogger.recordException(error)
+                    false
+                }
+                if (changed) {
+                    clearSelection()
+                    app.firestoreSyncManager.requestGroupSync()
+                    AnalyticsManager.trackRideJoin(undo, count)
+                } else {
+                    _uiEvent.emit(UiEvent.ShowError(joinLabels(app.preferencesManager.appLanguage.value).changed))
+                }
+            }
+        }
+    }
+
     fun loadMoreRides() {
         if (_isLoadingMore.value || !_hasMoreCloudRides.value) return
         // Signed out → there is no cloud page to fetch. Clear the flag so the paginator stops
@@ -113,7 +182,7 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
                 // Already holding every cloud ride locally? Skip the reads entirely — otherwise a
                 // fully-synced user re-walks the whole collection just to find nothing.
                 val cloudCount = app.firestoreSyncManager.totalCloudRidesCount.value
-                val localSyncedCount = rides.value.count { it.firestoreId != null }
+                val localSyncedCount = rideDao.getKnownFirestoreIds().size
                 if (cloudCount > 0 && localSyncedCount >= cloudCount) {
                     _hasMoreCloudRides.value = false
                     return@launch

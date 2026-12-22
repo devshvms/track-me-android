@@ -156,7 +156,20 @@ fun ReplayExportAction(
     var progress by remember { mutableFloatStateOf(0f) }
     var exporting by remember { mutableStateOf(false) }
     var exportJob by remember { mutableStateOf<Job?>(null) }
-    val hasEnoughPoints = rideWithPoints.points.size >= 2
+    val trimResult = remember(rideWithPoints.points, settings.privacyTrim) {
+        if (settings.privacyTrim) {
+            `in`.shvms.trackme.domain.export.trimGpsPointsWithOutcome(
+                rideWithPoints.points,
+                `in`.shvms.trackme.config.AppConfig.PRIVACY_TRIM_METERS,
+            )
+        } else {
+            `in`.shvms.trackme.domain.export.PrivacyTrimResult(
+                rideWithPoints.points,
+                hiddenTooShortToTrim = false,
+            )
+        }
+    }
+    val hasEnoughPoints = !trimResult.hiddenTooShortToTrim && trimResult.points.size >= 2
     // Overlay text is resolved here, in the UI layer, and passed down — the renderer must not
     // reach for strings or preferences itself.
     val app = context.applicationContext as `in`.shvms.trackme.TrackMeApp
@@ -205,7 +218,10 @@ fun ReplayExportAction(
         val routePoints = replayRoutePoints(rideWithPoints.points, settings.privacyTrim)
         if (routePoints.size < 2) {
             exporting = false
-            messenger.show(strings.replayExportFailed)
+            messenger.show(
+                if (trimResult.hiddenTooShortToTrim) strings.routeHiddenTooShortToTrim
+                else strings.replayExportNotEnoughGps
+            )
             return@onClick
         }
         val frameSize = replayFrameSize(settings.ratio)
@@ -315,7 +331,8 @@ fun ReplayExportAction(
         }
         if (state.label == ReplayExportLabel.UNAVAILABLE) {
             Text(
-                text = strings.replayExportNotEnoughGps,
+                text = if (trimResult.hiddenTooShortToTrim) strings.routeHiddenTooShortToTrim
+                else strings.replayExportNotEnoughGps,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp)

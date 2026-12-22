@@ -1,7 +1,20 @@
 package `in`.shvms.trackme.ui.history
+import `in`.shvms.trackme.ui.achievements.earnedAwardsFor
+import `in`.shvms.trackme.ui.achievements.EarnedAwardsCard
 import `in`.shvms.trackme.domain.processor.RouteRenderPlan
+import `in`.shvms.trackme.data.remote.FeatureFlag
+import `in`.shvms.trackme.domain.route.RouteDistanceMarker
+import `in`.shvms.trackme.domain.route.RouteMarkerCluster
+import `in`.shvms.trackme.domain.route.RunWalkRouteOverlay
+import `in`.shvms.trackme.domain.stats.RideChartReadModel
+import `in`.shvms.trackme.domain.stats.RideChartViewport
+import `in`.shvms.trackme.TrackMeApp
+import `in`.shvms.trackme.analytics.AnalyticsManager
+import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.filled.Fullscreen
 
 import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
+import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.components.rememberMessenger
 import `in`.shvms.trackme.ui.components.rememberMapStyle
 import `in`.shvms.trackme.ui.components.Stat
@@ -44,6 +57,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
@@ -68,6 +83,7 @@ import `in`.shvms.trackme.data.local.entity.presentationLongitude
 import `in`.shvms.trackme.domain.export.GPXExporterImpl
 import `in`.shvms.trackme.domain.export.NativeSnapshotImageExporterImpl
 import `in`.shvms.trackme.domain.export.trimGpsPointsForExport
+import `in`.shvms.trackme.domain.export.trimGpsPointsWithOutcome
 import `in`.shvms.trackme.ui.home.components.MapLayerHorizontalDrawerButton
 import `in`.shvms.trackme.config.AppConfig
 import com.google.android.gms.maps.CameraUpdateFactory
@@ -295,7 +311,10 @@ fun RideDetailScreen(
     var mapInstance by remember { mutableStateOf<com.google.android.gms.maps.GoogleMap?>(null) }
 
     val exportCanRender = remember(rideWithPoints?.points) {
-        trimGpsPointsForExport(rideWithPoints?.points.orEmpty(), AppConfig.PRIVACY_TRIM_METERS).size >= 2
+        rideWithPoints?.points.orEmpty().size >= 2
+    }
+    val routeHiddenWhenTrimmed = remember(rideWithPoints?.points) {
+        trimGpsPointsWithOutcome(rideWithPoints?.points.orEmpty(), AppConfig.PRIVACY_TRIM_METERS).hiddenTooShortToTrim
     }
 
     LaunchedEffect(rideId) {
@@ -395,7 +414,7 @@ fun RideDetailScreen(
                         }) {
                             Text(strings.done)
                         }
-                    } else {
+                    } else if (rideId >= 0) {
                         TextButton(onClick = { isEditing = true }) {
                             Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -442,8 +461,139 @@ fun RideDetailScreen(
                 if (showFullRecording || !trim.isTrimmed) allPoints
                 else allPoints.subList(trim.startIndex, trim.endIndex + 1)
             }
-            var scrubIndex by rememberSaveable(rideId) { mutableStateOf<Int?>(null) }
+            val scrubIndexState = rememberSaveable(rideId) { mutableStateOf<Int?>(null) }
+            val appContext = LocalContext.current.applicationContext as? TrackMeApp
+            val flagsMap by appContext?.featureFlagsManager?.flags
+                ?.collectAsState(initial = appContext.featureFlagsManager.flags.value)
+                ?: remember { mutableStateOf(emptyMap()) }
+            val rideInspectionEnabled = flagsMap[FeatureFlag.RX_RIDE_INSPECTION] == true
+            val routeMarkersEnabled = flagsMap[FeatureFlag.RX_ROUTE_MARKERS] == true
+            val pathMatchingEnabled = flagsMap[FeatureFlag.RX_PATH_MATCHING] == true
+            val achievementsEnabled = flagsMap[FeatureFlag.RX_ACHIEVEMENTS] == true
+            val fastestSplitsEnabled = flagsMap[FeatureFlag.RX_FASTEST_SPLITS] == true
+            val earnedAwards = remember(ride, allPoints, achievementsEnabled, fastestSplitsEnabled) {
+                earnedAwardsFor(ride, allPoints, achievementsEnabled, fastestSplitsEnabled)
+            }
+            var activePassCluster by remember { mutableStateOf<RouteMarkerCluster?>(null) }
+            var chartViewport by remember(rideId) { mutableStateOf(RideChartViewport.FULL) }
+            var showAutoPauses by rememberSaveable(rideId) { mutableStateOf(true) }
+            var expandedInspect by rememberSaveable(rideId) { mutableStateOf(false) }
+            val syncChartReadModel = remember(points, ride.startTime, rideInspectionEnabled) {
+                if (rideInspectionEnabled && points.size <= 512) {
+                    RideChartReadModel.fromEntities(points, rideStartMillis = ride.startTime)
+                } else {
+                    null
+                }
+            }
+            val asyncChartReadModel by produceState<RideChartReadModel?>(
+                initialValue = null,
+                key1 = points,
+                key2 = ride.startTime,
+                key3 = rideInspectionEnabled,
+            ) {
+                value = if (rideInspectionEnabled && points.size > 512) {
+                    withContext(Dispatchers.Default) {
+                        RideChartReadModel.fromEntities(points, rideStartMillis = ride.startTime)
+                    }
+                } else {
+                    null
+                }
+            }
+            val chartReadModel = syncChartReadModel ?: asyncChartReadModel ?: RideChartReadModel.empty()
             
+            val chartUsesPace = ridePersona.usesPace
+            // TASK-419 perf: range calculation sorts all N samples (O(N log N));
+            // memoize once per (points, chartUsesPace, imperial) so chart scrubbing never re-sorts on UI thread.
+            val (minSpeed, maxSpeed) = remember(points, chartUsesPace, imperial) {
+                val speeds = points.map { effortValue(it.speed, chartUsesPace, imperial) }
+                // Range from the middle 90% of the series, not from its extremes.
+                //
+                // Pace is 1/speed, so it is violently asymmetric at the slow end: a sample at
+                // walking speed is 15 min/km and one at a crawl is 55, while the fast end can
+                // only ever reach zero. Ranging on min and max therefore lets a handful of
+                // near-stationary samples own most of the axis and squashes the ride into a
+                // band at the bottom. Filtering only the clamped ceiling was not enough --
+                // the samples just below it do the same damage.
+                //
+                // Percentiles are the standard answer and cost nothing here; values outside
+                // the range are clamped to the edges when drawn, so nothing is hidden.
+                val sorted = speeds.ifEmpty { listOf(0f) }.sorted()
+                val loIndex = ((sorted.size - 1) * 0.05f).toInt().coerceIn(0, sorted.size - 1)
+                val hiIndex = ((sorted.size - 1) * 0.95f).toInt().coerceIn(0, sorted.size - 1)
+                val rawMinSpeed = sorted.getOrElse(loIndex) { 0f }
+                val rawMaxSpeed = sorted.getOrElse(hiIndex) { rawMinSpeed + 1f }
+                val speedRange = if (rawMaxSpeed > rawMinSpeed) rawMaxSpeed - rawMinSpeed else 1f
+                (rawMinSpeed - speedRange * 0.1f) to (rawMaxSpeed + speedRange * 0.1f)
+            }
+
+            val (minAlt, maxAlt) = remember(points) {
+                var rawMinAlt = Float.POSITIVE_INFINITY
+                var rawMaxAlt = Float.NEGATIVE_INFINITY
+                for (pt in points) {
+                    val alt = pt.altitude.toFloat()
+                    if (alt < rawMinAlt) rawMinAlt = alt
+                    if (alt > rawMaxAlt) rawMaxAlt = alt
+                }
+                if (!rawMinAlt.isFinite() || !rawMaxAlt.isFinite()) {
+                    rawMinAlt = 0f
+                    rawMaxAlt = 0f
+                }
+                val altRange = if (rawMaxAlt > rawMinAlt) rawMaxAlt - rawMinAlt else 1f
+                (rawMinAlt - altRange * 0.1f) to (rawMaxAlt + altRange * 0.1f)
+            }
+
+            val cumulativeDistances = remember(points) {
+                val distances = FloatArray(points.size)
+                val segment = FloatArray(1)
+                var totalDist = 0f
+                for (i in 1 until points.size) {
+                    val prev = points[i - 1]
+                    val curr = points[i]
+                    if (!curr.isPaused) {
+                        android.location.Location.distanceBetween(prev.latitude, prev.longitude, curr.latitude, curr.longitude, segment)
+                        if (segment[0] >= 3.5f) {
+                            totalDist += segment[0]
+                        }
+                    }
+                    distances[i] = totalDist
+                }
+                distances
+            }
+
+            val chartLiveIntervals = remember(
+                ride.liveShareIntervalsJson,
+                ride.isBroadcasted,
+                ride.startTime,
+                ride.endTime,
+                points.lastOrNull()?.timestamp,
+            ) {
+                val parsed = LiveShareIntervals.parse(ride.liveShareIntervalsJson)
+                if (parsed.isNotEmpty()) {
+                    parsed
+                } else if (ride.isBroadcasted) {
+                    val fallbackEnd = (ride.endTime ?: points.lastOrNull()?.timestamp ?: ride.startTime)
+                        .coerceAtLeast(ride.startTime + 1L)
+                    listOf(LiveShareInterval(ride.startTime, fallbackEnd))
+                } else {
+                    emptyList()
+                }
+            }
+
+            val authoritativeDistKm = ((ride.postRideCalculation?.distance ?: 0.0) / 1000.0).toFloat()
+            val lastCumDist = cumulativeDistances.lastOrNull()?.takeIf { it > 0.01f } ?: 1f
+            val distAtIndex: (Int) -> String = remember(points, cumulativeDistances, authoritativeDistKm, lastCumDist, imperial) {
+                { idx ->
+                    val km = if (points[idx].cumulativeDistanceMeters != null) {
+                        (points[idx].cumulativeDistanceMeters!! / 1000.0).toFloat()
+                    } else if (idx == points.size - 1) {
+                        authoritativeDistKm
+                    } else {
+                        (cumulativeDistances[idx] / lastCumDist) * authoritativeDistKm
+                    }
+                    `in`.shvms.trackme.domain.UnitFormatter.rideDistance(km * 1000.0, imperial)
+                }
+            }
+
             var columnScrollEnabled by remember { mutableStateOf(true) }
             val scrollState = rememberScrollState()
 
@@ -454,6 +604,15 @@ fun RideDetailScreen(
                     .verticalScroll(scrollState, enabled = columnScrollEnabled)
             ) {
                 RideSummaryCard(ride = ride, imperial = imperial, strings = strings)
+                if (earnedAwards.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    EarnedAwardsCard(
+                        awards = earnedAwards,
+                        persona = runCatching { RidePersona.valueOf(ride.persona) }.getOrDefault(RidePersona.AUTO),
+                        imperial = imperial,
+                        strings = strings,
+                    )
+                }
                 if (points.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
@@ -497,7 +656,9 @@ fun RideDetailScreen(
                         }
                 ) {
                     if (points.isNotEmpty()) {
-                        val latLngs = points.map { LatLng(it.presentationLatitude, it.presentationLongitude) }
+                        val latLngs = remember(points) {
+                            points.map { LatLng(it.presentationLatitude, it.presentationLongitude) }
+                        }
                         val bounds = remember(latLngs) {
                             val builder = LatLngBounds.Builder()
                             latLngs.forEach { builder.include(it) }
@@ -508,6 +669,7 @@ fun RideDetailScreen(
                             position = initialRouteCamera(latLngs, bounds)
                         }
                         var isMapLoaded by remember { mutableStateOf(false) }
+                        var compactMapSize by remember { mutableStateOf(IntSize.Zero) }
 
                         val pointerBitmap = remember {
                             val size = 40
@@ -565,6 +727,7 @@ fun RideDetailScreen(
                         GoogleMap(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .onSizeChanged { compactMapSize = it }
                                 .alpha(if (isMapLoaded) 1f else 0f),
                             cameraPositionState = cameraPositionState,
                             // TASK-251: fence the camera to the route. The bounds constrain the
@@ -597,18 +760,94 @@ fun RideDetailScreen(
                             val renderPlan = remember(points, ridePersona) {
                                 RouteRenderPlan.build(points, ridePersona)
                             }
+                            val density = LocalDensity.current.density
+                            val showRunWalkOverlay = routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)
+                            val isZoomedIn by remember(cameraPositionState, showRunWalkOverlay) {
+                                derivedStateOf { showRunWalkOverlay && cameraPositionState.position.zoom >= 15.0f }
+                            }
+                            val runStrokeWidth = remember(ridePersona, isZoomedIn, density, showRunWalkOverlay) {
+                                RunWalkRouteOverlay.strokeWidthPx(
+                                    if (showRunWalkOverlay) ridePersona else RidePersona.CAR_DRIVE,
+                                    isZoomedIn,
+                                    density,
+                                )
+                            }
+                            val authoritativeTotalDist = ride.postRideCalculation?.distance
+                            val candidateClusters = remember(points, imperial, showRunWalkOverlay, isZoomedIn, authoritativeTotalDist) {
+                                if (!showRunWalkOverlay) {
+                                    emptyList()
+                                } else {
+                                    val markers = RunWalkRouteOverlay.buildDistanceMarkers(
+                                        RunWalkRouteOverlay.fromEntities(points),
+                                        imperial = imperial,
+                                        authoritativeTotalDistanceMeters = authoritativeTotalDist,
+                                    )
+                                    RunWalkRouteOverlay.clusterMarkers(markers, overviewScale = !isZoomedIn)
+                                }
+                            }
+                            val distanceClusters = rememberSpacedInspectionMarkers(
+                                cameraPositionState, compactMapSize, candidateClusters, isMapLoaded
+                            )
                             renderPlan.solidRuns.forEach { run ->
                                 if (run.size >= 2) {
+                                    val runLatLngs = remember(run, showRunWalkOverlay, ridePersona, pathMatchingEnabled) {
+                                        val displayRun = if (showRunWalkOverlay) {
+                                            val dejittered = RunWalkRouteOverlay.dejitterDisplayCoordinates(run)
+                                            RunWalkRouteOverlay.resolveDisplayPath(dejittered, ridePersona, pathMatchingEnabled)
+                                        } else {
+                                            run
+                                        }
+                                        displayRun.map { LatLng(it.latitude, it.longitude) }
+                                    }
                                     Polyline(
-                                        points = run.map { LatLng(it.latitude, it.longitude) },
+                                        points = runLatLngs,
                                         color = TrackMeBlueDark,
-                                        width = 10f
+                                        width = runStrokeWidth
                                     )
                                 }
                             }
+                            val clusterMarkerLookup = remember(distanceClusters) {
+                                buildMap<Int, Pair<RouteMarkerCluster, RouteDistanceMarker>> {
+                                    for (cluster in distanceClusters) {
+                                        for (marker in cluster.markers) {
+                                            put(marker.rawIndex, cluster to marker)
+                                        }
+                                    }
+                                }
+                            }
+                            val mapScrubIcon = remember(pointerBitmap) {
+                                try {
+                                    BitmapDescriptorFactory.fromBitmap(pointerBitmap)
+                                } catch (e: Exception) {
+                                    null
+                                }
+                            }
+                            distanceClusters.forEach { cluster ->
+                                val markerPos = remember(cluster.latitude, cluster.longitude) {
+                                    LatLng(cluster.latitude, cluster.longitude)
+                                }
+                                val shieldIcon = remember(cluster.label, density) {
+                                    createDistanceShieldBitmap(cluster.label, highlighted = false, density = density)
+                                }
+                                Marker(
+                                    state = remember(markerPos) { MarkerState(position = markerPos) },
+                                    title = cluster.label,
+                                    icon = shieldIcon,
+                                    anchor = androidx.compose.ui.geometry.Offset(0.5f, 1f),
+                                    onClick = {
+                                        if (cluster.isMultiPass) {
+                                            activePassCluster = cluster
+                                        } else {
+                                            scrubIndexState.value = cluster.markers.first().rawIndex.coerceIn(points.indices)
+                                        }
+                                        true
+                                    },
+                                )
+                            }
                             renderPlan.dottedJoins.forEach { join ->
+                                val joinLatLngs = remember(join) { join.map { LatLng(it.latitude, it.longitude) } }
                                 Polyline(
-                                    points = join.map { LatLng(it.latitude, it.longitude) },
+                                    points = joinLatLngs,
                                     color = TrackMeBlueDark.copy(alpha = 0.55f),
                                     width = 8f,
                                     pattern = listOf(Dot(), Gap(14f)),
@@ -618,8 +857,11 @@ fun RideDetailScreen(
 
 
                             renderPlan.pauseMarkers.forEach { location ->
+                                val pausePos = remember(location.latitude, location.longitude) {
+                                    LatLng(location.latitude, location.longitude)
+                                }
                                 Marker(
-                                    state = MarkerState(position = LatLng(location.latitude, location.longitude)),
+                                    state = remember(pausePos) { MarkerState(position = pausePos) },
                                     title = strings.statusPaused,
                                     snippet = "${strings.speed}: ${`in`.shvms.trackme.domain.UnitFormatter.speed(0.0, imperial)}",
                                     icon = pauseCircleIcon,
@@ -635,28 +877,29 @@ fun RideDetailScreen(
                                 anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
                             )
 
-                            if (scrubIndex != null && scrubIndex!! in points.indices) {
-                                val p = points[scrubIndex!!]
-                                val scrubIcon = remember(pointerBitmap) {
-                                    try {
-                                        BitmapDescriptorFactory.fromBitmap(pointerBitmap)
-                                    } catch (e: Exception) {
-                                        null
+                            RideMapScrubOverlays(
+                                points = points,
+                                scrubIndexState = scrubIndexState,
+                                suspendUpdates = expandedInspect,
+                                clusterMarkerLookup = clusterMarkerLookup,
+                                density = density,
+                                scrubIcon = mapScrubIcon,
+                                imperial = imperial,
+                                strings = strings,
+                                onSelectCluster = { cluster ->
+                                    if (cluster.isMultiPass) {
+                                        activePassCluster = cluster
+                                    } else {
+                                        scrubIndexState.value = cluster.markers.first().rawIndex.coerceIn(points.indices)
                                     }
-                                }
-                                Marker(
-                                    state = remember(p.presentationLatitude, p.presentationLongitude) {
-                                        MarkerState(position = LatLng(p.presentationLatitude, p.presentationLongitude))
-                                    },
-                                    title = strings.scrub,
-                                    snippet = "${strings.speed}: ${`in`.shvms.trackme.domain.UnitFormatter.speed(p.speed.toDouble(), imperial)}",
-                                    icon = scrubIcon,
-                                    anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f)
-                                )
-                            }
+                                },
+                            )
                         }
 
-                        TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
+                        TrackMeMapAttribution(
+                            modifier = Modifier.align(Alignment.BottomStart),
+                            onLightMap = isLightExportBasemap(mapType, darkTheme = mapStyle != null),
+                        )
 
                         Box(modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 12.dp)) {
                             MapLayerHorizontalDrawerButton(
@@ -665,6 +908,112 @@ fun RideDetailScreen(
                                 isTrafficEnabled = isTrafficEnabled,
                                 onTrafficToggle = { isTrafficEnabled = !isTrafficEnabled }
                             )
+                        }
+
+                        if (rideInspectionEnabled) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        AnalyticsManager.trackRideDetailExpanded("map")
+                                        expandedInspect = true
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(Icons.Default.Fullscreen, contentDescription = strings.expandMap)
+                                }
+                            }
+                        }
+
+                        if (activePassCluster != null) {
+                            RoutePassPickerDialog(
+                                cluster = activePassCluster!!,
+                                rideStartMillis = ride.startTime,
+                                imperial = imperial,
+                                strings = strings,
+                                onSelectRawIndex = { selectedIdx ->
+                                    scrubIndexState.value = selectedIdx.coerceIn(points.indices)
+                                },
+                                onDismiss = { activePassCluster = null },
+                            )
+                        }
+
+                        if (expandedInspect && rideInspectionEnabled) {
+                            val expandedRenderPlan = remember(points, ridePersona) {
+                                RouteRenderPlan.build(points, ridePersona)
+                            }
+                            val expandedScrubIcon = remember(pointerBitmap) {
+                                try {
+                                    BitmapDescriptorFactory.fromBitmap(pointerBitmap)
+                                } catch (e: Exception) {
+                                    null
+                                }
+                            }
+                            SplitRideInspectionDialog(
+                                points = points,
+                                bounds = bounds,
+                                initialCameraPosition = cameraPositionState.position,
+                                renderPlan = expandedRenderPlan,
+                                mapStyle = mapStyle,
+                                initialMapType = mapType,
+                                initialTrafficEnabled = isTrafficEnabled,
+                                pauseCircleIcon = pauseCircleIcon,
+                                finishFlagIcon = finishFlagIcon,
+                                scrubIcon = expandedScrubIcon,
+                                scrubIndexState = scrubIndexState,
+                                imperial = imperial,
+                                strings = strings,
+                                onDismissWithCamera = { returnedCamera ->
+                                    expandedInspect = false
+                                    cameraPositionState.moveSafely { CameraUpdateFactory.newCameraPosition(returnedCamera) }
+                                },
+                                showRunWalkOverlay = routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona),
+                                ridePersona = ridePersona,
+                                pathMatchingEnabled = pathMatchingEnabled,
+                                authoritativeTotalDistanceMeters = ride.postRideCalculation?.distance,
+                                rideStartMillis = ride.startTime,
+                                onSelectScrubIndex = { index ->
+                                    scrubIndexState.value = index
+                                    val selected = chartReadModel.fractionForRawIndex(index)
+                                    if (selected !in chartViewport.startFraction..chartViewport.endFraction) {
+                                        val center = (chartViewport.startFraction + chartViewport.endFraction) / 2f
+                                        chartViewport = chartViewport.panBy(selected - center)
+                                    }
+                                },
+                                onResetChart = { chartViewport = RideChartViewport.FULL },
+                            ) { finishScrub, resetMap ->
+                                RideSplitChartPanel(
+                                    points = points,
+                                    readModel = chartReadModel,
+                                    viewport = chartViewport,
+                                    onViewportChange = { chartViewport = it },
+                                    showAutoPauses = showAutoPauses,
+                                    onToggleAutoPauses = {
+                                        showAutoPauses = !showAutoPauses
+                                        AnalyticsManager.trackAutoPauseToggled(showAutoPauses)
+                                    },
+                                    usesPace = chartUsesPace,
+                                    minSpeed = minSpeed,
+                                    maxSpeed = maxSpeed,
+                                    minAlt = minAlt,
+                                    maxAlt = maxAlt,
+                                    scrubIndexState = scrubIndexState,
+                                    onScrub = { scrubIndexState.value = it },
+                                    onScrubFinished = finishScrub,
+                                    onFullRide = {
+                                        chartViewport = RideChartViewport.FULL
+                                        resetMap()
+                                    },
+                                    distanceTextAt = distAtIndex,
+                                    imperial = imperial,
+                                    liveShareIntervals = chartLiveIntervals,
+                                    strings = strings,
+                                )
+                            }
                         }
                     } else {
                         Text("No GPS data available", modifier = Modifier.align(Alignment.Center))
@@ -725,53 +1074,6 @@ fun RideDetailScreen(
                     // walk gives a flat line between 4 and 6 -- a real change in effort is under
                     // two km/h, which is indistinguishable from GPS noise at chart scale, where
                     // the same change is over a minute per kilometre.
-                    val chartUsesPace = chartPersona.usesPace
-                    val speeds = points.map { effortValue(it.speed, chartUsesPace, imperial) }
-                    // Range from the middle 90% of the series, not from its extremes.
-                    //
-                    // Pace is 1/speed, so it is violently asymmetric at the slow end: a sample at
-                    // walking speed is 15 min/km and one at a crawl is 55, while the fast end can
-                    // only ever reach zero. Ranging on min and max therefore lets a handful of
-                    // near-stationary samples own most of the axis and squashes the ride into a
-                    // band at the bottom. Filtering only the clamped ceiling was not enough --
-                    // the samples just below it do the same damage.
-                    //
-                    // Percentiles are the standard answer and cost nothing here; values outside
-                    // the range are clamped to the edges when drawn, so nothing is hidden.
-                    val sorted = speeds.sorted()
-                    val loIndex = ((sorted.size - 1) * 0.05f).toInt().coerceIn(0, sorted.size - 1)
-                    val hiIndex = ((sorted.size - 1) * 0.95f).toInt().coerceIn(0, sorted.size - 1)
-                    val rawMinSpeed = sorted.getOrElse(loIndex) { 0f }
-                    val rawMaxSpeed = sorted.getOrElse(hiIndex) { rawMinSpeed + 1f }
-                    val speedRange = if (rawMaxSpeed > rawMinSpeed) rawMaxSpeed - rawMinSpeed else 1f
-                    val minSpeed = rawMinSpeed - speedRange * 0.1f
-                    val maxSpeed = rawMaxSpeed + speedRange * 0.1f
-
-                    val alts = points.map { it.altitude.toFloat() }
-                    val rawMinAlt = alts.minOrNull() ?: 0f
-                    val rawMaxAlt = alts.maxOrNull() ?: 0f
-                    val altRange = if (rawMaxAlt > rawMinAlt) rawMaxAlt - rawMinAlt else 1f
-                    val minAlt = rawMinAlt - altRange * 0.1f
-                    val maxAlt = rawMaxAlt + altRange * 0.1f
-
-                    val cumulativeDistances = remember(points) {
-                        val distances = FloatArray(points.size)
-                        var totalDist = 0f
-                        for (i in 1 until points.size) {
-                            val prev = points[i - 1]
-                            val curr = points[i]
-                            if (!curr.isPaused) {
-                                val result = FloatArray(1)
-                                android.location.Location.distanceBetween(prev.latitude, prev.longitude, curr.latitude, curr.longitude, result)
-                                if (result[0] >= 3.5f) {
-                                    totalDist += result[0]
-                                }
-                            }
-                            distances[i] = totalDist
-                        }
-                        distances
-                    }
-
                     // TASK-253: the trim announces itself. Quietly dropping part of someone's own
                     // recording would be the same class of problem as deleting it -- they would
                     // have no way to know the chart was not the whole ride, and no way to ask for
@@ -802,66 +1104,53 @@ fun RideDetailScreen(
                         }
                     }
 
-                    val chartLiveIntervals = remember(
-                        ride.liveShareIntervalsJson,
-                        ride.isBroadcasted,
-                        ride.startTime,
-                        ride.endTime,
-                        points.lastOrNull()?.timestamp,
-                    ) {
-                        val parsed = LiveShareIntervals.parse(ride.liveShareIntervalsJson)
-                        if (parsed.isNotEmpty()) {
-                            parsed
-                        } else if (ride.isBroadcasted) {
-                            val fallbackEnd = (ride.endTime ?: points.lastOrNull()?.timestamp ?: ride.startTime)
-                                .coerceAtLeast(ride.startTime + 1L)
-                            listOf(LiveShareInterval(ride.startTime, fallbackEnd))
-                        } else {
-                            emptyList()
-                        }
-                    }
-
-                    CombinedMetricLineChart(
-                        points = points,
-                        usesPace = chartUsesPace,
-                        minSpeed = minSpeed,
-                        maxSpeed = maxSpeed,
-                        minAlt = minAlt,
-                        maxAlt = maxAlt,
-                        // C1: chart hues encode data series, not brand or state.
-                        speedColor = ChartSpeed,
-                        altColor = ChartAltitude,
-                        scrubIndex = (scrubIndex ?: points.lastIndex).coerceIn(points.indices),
-                        onScrub = { scrubIndex = it },
-                        imperial = imperial,
-                        liveShareIntervals = chartLiveIntervals,
-                        liveScrubBadgeText = strings.liveChartScrubLive,
-                        modifier = Modifier.fillMaxWidth().height(160.dp).padding(horizontal = 16.dp)
-                    )
-                    
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    val indexToShow = (scrubIndex ?: points.lastIndex).coerceIn(points.indices)
-                    val elapsedMs = points[indexToShow].timestamp - ride.startTime
-                    val elapsedFormatted = formatDuration(elapsedMs)
-                    val authoritativeDistKm = ((ride.postRideCalculation?.distance ?: 0.0) / 1000.0).toFloat()
-                    val lastCumDist = cumulativeDistances.lastOrNull()?.takeIf { it > 0.01f } ?: 1f
-                    val distKm = if (points[indexToShow].cumulativeDistanceMeters != null) {
-                        (points[indexToShow].cumulativeDistanceMeters!! / 1000.0).toFloat()
-                    } else if (scrubIndex == null || scrubIndex == points.size - 1) {
-                        authoritativeDistKm
+                    if (rideInspectionEnabled && chartReadModel.isPlottable) {
+                        RideInspectionInlineChartHost(
+                            points = points,
+                            readModel = chartReadModel,
+                            viewport = chartViewport,
+                            onViewportChange = { chartViewport = it },
+                            showAutoPauses = showAutoPauses,
+                            onToggleAutoPauses = {
+                                showAutoPauses = !showAutoPauses
+                                AnalyticsManager.trackAutoPauseToggled(showAutoPauses)
+                            },
+                            onExpand = {
+                                AnalyticsManager.trackRideDetailExpanded("chart")
+                                expandedInspect = true
+                            },
+                            usesPace = chartUsesPace,
+                            minSpeed = minSpeed,
+                            maxSpeed = maxSpeed,
+                            minAlt = minAlt,
+                            maxAlt = maxAlt,
+                            scrubIndexState = scrubIndexState,
+                            suspendUpdates = expandedInspect,
+                            onScrub = { scrubIndexState.value = it },
+                            distanceTextAt = distAtIndex,
+                            imperial = imperial,
+                            liveShareIntervals = chartLiveIntervals,
+                            strings = strings,
+                        )
                     } else {
-                        (cumulativeDistances[indexToShow] / lastCumDist) * authoritativeDistKm
+                        RideLegacyChartHost(
+                            points = points,
+                            rideStartTime = ride.startTime,
+                            usesPace = chartUsesPace,
+                            minSpeed = minSpeed,
+                            maxSpeed = maxSpeed,
+                            minAlt = minAlt,
+                            maxAlt = maxAlt,
+                            scrubIndexState = scrubIndexState,
+                            onScrub = { scrubIndexState.value = it },
+                            cumulativeDistances = cumulativeDistances,
+                            lastCumDist = lastCumDist,
+                            authoritativeDistKm = authoritativeDistKm,
+                            imperial = imperial,
+                            liveShareIntervals = chartLiveIntervals,
+                            strings = strings,
+                        )
                     }
-                    
-                    Text(
-                        text = "${strings.durationShortLabel}: $elapsedFormatted  |  ${strings.distanceShortLabel}: ${`in`.shvms.trackme.domain.UnitFormatter.rideDistance(distKm * 1000.0, imperial)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
                     
                     
                     Spacer(modifier = Modifier.height(16.dp))
@@ -952,7 +1241,7 @@ fun RideDetailScreen(
                             }
                         }
 
-                        TextButton(
+                        if (rideId >= 0) TextButton(
                             onClick = { showDeleteDialog = true },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 4.dp)
@@ -1300,12 +1589,21 @@ fun RideDetailScreen(
             null
         }
 
+        // TASK-421: the Share Studio tab, only while `rx_share_studio` is on (fails closed).
+        val studioFlags by (context.applicationContext as? TrackMeApp)?.featureFlagsManager?.flags?.collectAsState()
+            ?: remember { mutableStateOf(emptyMap()) }
+        val studioRide = templateRide?.takeIf { studioFlags[FeatureFlag.RX_SHARE_STUDIO] == true }
+
         ExportPreviewDialog(
             title = strings.exportPreviewTitle,
             initialRatio = Pair(AppConfig.HQ_IMAGE_WIDTH, AppConfig.HQ_IMAGE_RATIO_9_16),
             initialPrivacyTrim = true,
             templates = templatesSupport,
+            studio = studioRide?.let { current ->
+                { modifier -> ShareStudioPanel(current, strings, imperial, onDone = { showExportDialog = false }, modifier = modifier) }
+            },
             canExport = exportCanRender,
+            routeHiddenWhenTrimmed = routeHiddenWhenTrimmed,
             isExporting = exportInProgress,
             errorMessage = when (exportFailure) {
                 ExportPreviewFailure.Render -> strings.exportRetryMessage
@@ -1323,10 +1621,15 @@ fun RideDetailScreen(
             },
             videoAction = replayVideoAction
         ) { modifier, settings ->
-            val routePoints = remember(rideWithPoints?.points, settings.privacyTrim) {
+            val trimResult = remember(rideWithPoints?.points, settings.privacyTrim) {
                 val points = rideWithPoints?.points.orEmpty()
-                if (settings.privacyTrim) trimGpsPointsForExport(points, AppConfig.PRIVACY_TRIM_METERS) else points
+                if (settings.privacyTrim) {
+                    trimGpsPointsWithOutcome(points, AppConfig.PRIVACY_TRIM_METERS)
+                } else {
+                    `in`.shvms.trackme.domain.export.PrivacyTrimResult(points, hiddenTooShortToTrim = false)
+                }
             }
+            val routePoints = trimResult.points
             val exportPersona = remember(rideWithPoints?.ride?.persona) {
                 runCatching { RidePersona.valueOf(rideWithPoints?.ride?.persona ?: "") }.getOrDefault(RidePersona.AUTO)
             }
@@ -1335,7 +1638,10 @@ fun RideDetailScreen(
             }
             if (renderPlan.isEmpty) {
                 Box(modifier, contentAlignment = Alignment.Center) {
-                    Text(strings.notEnoughGpsDataForExport)
+                    Text(
+                        if (trimResult.hiddenTooShortToTrim) strings.routeHiddenTooShortToTrim
+                        else strings.notEnoughGpsDataForExport
+                    )
                 }
             } else {
                 val boundsLimitsLatLng = remember(renderPlan.boundsLimits) {
@@ -1445,7 +1751,10 @@ fun RideDetailScreen(
                         }
                     }
                     // Beside the Google mark the snapshot already carries, never over it.
-                    TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
+                    TrackMeMapAttribution(
+                        modifier = Modifier.align(Alignment.BottomStart),
+                        onLightMap = isLightExportBasemap(settings.mapType, darkTheme = settings.darkTheme),
+                    )
 
                     // The exporter stamps this lockup on every file; the preview never showed it,
                     // so the sharer only met it after exporting (SCOPE_1.8.4 §8.1). Mirrors
@@ -2150,8 +2459,7 @@ internal fun buildChartAccessibilityDescription(points: List<GPSPointEntity>, im
 
     val duration = formatDuration((points.last().timestamp - points.first().timestamp).coerceAtLeast(0L))
     val averageSpeedMps = points.map { it.speed.toDouble() }.average()
-    val minAltitude = points.minOf { it.altitude }
-    val maxAltitude = points.maxOf { it.altitude }
+    val altitudes = points.mapNotNull { it.altitude.takeIf(Double::isFinite) }
     val gapCount = points.zipWithNext().count { (previous, current) ->
         current.timestamp - previous.timestamp > 25_000L
     }
@@ -2161,8 +2469,14 @@ internal fun buildChartAccessibilityDescription(points: List<GPSPointEntity>, im
         else -> "$gapCount GPS signal gaps."
     }
 
-    return "Speed and altitude chart. Duration $duration. " +
-        "Average speed ${`in`.shvms.trackme.domain.UnitFormatter.speed(averageSpeedMps, imperial)}. " +
+    val averageSpeed = "Average speed ${`in`.shvms.trackme.domain.UnitFormatter.speed(averageSpeedMps, imperial)}. "
+    // No altitude data (every point 0.0 m): the chart draws no altitude series, so don't announce one.
+    if (altitudes.none { it != 0.0 }) {
+        return "Speed chart. Duration $duration. $averageSpeed$gapSummary"
+    }
+    val minAltitude = altitudes.min()
+    val maxAltitude = altitudes.max()
+    return "Speed and altitude chart. Duration $duration. $averageSpeed" +
         "Altitude from ${String.format(Locale.getDefault(), "%.0f", minAltitude)} to " +
         "${String.format(Locale.getDefault(), "%.0f", maxAltitude)} meters. $gapSummary"
 }
@@ -2198,4 +2512,288 @@ internal fun effortValue(speedMps: Float, usesPace: Boolean, imperial: Boolean):
     val minutes = `in`.shvms.trackme.domain.UnitFormatter
         .paceSecondsPerUnit(speedMps.toDouble(), imperial).toFloat() / 60f
     return minutes.coerceAtMost(`in`.shvms.trackme.domain.UnitFormatter.PACE_MAX_MINUTES.toFloat())
+}
+
+/**
+ * TASK-419 perf: dedicated GoogleMap recompose scope so scrubIndex changes never recompose
+ * RideDetailScreen, static polylines, pause markers, or the 100+ un-selected km clusters.
+ */
+@GoogleMapComposable
+@Composable
+private fun RideMapScrubOverlays(
+    points: List<GPSPointEntity>,
+    scrubIndexState: State<Int?>,
+    suspendUpdates: Boolean,
+    clusterMarkerLookup: Map<Int, Pair<RouteMarkerCluster, RouteDistanceMarker>>,
+    density: Float,
+    scrubIcon: BitmapDescriptor?,
+    imperial: Boolean,
+    strings: `in`.shvms.trackme.ui.localization.AppStrings,
+    onSelectCluster: (RouteMarkerCluster) -> Unit,
+) {
+    // Do not subscribe to scrubIndex while an opaque fullscreen dialog covers the map.
+    val lastVisibleScrub = remember { arrayOfNulls<Int>(1) }
+    val scrubIdx = if (suspendUpdates) {
+        lastVisibleScrub[0]
+    } else {
+        scrubIndexState.value.also { lastVisibleScrub[0] = it }
+    }
+    val scrubMarkerState = remember { MarkerState() }
+    val selectedMarkerState = remember { MarkerState() }
+    val selectedArrowState = remember { MarkerState() }
+    val arrowIcon = remember(density) { createDirectionArrowBitmap(density) }
+
+    if (scrubIdx == null || scrubIdx !in points.indices) return
+
+    val match = clusterMarkerLookup[scrubIdx]
+    if (match != null) {
+        val (cluster, marker) = match
+        val target = LatLng(cluster.latitude, cluster.longitude)
+        if (selectedMarkerState.position != target) selectedMarkerState.position = target
+        if (selectedArrowState.position != target) selectedArrowState.position = target
+        val shieldIcon = remember(cluster.label, density) {
+            createDistanceShieldBitmap(cluster.label, highlighted = true, density = density)
+        }
+        Marker(
+            state = selectedMarkerState,
+            title = cluster.label,
+            snippet = formatBearingDegrees(marker.bearingDegrees),
+            icon = shieldIcon,
+            anchor = androidx.compose.ui.geometry.Offset(0.5f, 1f),
+            zIndex = 2f,
+            onClick = {
+                onSelectCluster(cluster)
+                true
+            },
+        )
+        Marker(
+            state = selectedArrowState,
+            icon = arrowIcon,
+            rotation = marker.bearingDegrees.toFloat(),
+            flat = true,
+            anchor = androidx.compose.ui.geometry.Offset(0.5f, 1.55f),
+            zIndex = 2f,
+        )
+    }
+
+    val p = points[scrubIdx]
+    val scrubPos = LatLng(p.presentationLatitude, p.presentationLongitude)
+    if (scrubMarkerState.position != scrubPos) scrubMarkerState.position = scrubPos
+    Marker(
+        state = scrubMarkerState,
+        title = strings.scrub,
+        snippet = "${strings.speed}: ${`in`.shvms.trackme.domain.UnitFormatter.speed(p.speed.toDouble(), imperial)}",
+        icon = scrubIcon,
+        anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+        zIndex = 3f,
+    )
+}
+
+@Composable
+private fun RideInspectionInlineChartHost(
+    points: List<GPSPointEntity>,
+    readModel: RideChartReadModel,
+    viewport: RideChartViewport,
+    onViewportChange: (RideChartViewport) -> Unit,
+    showAutoPauses: Boolean,
+    onToggleAutoPauses: () -> Unit,
+    onExpand: () -> Unit,
+    usesPace: Boolean,
+    minSpeed: Float,
+    maxSpeed: Float,
+    minAlt: Float,
+    maxAlt: Float,
+    scrubIndexState: State<Int?>,
+    suspendUpdates: Boolean,
+    onScrub: (Int) -> Unit,
+    distanceTextAt: (Int) -> String,
+    imperial: Boolean,
+    liveShareIntervals: List<LiveShareInterval>,
+    strings: `in`.shvms.trackme.ui.localization.AppStrings,
+) {
+    // TASK-419 perf: keep scrubIndex reads isolated here and paused while ExpandedRideChartDialog covers it.
+    val lastVisibleScrub = remember { arrayOfNulls<Int>(1) }
+    val rawScrub = if (suspendUpdates) {
+        lastVisibleScrub[0]
+    } else {
+        scrubIndexState.value.also { lastVisibleScrub[0] = it }
+    }
+    val indexToShow = (rawScrub ?: points.lastIndex).coerceIn(points.indices)
+    // The expand icon lives on the chart's legend row; this bar only appears when it has a chip
+    // or a zoom to reset, so there is no empty row between the map and the chart.
+    val hasAutoPauses = readModel.autoPauseIntervals.isNotEmpty()
+    if (hasAutoPauses || viewport.isZoomed) {
+        RideChartControlsBar(
+            viewport = viewport,
+            showAutoPauses = showAutoPauses,
+            hasAutoPauses = hasAutoPauses,
+            onToggleAutoPauses = onToggleAutoPauses,
+            onReset = { onViewportChange(RideChartViewport.FULL) },
+            showFullRide = true,
+            strings = strings,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+    }
+    RideBoundedInspectionChart(
+        points = points,
+        readModel = readModel,
+        viewport = viewport,
+        onViewportChange = onViewportChange,
+        showAutoPauses = showAutoPauses,
+        usesPace = usesPace,
+        minSpeed = minSpeed,
+        maxSpeed = maxSpeed,
+        minAlt = minAlt,
+        maxAlt = maxAlt,
+        speedColor = ChartSpeed,
+        altColor = ChartAltitude,
+        scrubIndex = indexToShow,
+        onScrub = onScrub,
+        imperial = imperial,
+        liveShareIntervals = liveShareIntervals,
+        strings = strings,
+        // 190 dp of chart plus the legend row above it.
+        modifier = Modifier.fillMaxWidth().height(214.dp).padding(horizontal = 16.dp),
+        showLegend = true,
+        onExpand = onExpand,
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    RideInspectorSummaryRow(
+        readModel = readModel,
+        scrubIndex = indexToShow,
+        distanceText = distanceTextAt(indexToShow),
+        isLiveWindow = LiveShareIntervals.containsTimestamp(liveShareIntervals, points[indexToShow].timestamp),
+        showAutoPauses = showAutoPauses,
+        strings = strings,
+        modifier = Modifier.padding(horizontal = 16.dp),
+        onFocusPause = { pause ->
+            if (readModel.maxVisualX > 0f) {
+                val pad = (pause.endVisualX - pause.startVisualX)
+                    .coerceAtLeast(readModel.maxVisualX * 0.01f) * 0.5f
+                onViewportChange(
+                    viewport.focusInterval(
+                        start = (pause.startVisualX - pad) / readModel.maxVisualX,
+                        end = (pause.endVisualX + pad) / readModel.maxVisualX,
+                    )
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun RideSplitChartPanel(
+    points: List<GPSPointEntity>,
+    readModel: RideChartReadModel,
+    viewport: RideChartViewport,
+    onViewportChange: (RideChartViewport) -> Unit,
+    showAutoPauses: Boolean,
+    onToggleAutoPauses: () -> Unit,
+    usesPace: Boolean,
+    minSpeed: Float,
+    maxSpeed: Float,
+    minAlt: Float,
+    maxAlt: Float,
+    scrubIndexState: State<Int?>,
+    onScrub: (Int) -> Unit,
+    distanceTextAt: (Int) -> String,
+    imperial: Boolean,
+    liveShareIntervals: List<LiveShareInterval>,
+    strings: `in`.shvms.trackme.ui.localization.AppStrings,
+    onScrubFinished: () -> Unit,
+    onFullRide: () -> Unit,
+) {
+    val indexToShow = (scrubIndexState.value ?: points.lastIndex).coerceIn(points.indices)
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (readModel.autoPauseIntervals.isNotEmpty()) RideChartControlsBar(
+            viewport = viewport,
+            showAutoPauses = showAutoPauses,
+            hasAutoPauses = readModel.autoPauseIntervals.isNotEmpty(),
+            onToggleAutoPauses = onToggleAutoPauses,
+            onReset = onFullRide,
+            showFullRide = false,
+            strings = strings,
+        )
+        if (readModel.isPlottable) {
+            RideBoundedInspectionChart(
+                points = points, readModel = readModel, viewport = viewport,
+                onViewportChange = onViewportChange, showAutoPauses = showAutoPauses, usesPace = usesPace,
+                minSpeed = minSpeed, maxSpeed = maxSpeed, minAlt = minAlt, maxAlt = maxAlt,
+                speedColor = ChartSpeed, altColor = ChartAltitude,
+                scrubIndex = indexToShow, onScrub = onScrub, imperial = imperial,
+                liveShareIntervals = liveShareIntervals, strings = strings,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                onScrubFinished = onScrubFinished, onFullRide = onFullRide,
+            )
+            RideInspectorSummaryRow(
+                readModel = readModel, scrubIndex = indexToShow, distanceText = distanceTextAt(indexToShow),
+                isLiveWindow = LiveShareIntervals.containsTimestamp(liveShareIntervals, points[indexToShow].timestamp),
+                showAutoPauses = showAutoPauses, strings = strings,
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        androidx.compose.material3.AssistChip(onClick = onFullRide, label = { Text(strings.fullRide) })
+    }
+}
+
+@Composable
+private fun RideLegacyChartHost(
+    points: List<GPSPointEntity>,
+    rideStartTime: Long,
+    usesPace: Boolean,
+    minSpeed: Float,
+    maxSpeed: Float,
+    minAlt: Float,
+    maxAlt: Float,
+    scrubIndexState: State<Int?>,
+    onScrub: (Int) -> Unit,
+    cumulativeDistances: FloatArray,
+    lastCumDist: Float,
+    authoritativeDistKm: Float,
+    imperial: Boolean,
+    liveShareIntervals: List<LiveShareInterval>,
+    strings: `in`.shvms.trackme.ui.localization.AppStrings,
+) {
+    val scrubIndex = scrubIndexState.value
+    val indexToShow = (scrubIndex ?: points.lastIndex).coerceIn(points.indices)
+    val elapsedMs = points[indexToShow].timestamp - rideStartTime
+    val elapsedFormatted = formatDuration(elapsedMs)
+    CombinedMetricLineChart(
+        points = points,
+        usesPace = usesPace,
+        minSpeed = minSpeed,
+        maxSpeed = maxSpeed,
+        minAlt = minAlt,
+        maxAlt = maxAlt,
+        // C1: chart hues encode data series, not brand or state.
+        speedColor = ChartSpeed,
+        altColor = ChartAltitude,
+        scrubIndex = indexToShow,
+        onScrub = onScrub,
+        imperial = imperial,
+        liveShareIntervals = liveShareIntervals,
+        liveScrubBadgeText = strings.liveChartScrubLive,
+        modifier = Modifier.fillMaxWidth().height(160.dp).padding(horizontal = 16.dp)
+    )
+    Spacer(modifier = Modifier.height(16.dp))
+    val distKm = if (points[indexToShow].cumulativeDistanceMeters != null) {
+        (points[indexToShow].cumulativeDistanceMeters!! / 1000.0).toFloat()
+    } else if (scrubIndex == null || scrubIndex == points.size - 1) {
+        authoritativeDistKm
+    } else {
+        (cumulativeDistances[indexToShow] / lastCumDist) * authoritativeDistKm
+    }
+    Text(
+        text = "${strings.durationShortLabel}: $elapsedFormatted  |  ${strings.distanceShortLabel}: ${`in`.shvms.trackme.domain.UnitFormatter.rideDistance(distKm * 1000.0, imperial)}",
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+    )
 }

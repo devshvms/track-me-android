@@ -191,7 +191,7 @@ class AppDatabaseUpgradeTest {
         val declared = Regex("""version\s*=\s*(\d+)""")
             .find(source("data/local/AppDatabase.kt"))
             ?.groupValues?.get(1)?.toInt()
-        assertEquals("could not read the @Database version", 23, declared)
+        assertEquals("could not read the @Database version", 24, declared)
 
         val oldest = registered.minOf { it.first }
         val reachable = registered.toMap()
@@ -281,7 +281,107 @@ class AppDatabaseUpgradeTest {
     fun `the shipped schema declares no emergency entity`() {
         val entities = source("data/local/AppDatabase.kt")
             .substringAfter("entities = [").substringBefore("]")
-        assertEquals("RideEntity::class,GPSPointEntity::class", entities.filter { !it.isWhitespace() })
+        val compact = entities.filter { !it.isWhitespace() }
+        assertFalse("emergency entity must never reappear", compact.contains("Emergency", ignoreCase = true))
+        assertEquals(
+            "RideEntity::class,GPSPointEntity::class,RideGroupEntity::class,RideGroupLegEntity::class",
+            compact,
+        )
+    }
+
+    @Test
+    fun `MIGRATION_23_24 upgrades a populated v23 Room db, passes schema validation, and enforces unique group legs`() {
+        val file = File.createTempFile("trackme-migration-23-24", ".db").also { it.delete() }
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        try {
+            // Seed a real Room-created schema so downgrade matches v23 byte-for-byte, then let
+            // Room execute MIGRATION_23_24 and run its strict onValidateSchema identity check.
+            val seedDb = androidx.room.Room.databaseBuilder(context, AppDatabase::class.java, file.absolutePath)
+                .allowMainThreadQueries()
+                .build()
+            val sql = seedDb.openHelper.writableDatabase
+            sql.execSQL("DROP TABLE `ride_group_legs`")
+            sql.execSQL("DROP TABLE `ride_groups`")
+            // Robolectric SQLite (< 3.35) does not support ALTER TABLE DROP COLUMN; rebuild `rides`
+            // from Room's own schema minus `earnedAchievementsJson` and keep the Room-created index.
+            val ridesCreateSql = sql.query(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='rides'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                cursor.getString(0)
+            }
+            val ridesV23CreateSql = ridesCreateSql
+                .replace("CREATE TABLE `rides`", "CREATE TABLE `rides_v23`")
+                .replace(", `earnedAchievementsJson` TEXT", "")
+                .replace("`earnedAchievementsJson` TEXT, ", "")
+            assertFalse("rides_v23 schema must omit earnedAchievementsJson", ridesV23CreateSql.contains("earnedAchievementsJson"))
+            sql.execSQL(ridesV23CreateSql)
+            sql.execSQL("DROP TABLE `rides`")
+            sql.execSQL("ALTER TABLE `rides_v23` RENAME TO `rides`")
+            sql.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_rides_dashboard_summary` ON `rides` (`qualifiesForStats`, `pendingDelete`, `isSample`, `startTime`)"
+            )
+            sql.execSQL(
+                "INSERT INTO `rides` (`id`, `startTime`, `endTime`, `sourceInfo`, `isBroadcasted`, `isSynced`, `pendingDelete`, `persona`, `isSample`, `dashboardActiveDurationMillis`, `dashboardPointCount`, `dashboardMetadataVersion`, `qualifiesForStats`, `source`, `wasGroupRide`, `liveShareMode`, `liveShareIntervalsJson`) " +
+                    "VALUES (1, 1700000000000, 1700003600000, 'Android Device', 1, 1, 0, 'RUN', 0, 3500000, 1, 2, 1, 'RECORDED', 0, 'PARTIAL', '[[1700000000000,1700001800000]]')"
+            )
+            sql.execSQL(
+                "INSERT INTO `gps_points` (`id`, `rideId`, `latitude`, `longitude`, `altitude`, `accuracy`, `speed`, `timestamp`, `isPaused`, `pauseOrigin`) " +
+                    "VALUES (10, 1, 12.9, 77.6, 900.0, 4.0, 2.8, 1700000000000, 1, 'AUTO')"
+            )
+            sql.execSQL("PRAGMA user_version = 23")
+            seedDb.close()
+
+            val upgraded = androidx.room.Room.databaseBuilder(context, AppDatabase::class.java, file.absolutePath)
+                .addMigrations(AppDatabase.MIGRATION_23_24)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                kotlinx.coroutines.runBlocking {
+                    val rideWithPoints = upgraded.rideDao().getRideWithPointsById(1L)
+                    assertTrue("migrated v23 ride must exist", rideWithPoints != null)
+                    assertEquals("RUN", rideWithPoints!!.ride.persona)
+                    assertEquals("PARTIAL", rideWithPoints.ride.liveShareMode)
+                    assertEquals(null, rideWithPoints.ride.earnedAchievementsJson)
+                    assertEquals(1, rideWithPoints.points.size)
+                    assertEquals(`in`.shvms.trackme.data.local.entity.PauseOrigin.AUTO, rideWithPoints.points[0].pauseOrigin)
+
+                    upgraded.rideGroupDao().upsertGroup(
+                        `in`.shvms.trackme.data.local.entity.RideGroupEntity(
+                            groupId = "grp-1",
+                            persona = "RUN",
+                            createdAtMillis = 1700005000000L,
+                            updatedAtMillis = 1700005000000L,
+                        )
+                    )
+                    upgraded.rideGroupDao().insertLegs(
+                        listOf(
+                            `in`.shvms.trackme.data.local.entity.RideGroupLegEntity(groupId = "grp-1", sourceRideId = "1", legOrder = 0),
+                            `in`.shvms.trackme.data.local.entity.RideGroupLegEntity(groupId = "grp-1", sourceRideId = "2", legOrder = 1),
+                        )
+                    )
+                    assertEquals(1, upgraded.rideGroupDao().getActiveGroups().size)
+                    assertEquals(2, upgraded.rideGroupDao().getLegsForGroup("grp-1").size)
+
+                    var duplicateFailed = false
+                    try {
+                        upgraded.rideGroupDao().insertLegs(
+                            listOf(`in`.shvms.trackme.data.local.entity.RideGroupLegEntity(groupId = "grp-1", sourceRideId = "1", legOrder = 2))
+                        )
+                    } catch (_: android.database.sqlite.SQLiteConstraintException) {
+                        duplicateFailed = true
+                    }
+                    assertTrue("UNIQUE(sourceRideId) must reject duplicate active membership", duplicateFailed)
+
+                    upgraded.rideGroupDao().deleteGroupById("grp-1")
+                    assertEquals(0, upgraded.rideGroupDao().getLegsForGroup("grp-1").size)
+                }
+            } finally {
+                upgraded.close()
+            }
+        } finally {
+            file.delete()
+        }
     }
 
     private fun tableExists(db: androidx.sqlite.db.SupportSQLiteDatabase, name: String): Boolean =

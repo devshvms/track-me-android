@@ -26,6 +26,9 @@ enum class RideEndOutcome {
 
   /** Discarded at the user's request from the near-empty-ride prompt. */
   DISCARDED_BY_USER,
+
+  /** Finalization failed while ending the ride; raw points remain stored locally. */
+  SAVE_FAILED,
 }
 
 /** Process-local TASK-274 evidence. It is never persisted, synced, or used by release behavior. */
@@ -125,8 +128,29 @@ class TrackingManager {
         _trackingState.value = state
     }
 
+    private val rawPathPoints = ArrayList<LatLng>()
+    @Volatile
+    private var mapVisible: Boolean = true
+
+    fun setMapVisible(visible: Boolean) {
+        if (mapVisible == visible) return
+        mapVisible = visible
+        if (visible) {
+            synchronized(rawPathPoints) {
+                _pathPoints.value = rawPathPoints.toList()
+            }
+        }
+    }
+
+    fun lastPathPoint(): LatLng? = synchronized(rawPathPoints) { rawPathPoints.lastOrNull() }
+
     fun addPathPoint(point: LatLng) {
-        _pathPoints.value = _pathPoints.value + point
+        synchronized(rawPathPoints) {
+            rawPathPoints.add(point)
+            if (mapVisible) {
+                _pathPoints.value = rawPathPoints.toList()
+            }
+        }
     }
 
     fun updateSpeed(speed: Float) {
@@ -188,6 +212,9 @@ class TrackingManager {
      * future caller should not route around it.
      */
     fun reset() {
+        synchronized(rawPathPoints) {
+            rawPathPoints.clear()
+        }
         _pathPoints.value = emptyList()
         _currentSpeed.value = 0f
         _totalDistance.value = 0f

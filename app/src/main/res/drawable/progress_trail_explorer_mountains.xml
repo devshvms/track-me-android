@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="400dp" android:height="260dp" android:viewportWidth="400" android:viewportHeight="260">
+    <!-- Derived from 04-explorer-mountains.svg in assets-generation/1.9.6/trail. -->
+    <path android:pathData="M20,210 L130,70 L240,210 Z" android:fillColor="#475569" />
+    <path android:pathData="M130,70 L240,210 L180,210 Z" android:fillColor="#334155" />
+    <path android:pathData="M130,70 L108,98 L120,94 L132,104 L144,94 L152,98 Z" android:fillColor="#E2E8F0" />
+    <path android:pathData="M170,210 L290,50 L400,210 Z" android:fillColor="#64748B" />
+    <path android:pathData="M290,50 L400,210 L330,210 Z" android:fillColor="#475569" />
+    <path android:pathData="M290,50 L266,82 L280,78 L292,90 L306,78 L316,84 Z" android:fillColor="#E2E8F0" />
+    <path android:pathData="M250.000,206.000 L255.715,204.171 M261.429,202.343 L267.144,200.514 M272.858,198.685 L278.573,196.857 M284.287,195.028 L290.002,193.199 M295.716,191.371 L300.000,190.000 M300.000,190.000 L298.642,189.357 M293.220,186.788 L287.797,184.220 M282.375,181.651 L276.953,179.083 M271.530,176.514 L266.108,173.946 M263.359,171.482 L268.966,169.346 M274.573,167.210 L280.180,165.074 M285.787,162.938 L291.394,160.802 M297.001,158.666 L302.608,156.530 M299.966,153.983 L294.599,151.300 M289.233,148.616 L283.866,145.933 M278.500,143.250 L273.133,140.566" android:strokeColor="#94A3B8" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M0 214 Q100 200 200 214 T400 214 V260 H0Z" android:fillColor="#3E8E66" />
+    <path android:pathData="M0 242 Q120 228 240 244 T400 238 V260 H0Z" android:fillColor="#2F6B4F" />
+</vector>

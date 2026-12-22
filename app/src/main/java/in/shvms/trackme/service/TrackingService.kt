@@ -29,9 +29,11 @@ import `in`.shvms.trackme.data.local.entity.PauseOrigin
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.data.local.entity.presentationLatitude
 import `in`.shvms.trackme.data.local.entity.presentationLongitude
+import `in`.shvms.trackme.data.remote.LivePresence
 import `in`.shvms.trackme.data.remote.LiveShareManager
 import `in`.shvms.trackme.data.remote.LiveShareStatus
 import `in`.shvms.trackme.data.remote.LiveShareStopKind
+import `in`.shvms.trackme.domain.live.coordinateRideEndFinalization
 import `in`.shvms.trackme.analytics.AnalyticsManager
 import `in`.shvms.trackme.utils.RideUtils
 import `in`.shvms.trackme.utils.StorageHealthMonitor
@@ -522,7 +524,7 @@ class TrackingService : Service() {
             ?: lastV2DisplayPoint
             ?: TrackingV2Point(location.latitude, location.longitude).also { lastV2DisplayPoint = it }
         val displayLatLng = LatLng(displayPoint.latitude, displayPoint.longitude)
-        if (trackingManager.pathPoints.value.lastOrNull() != displayLatLng) {
+        if (trackingManager.lastPathPoint() != displayLatLng) {
             trackingManager.addPathPoint(displayLatLng)
         }
         updateStillness(stationary, location.time)
@@ -595,6 +597,7 @@ class TrackingService : Service() {
         anchorLon: Double? = null,
     ) {
         pushLiveShareSnapshot(
+            sampledAtMs = location.time,
             lat = anchorLat ?: location.latitude,
             lon = anchorLon ?: location.longitude,
             speedKmh = if (isPaused) 0f else speedKmh,
@@ -607,6 +610,7 @@ class TrackingService : Service() {
     }
 
     private fun pushLiveShareSnapshot(
+        sampledAtMs: Long? = null,
         lat: Double,
         lon: Double,
         speedKmh: Float?,
@@ -672,6 +676,16 @@ class TrackingService : Service() {
             configuredIntervalMs = configuredIntervalMs,
             isPowerSaveOrLowBattery = effectivePowerSave,
         )
+        // TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
+        // period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
+        // cadence above, and the switch off is exactly the shipped behaviour.
+        val presenceIdle = LivePresence.isIdle(
+            enabled = (application as? TrackMeApp)?.featureFlagsManager
+                ?.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_IDLE_CADENCE) == true,
+            track = liveShareManager.presenceTrack(liveShareState.sessionId),
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+        )
+        val pushIntervalMs = LivePresence.intervalMs(hibernation.effectiveIntervalMs, presenceIdle)
         if (liveShareState.isZeroViewerHibernating != hibernation.isHibernating ||
             liveShareState.zeroViewersSinceEpochMs != hibernation.zeroViewersSinceEpochMs
         ) {
@@ -690,7 +704,8 @@ class TrackingService : Service() {
                     sessionId = activeId,
                     isHibernating = true,
                     idleSeconds = hibernation.idleDurationMs / 1000L,
-                    intervalSeconds = hibernation.effectiveIntervalMs / 1000L,
+                    // TASK-426: the interval uploads actually use, idle minute included.
+                    intervalSeconds = pushIntervalMs / 1000L,
                 )
             }
         } else if (!hibernation.isHibernating && lastReportedZeroViewerHibernating == true) {
@@ -700,17 +715,17 @@ class TrackingService : Service() {
                     sessionId = activeId,
                     isHibernating = false,
                     idleSeconds = 0L,
-                    intervalSeconds = hibernation.effectiveIntervalMs / 1000L,
+                    intervalSeconds = pushIntervalMs / 1000L,
                 )
             }
         }
         val maxPushDelayMs = maxOf(
             15_000L,
-            hibernation.effectiveIntervalMs + if (hibernation.isHibernating) 15_000L else 0L
+            pushIntervalMs + if (hibernation.isHibernating || presenceIdle) 15_000L else 0L
         )
         val baseRequiredDelayMs = LiveShareManager.computePushBackoffDelay(
             consecutiveFailures = liveShareConsecutiveFailures,
-            baseIntervalMs = hibernation.effectiveIntervalMs,
+            baseIntervalMs = pushIntervalMs,
             maxIntervalMs = maxPushDelayMs,
         )
         val requiredDelayMs = if (isPaused) maxOf(baseRequiredDelayMs, 45_000L) else baseRequiredDelayMs
@@ -725,6 +740,7 @@ class TrackingService : Service() {
         serviceScope.launch {
             try {
                 val res = liveShareManager.pushLocation(
+                    sampledAtMs = sampledAtMs,
                     lat = targetCoords.first,
                     lon = targetCoords.second,
                     batteryLevel = batteryLevel,
@@ -838,8 +854,47 @@ class TrackingService : Service() {
         observeLiveShareIntervals()
 
         dwellDetector.isAutoTripChainingEnabled = app.preferencesManager.autoTripChainingEnabled.value
+        dwellDetector.autoCompleteEnabledOverride = app.preferencesManager.autoCompleteRideEnabled.value
+        dwellDetector.standbyAutoStartEnabledOverride = app.preferencesManager.standbyAutoStartEnabled.value
         dwellDetector.autoEndDwellMinutes = app.preferencesManager.autoEndDwellMinutes.value
         dwellDetector.isAutoEndCropDwellEnabled = app.preferencesManager.autoEndCropDwellEnabled.value
+        dwellDetector.isWalkDepartureEnabled =
+            app.featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_WALK_DEPARTURE)
+        dwellDetector.isFootPersona =
+            trackingManager.selectedPersona.value == `in`.shvms.trackme.domain.model.RidePersona.RUN ||
+                trackingManager.selectedPersona.value == `in`.shvms.trackme.domain.model.RidePersona.WALK
+
+        serviceScope.launch {
+            app.featureFlagsManager.flags.collect { flags ->
+                dwellDetector.isWalkDepartureEnabled =
+                    flags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_WALK_DEPARTURE] == true
+            }
+        }
+        serviceScope.launch {
+            trackingManager.selectedPersona.collect { persona ->
+                dwellDetector.isFootPersona =
+                    persona == `in`.shvms.trackme.domain.model.RidePersona.RUN ||
+                        persona == `in`.shvms.trackme.domain.model.RidePersona.WALK
+            }
+        }
+        serviceScope.launch {
+            app.preferencesManager.autoCompleteRideEnabled.collect { enabled ->
+                dwellDetector.autoCompleteEnabledOverride = enabled
+            }
+        }
+        serviceScope.launch {
+            app.preferencesManager.standbyAutoStartEnabled.collect { enabled ->
+                withContext(Dispatchers.Main.immediate) {
+                    dwellDetector.standbyAutoStartEnabledOverride = enabled
+                    if (!enabled &&
+                        (dwellDetector.state == DwellState.STANDBY_WAITING_FOR_NEXT_TRIP ||
+                            trackingManager.isStandbyActive.value)
+                    ) {
+                        stopStandbyMode()
+                    }
+                }
+            }
+        }
 
         serviceScope.launch {
             app.preferencesManager.autoTripChainingEnabled.collect { enabled ->
@@ -989,6 +1044,7 @@ class TrackingService : Service() {
             ACTION_PAUSE_SERVICE -> pauseTracking()
             ACTION_STOP_STANDBY -> {
                 stopStandbyMode()
+                cancelReadyForNextTripNotification()
                 if (currentRideId == null &&
                     currentState == TrackingState.IDLE &&
                     PresenceStreamPolicy.canStopService(currentState, presenceMode)
@@ -1048,6 +1104,7 @@ class TrackingService : Service() {
         dwellDetector.reset()
         trackingManager.setStandbyActive(false)
         trackingManager.setCurrentRideAutoStarted(false)
+        cancelReadyForNextTripNotification()
         try {
             createNotificationChannels()
         wireGroupAlerts()
@@ -1598,32 +1655,54 @@ class TrackingService : Service() {
         }
 
         serviceScope.launch {
-            // Location and pause callbacks persist asynchronously. Drain the ordered snapshot from
-            // this ride before reading it back for final metrics, route metadata, and sync.
-            pointWriteChain.awaitPending()
-            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE || liveShareManager.state.value.stopOnRideEnd) {
-                liveShareManager.stopSession(
-                    reason = "Ride ended by user.",
-                    stopKind = LiveShareStopKind.RIDER_CONFIRMED,
-                    distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
-                )
-            }
-            if (!preserveRideForRecovery) {
+            // Location and pause callbacks persist asynchronously. Drain the ordered snapshot and
+            // attempt local ride finalization BEFORE waiting on the Live Share /stop network call.
+            // If saving throws a non-cancellation error, surface SAVE_FAILED and still stop the
+            // ending Live Share session so viewers never hang indefinitely.
+            val finalizeAction: (suspend () -> Unit)? = if (!preserveRideForRecovery) {
                 rideToProcess?.let { rideId ->
-                    finalizeRide(
-                        rideId = rideId,
-                        finalDistance = finalDistance,
-                        finalDuration = finalDuration,
-                        finalElapsedDuration = finalElapsedDuration,
-                        discardNearEmptyRide = discardNearEmptyRide,
-                        pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
-                        liveShareIntervals = capturedLiveShareIntervals,
-                        trackingV2Live = trackingV2Live,
-                        trackingV2Final = trackingV2Final,
-                        trackingV1Diagnostics = trackingV1Diagnostics,
-                    )
+                    suspend {
+                        finalizeRide(
+                            rideId = rideId,
+                            finalDistance = finalDistance,
+                            finalDuration = finalDuration,
+                            finalElapsedDuration = finalElapsedDuration,
+                            discardNearEmptyRide = discardNearEmptyRide,
+                            pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
+                            liveShareIntervals = capturedLiveShareIntervals,
+                            trackingV2Live = trackingV2Live,
+                            trackingV2Final = trackingV2Final,
+                            trackingV1Diagnostics = trackingV1Diagnostics,
+                        )
+                    }
                 }
+            } else {
+                null
             }
+            coordinateRideEndFinalization(
+                awaitPendingWrites = { pointWriteChain.awaitPending() },
+                finalizeRide = finalizeAction,
+                shouldStopLiveShare = {
+                    liveShareManager.state.value.status == LiveShareStatus.ACTIVE ||
+                        liveShareManager.state.value.stopOnRideEnd
+                },
+                stopLiveShare = {
+                    liveShareManager.stopSession(
+                        reason = "Ride ended by user.",
+                        stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+                        distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
+                    )
+                },
+                onSaveFailure = { error ->
+                    val app = application as? TrackMeApp
+                    app?.errorLogger?.log("Ride finalization failed on manual stop")
+                    app?.errorLogger?.recordException(error)
+                    trackingManager.emitRideEndOutcome(RideEndOutcome.SAVE_FAILED)
+                },
+                onStopFailure = { error ->
+                    (application as? TrackMeApp)?.errorLogger?.recordException(error)
+                },
+            )
 
             // §6.1.4 #22. Evaluated after the ride is finalized, so "is a ride active" is settled
             // rather than being read mid-teardown. A rider who finishes first and stays in the
@@ -1738,12 +1817,11 @@ class TrackingService : Service() {
     }
 
     /**
-     * TASK-372: Arms 2-hour low-power standby directly from Home top-slot opt-in when idle.
-     * Calls [startForeground] synchronously so Android's 5-second FGS contract is always satisfied.
+     * TASK-393 (Play 27 Jan 2027 compliance): idle hands-free standby no longer runs a location
+     * foreground service. Posts a plain "Ready for next trip" notification with a Start action
+     * and stops the foreground service when no active ride or group presence needs it.
      */
     private fun armStandbyFromHome(trigger: String = "home_opt_in") {
-        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         try {
             createNotificationChannels()
             wireGroupAlerts()
@@ -1761,23 +1839,11 @@ class TrackingService : Service() {
             return
         }
 
-        if (!hasFine && !hasCoarse) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
         dwellDetector.isAutoTripChainingEnabled = true
         if (currentRideId != null || currentState != TrackingState.IDLE || isLiveShareBlockingDwell()) {
             return
         }
-        val anchorLoc = lastLocation
-        serviceScope.launch {
-            enterStandbyMode(
-                anchorLat = anchorLoc?.latitude,
-                anchorLng = anchorLoc?.longitude,
-                trigger = trigger,
-            )
-        }
+        enterReadyForNextTrip(trigger = trigger)
     }
 
     private fun stopTrackingForAutoChaining(
@@ -1818,27 +1884,44 @@ class TrackingService : Service() {
         setPersistedPausedSession(false)
 
         serviceScope.launch {
-            pointWriteChain.awaitPending()
-            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE || liveShareManager.state.value.stopOnRideEnd) {
-                liveShareManager.stopSession(
-                    reason = "Ride auto-ended.",
-                    stopKind = LiveShareStopKind.AUTO_DWELL_ENDED,
-                    distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
-                )
-            }
-            finalizeRide(
-                rideId = rideId,
-                finalDistance = finalDistance,
-                finalDuration = finalDuration,
-                finalElapsedDuration = finalElapsedDuration,
-                discardNearEmptyRide = false,
-                pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
-                autoEndDwellMinutes = autoEndDwellMinutes,
-                wasGpsThrottledAtAutoEnd = wasGpsThrottledAtAutoEnd,
-                liveShareIntervals = capturedLiveShareIntervals,
-                trackingV2Live = trackingV2Live,
-                trackingV2Final = trackingV2Final,
-                trackingV1Diagnostics = trackingV1Diagnostics,
+            coordinateRideEndFinalization(
+                awaitPendingWrites = { pointWriteChain.awaitPending() },
+                finalizeRide = {
+                    finalizeRide(
+                        rideId = rideId,
+                        finalDistance = finalDistance,
+                        finalDuration = finalDuration,
+                        finalElapsedDuration = finalElapsedDuration,
+                        discardNearEmptyRide = false,
+                        pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
+                        autoEndDwellMinutes = autoEndDwellMinutes,
+                        wasGpsThrottledAtAutoEnd = wasGpsThrottledAtAutoEnd,
+                        liveShareIntervals = capturedLiveShareIntervals,
+                        trackingV2Live = trackingV2Live,
+                        trackingV2Final = trackingV2Final,
+                        trackingV1Diagnostics = trackingV1Diagnostics,
+                    )
+                },
+                shouldStopLiveShare = {
+                    liveShareManager.state.value.status == LiveShareStatus.ACTIVE ||
+                        liveShareManager.state.value.stopOnRideEnd
+                },
+                stopLiveShare = {
+                    liveShareManager.stopSession(
+                        reason = "Ride auto-ended.",
+                        stopKind = LiveShareStopKind.AUTO_DWELL_ENDED,
+                        distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
+                    )
+                },
+                onSaveFailure = { error ->
+                    val app = application as? TrackMeApp
+                    app?.errorLogger?.log("Ride finalization failed on auto-end")
+                    app?.errorLogger?.recordException(error)
+                    trackingManager.emitRideEndOutcome(RideEndOutcome.SAVE_FAILED)
+                },
+                onStopFailure = { error ->
+                    (application as? TrackMeApp)?.errorLogger?.recordException(error)
+                },
             )
 
             enterStandbyMode(
@@ -1854,55 +1937,89 @@ class TrackingService : Service() {
         anchorLng: Double?,
         trigger: String,
     ) {
-        if (!dwellDetector.isAutoTripChainingEnabled || isLiveShareBlockingDwell() || currentRideId != null) {
-            withContext(Dispatchers.Main.immediate) {
-                stopStandbyMode()
-            }
-            return
-        }
-
-        val nowWallMs = System.currentTimeMillis()
-        val nowElapsedMs = SystemClock.elapsedRealtime()
-        standbyStartedAtWallMs = nowWallMs
-        standbyStartedAtElapsedMs = nowElapsedMs
-        dwellDetector.transitionToStandby(
-            lastAnchorLat = anchorLat,
-            lastAnchorLng = anchorLng,
-            nowEpochMs = nowWallMs,
-        )
-        trackingManager.setStandbyActive(true)
-        AnalyticsManager.trackHandsFreeStandbyArmed(
-            trigger = trigger,
-            timeoutMinutes = HandsFreeReliabilityPolicy.STANDBY_TIMEOUT_MINUTES,
-        )
-
-        standbyTimeoutJob?.cancel()
-        standbyTimeoutJob = serviceScope.launch {
-            // Hard 2-hour standby cap checked on 30s elapsed-realtime ticks so Doze cannot extend it.
-            val capMs = dwellDetector.maxStandbyWindowMs.takeIf { it > 0L } ?: MAX_STANDBY_DURATION_MS
-            while (isActive) {
-                val startedElapsed = standbyStartedAtElapsedMs ?: nowElapsedMs
-                val elapsed = SystemClock.elapsedRealtime() - startedElapsed
-                if (elapsed >= capMs) break
-                delay(minOf(30_000L, (capMs - elapsed).coerceAtLeast(1_000L)))
-            }
-            withContext(Dispatchers.Main.immediate) {
-                stopStandbyMode()
-            }
-        }
-
         withContext(Dispatchers.Main.immediate) {
             if (!dwellDetector.isAutoTripChainingEnabled || isLiveShareBlockingDwell() || currentRideId != null) {
                 stopStandbyMode()
             } else {
-                val started = locationHelper.startStandbyTracking(locationCallback)
-                if (!started) {
-                    stopStandbyMode()
-                } else {
-                    postTrackingNotification(force = true)
-                }
+                enterReadyForNextTrip(trigger = trigger)
             }
         }
+    }
+
+    /**
+     * TASK-393: Replaces idle location-FGS standby on Android with a plain non-ongoing
+     * "Ready for next trip" notification carrying a Start action (no location collected while idle).
+     */
+    private fun enterReadyForNextTrip(trigger: String) {
+        standbyTimeoutJob?.cancel()
+        standbyTimeoutJob = null
+        standbyStartedAtWallMs = null
+        standbyStartedAtElapsedMs = null
+        dwellDetector.reset()
+        trackingManager.setStandbyActive(false)
+        motionSensorManager.stopListening()
+        locationHelper.stopLocationTracking(locationCallback)
+        presenceStreamActive = false
+        AnalyticsManager.trackHandsFreeStandbyArmed(
+            trigger = trigger,
+            timeoutMinutes = HandsFreeReliabilityPolicy.STANDBY_TIMEOUT_MINUTES,
+        )
+        postReadyForNextTripNotification()
+        val keepAliveForPresence = !PresenceStreamPolicy.canStopService(TrackingState.IDLE, presenceMode)
+        if (keepAliveForPresence) {
+            reconcileLocationStreams()
+            postTrackingNotification(force = true)
+        } else {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun postReadyForNextTripNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        createNotificationChannels()
+        val strings = appStrings()
+        val intents = readyForNextTripIntents(this)
+        val startPendingIntent = android.app.PendingIntent.getActivity(
+            this,
+            READY_FOR_NEXT_TRIP_NOTIFICATION_ID,
+            intents.start,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        // Product (SCOPE_1.9.6 §4): the body only opens Home. A body tap is easy to make by accident while
+        // pulling the shade down, and an unexpected recording costs trust; only the Start button records.
+        val openPendingIntent = android.app.PendingIntent.getActivity(
+            this,
+            READY_FOR_NEXT_TRIP_OPEN_REQUEST_CODE,
+            intents.open,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setSmallIcon(R.drawable.ic_notification_trackme)
+            .setColor(NOTIFICATION_ACCENT)
+            .setColorized(false)
+            .setContentTitle(strings.notifReadyForNextTripTitle)
+            .setContentText(strings.notifReadyForNextTripBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(strings.notifReadyForNextTripBody))
+            .setContentIntent(openPendingIntent)
+            .addAction(
+                R.drawable.ic_notification_trackme,
+                strings.notifReadyForNextTripStartAction,
+                startPendingIntent,
+            )
+            .build()
+        NotificationManagerCompat.from(this).notify(READY_FOR_NEXT_TRIP_NOTIFICATION_ID, notification)
+    }
+
+    private fun cancelReadyForNextTripNotification() {
+        NotificationManagerCompat.from(this).cancel(READY_FOR_NEXT_TRIP_NOTIFICATION_ID)
     }
 
     private fun stopStandbyMode() {
@@ -2088,7 +2205,7 @@ class TrackingService : Service() {
 
         points.forEach { point ->
             val display = LatLng(point.presentationLatitude, point.presentationLongitude)
-            if (trackingManager.pathPoints.value.lastOrNull() != display) {
+            if (trackingManager.lastPathPoint() != display) {
                 trackingManager.addPathPoint(display)
             }
         }
@@ -2712,7 +2829,9 @@ class TrackingService : Service() {
             `in`.shvms.trackme.analytics.AnalyticsManager.trackRideCompleted(
                 rideId = rideId.toString(),
                 durationSeconds = activeTimeMs / 1000L,
-                distanceKm = resolvedDistance / 1000.0
+                distanceKm = resolvedDistance / 1000.0,
+                persona = finishedRide.persona,
+                sourceKind = finishedRide.source,
             )
 
             // A1: shared good-ride hook. Fold the just-saved ride into the aggregate store.
@@ -2770,6 +2889,15 @@ class TrackingService : Service() {
             // V2 returns immediately inside the legacy processor; V1 always receives its existing
             // cleanup. The removed debug switch could not affect V2 and therefore made a false claim.
             gpsProcessor.processRide(rideId, rideDao, isEnabled = true)
+
+            // TASK-422 Slice 2b: bring stored awards up to date once the ride's final distance and
+            // moving time are settled. achievement_earned fires for this ride only, and nothing new
+            // is awarded until the phone holds the whole history ("Wait", SCOPE_1.9.6 §4).
+            try {
+                (application as TrackMeApp).achievementSync.rideSaved(rideId)
+            } catch (t: Throwable) {
+                (application as? TrackMeApp)?.errorLogger?.recordException(t)
+            }
 
             if (BuildConfig.DEBUG && trackingV2Live != null && trackingV2Final != null) {
                 val v1FinalDistance = rideDao.getRideWithPointsById(rideId)
@@ -2846,6 +2974,31 @@ class TrackingService : Service() {
         const val CHANNEL_ID = "tracking_channel"
         const val SYNC_CHANNEL_ID = "sync_channel"
         const val STORAGE_WARNING_NOTIFICATION_ID = 4
+        const val READY_FOR_NEXT_TRIP_NOTIFICATION_ID = 5
+        /** Request code of the notification body's open-Home intent; the Start action uses the notification id. */
+        const val READY_FOR_NEXT_TRIP_OPEN_REQUEST_CODE = 5_001
+
+        /** The two intents of "Ready for next trip": [open] for the body, [start] for the Start button. */
+        internal class ReadyForNextTripIntents(val open: android.content.Intent, val start: android.content.Intent)
+
+        internal fun readyForNextTripIntents(context: android.content.Context): ReadyForNextTripIntents {
+            val open = android.content.Intent(context, `in`.shvms.trackme.MainActivity::class.java).apply {
+                flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val start = android.content.Intent(context, `in`.shvms.trackme.MainActivity::class.java).apply {
+                action = `in`.shvms.trackme.domain.quickstart.QuickStartRequest.ACTION
+                putExtra(
+                    `in`.shvms.trackme.domain.quickstart.QuickStartRequest.EXTRA_PERSONA,
+                    `in`.shvms.trackme.domain.model.RidePersona.AUTO.name,
+                )
+                putExtra(
+                    `in`.shvms.trackme.domain.quickstart.QuickStartRequest.EXTRA_SOURCE,
+                    `in`.shvms.trackme.domain.quickstart.QuickStartRequest.Source.SHORTCUT.name,
+                )
+                flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            return ReadyForNextTripIntents(open, start)
+        }
         const val GPS_LOSS_TIMEOUT_MS = 15_000L
         const val STATIONARY_GPS_LOSS_TIMEOUT_MS = 45_000L
         const val GPS_PAUSE_TELEMETRY_DEBOUNCE_MS = 60_000L

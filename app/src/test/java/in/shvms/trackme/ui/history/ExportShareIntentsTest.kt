@@ -3,6 +3,7 @@ package `in`.shvms.trackme.ui.history
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import `in`.shvms.trackme.analytics.ExportArtifactKind
@@ -145,8 +146,11 @@ class ExportShareIntentsTest {
             assertChooserSharesFile(stickerFile, ExportArtifactKind.STICKER, "image/png")
 
             val comparisonFile = ComparisonImageExporter(
-                legend = listOf("1" to "Morning Ridge"),
+                overlay = comparisonOverlayPlan(
+                    StatsOverlayStyle.BottomBar, showLegend = true, prepareComparisonRoutes(listOf(ride)), "Ride", bitmap.width, bitmap.height,
+                ),
                 darkTheme = true,
+                typeface = Typeface.DEFAULT,
             ).export(bitmap, context)
             createdFiles += comparisonFile
             assertChooserSharesFile(comparisonFile, ExportArtifactKind.IMAGE, "image/png")

@@ -54,7 +54,22 @@ class DwellDetector(
     var breakoutConfirmationDurationMs: Long = 20_000L,
     var maxStandbyWindowMs: Long = 2 * 60 * 60 * 1000L,
     var maxAnchorAccuracyMeters: Float = 60f,
+    // TASK-425 (R6): walk/run standby departure gate strictly behind `rx_walk_departure` (default off)
+    var isWalkDepartureEnabled: Boolean = false,
+    var isFootPersona: Boolean = false,
+    var walkBreakoutRadiusMeters: Double = 50.0,
+    var walkBreakoutSpeedThresholdKmh: Double = 3.2,
+    var walkBreakoutConfirmationDurationMs: Long = 15_000L,
+    // TASK-425 (G8): optional split overrides (fall back to legacy `isAutoTripChainingEnabled` when null)
+    var autoCompleteEnabledOverride: Boolean? = null,
+    var standbyAutoStartEnabledOverride: Boolean? = null,
 ) {
+    private val effectiveAutoCompleteEnabled: Boolean
+        get() = autoCompleteEnabledOverride ?: isAutoTripChainingEnabled
+
+    private val effectiveStandbyAutoStartEnabled: Boolean
+        get() = standbyAutoStartEnabledOverride ?: isAutoTripChainingEnabled
+
     var state: DwellState = DwellState.ACTIVE_TRACKING
         private set
 
@@ -94,8 +109,10 @@ class DwellDetector(
         nowEpochMs: Long,
         accuracyMeters: Float? = null,
     ): DwellEvaluationResult {
-        // If feature is disabled, return normal active tracking
-        if (!isAutoTripChainingEnabled) {
+        val autoCompleteOn = effectiveAutoCompleteEnabled
+        val standbyOn = effectiveStandbyAutoStartEnabled
+        // If both auto-complete and standby are disabled, return normal active tracking
+        if (!autoCompleteOn && !standbyOn) {
             return DwellEvaluationResult(state = DwellState.ACTIVE_TRACKING)
         }
 
@@ -105,6 +122,9 @@ class DwellDetector(
 
         when (state) {
             DwellState.ACTIVE_TRACKING -> {
+                if (!autoCompleteOn) {
+                    return DwellEvaluationResult(state = DwellState.ACTIVE_TRACKING)
+                }
                 if (!hasAcceptableAccuracy) {
                     return DwellEvaluationResult(state = DwellState.ACTIVE_TRACKING)
                 }
@@ -187,6 +207,13 @@ class DwellDetector(
             }
 
             DwellState.STANDBY_WAITING_FOR_NEXT_TRIP -> {
+                if (!standbyOn) {
+                    reset()
+                    return DwellEvaluationResult(
+                        state = DwellState.ACTIVE_TRACKING,
+                        shouldStopStandby = true,
+                    )
+                }
                 val standbyStartedAt = anchorTimestampEpochMs
                 if (maxStandbyWindowMs > 0L && standbyStartedAt != null &&
                     (nowEpochMs - standbyStartedAt) >= maxStandbyWindowMs
@@ -209,18 +236,28 @@ class DwellDetector(
                     )
                 }
 
+                val useWalkGate = isWalkDepartureEnabled && isFootPersona
+                val effectiveRadius = if (useWalkGate) {
+                    val accPad = (accuracyMeters?.takeIf { it.isFinite() && it > 0f } ?: 0f) * 1.5
+                    max(walkBreakoutRadiusMeters, accPad)
+                } else {
+                    breakoutRadiusMeters
+                }
+                val effectiveSpeed = if (useWalkGate) walkBreakoutSpeedThresholdKmh else breakoutSpeedThresholdKmh
+                val effectiveConfirmMs = if (useWalkGate) walkBreakoutConfirmationDurationMs else breakoutConfirmationDurationMs
+
                 val dist = if (aLat != null && aLng != null) {
                     computeDistanceMeters(aLat, aLng, lat, lng)
                 } else {
-                    breakoutRadiusMeters + 1.0
+                    effectiveRadius + 1.0
                 }
 
-                val isMovingAway = dist > breakoutRadiusMeters && speedKmh >= breakoutSpeedThresholdKmh
+                val isMovingAway = dist > effectiveRadius && speedKmh >= effectiveSpeed
                 if (isMovingAway) {
                     val bStart = breakoutStartEpochMs ?: nowEpochMs.also { breakoutStartEpochMs = it }
                     val bDuration = nowEpochMs - bStart
 
-                    if (bDuration >= breakoutConfirmationDurationMs) {
+                    if (bDuration >= effectiveConfirmMs) {
                         // Confirmed new trip!
                         state = DwellState.ACTIVE_TRACKING
                         lowSpeedStartEpochMs = null

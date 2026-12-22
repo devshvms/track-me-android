@@ -38,6 +38,8 @@ class MotionTokenAdoptionTest {
         "ui/home/HomeScreen.kt" to
             "HOME_DASHBOARD_MOTION is a cross-platform timed sequence: deck, scrim, controls and " +
             "opacity must resolve at the specified 420/300 ms boundaries",
+        "ui/gamification/GamificationLandscape.kt" to
+            "TASK-423 cloud drift and marker pulse are explicitly timed repeat cycles",
         "ui/gamification/LevelAvatar.kt" to
             "infiniteRepeatable: the level ring's energy pulse, which needs a duration-based spec",
         "ui/gamification/GamificationCollectionScreen.kt" to

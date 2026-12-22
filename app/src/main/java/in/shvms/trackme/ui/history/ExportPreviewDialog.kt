@@ -240,6 +240,8 @@ fun ExportPreviewDialog(
     surface: `in`.shvms.trackme.analytics.ExportSurface =
         `in`.shvms.trackme.analytics.ExportSurface.RIDE_DETAIL,
     canExport: Boolean = true,
+    routeHiddenWhenTrimmed: Boolean = false,
+    blockCustomExportWhenHidden: Boolean = routeHiddenWhenTrimmed,
     isExporting: Boolean = false,
     errorMessage: String? = null,
     shareLabel: String? = null,
@@ -249,6 +251,11 @@ fun ExportPreviewDialog(
     onRetry: ((ExportPreviewSettings) -> Unit)? = null,
     /** SCOPE_1.8.9 §9: the Templates tab. Null keeps this dialog exactly as it was — no tab bar. */
     templates: ExportTemplatesSupport? = null,
+    /**
+     * TASK-421: the Share Studio tab, first and the default when given. It brings its own preview,
+     * controls and save/share. Null (`rx_share_studio` off) leaves the dialog as it was.
+     */
+    studio: (@Composable (Modifier) -> Unit)? = null,
     videoAction: (@Composable (ExportPreviewSettings) -> Unit)? = null,
     preview: @Composable (Modifier, ExportPreviewSettings) -> Unit
 ) {
@@ -268,9 +275,18 @@ fun ExportPreviewDialog(
     var category by remember { mutableStateOf(ExportControlCategory.Ratio) }
     val context = androidx.compose.ui.platform.LocalContext.current
     // §9.1: Templates is the default tab wherever templates exist; Custom is one obvious tap away.
-    var mode by remember(templates != null) {
-        mutableStateOf(if (templates != null) ExportPreviewMode.Templates else ExportPreviewMode.Custom)
+    var mode by remember(templates != null, studio != null) {
+        mutableStateOf(
+            when {
+                studio != null && templates != null -> ExportPreviewMode.Studio
+                templates != null -> ExportPreviewMode.Templates
+                else -> ExportPreviewMode.Custom
+            }
+        )
     }
+    // The switch can turn off while the dialog is open: fall back to Templates, never to a blank tab.
+    if (mode == ExportPreviewMode.Studio && studio == null) mode = ExportPreviewMode.Templates
+    val tabs = ExportPreviewMode.entries.filter { it != ExportPreviewMode.Studio || studio != null }
     var templateChoice by remember(templates?.available) {
         mutableStateOf(ExportTemplateChoice(id = templates?.let { TemplateMemory.recall(context, it.available) } ?: ExportTemplateId.TRACE))
     }
@@ -335,8 +351,8 @@ fun ExportPreviewDialog(
                 )
 
                 if (templates != null) {
-                    androidx.compose.material3.PrimaryTabRow(selectedTabIndex = mode.ordinal) {
-                        ExportPreviewMode.entries.forEach { entry ->
+                    androidx.compose.material3.PrimaryTabRow(selectedTabIndex = tabs.indexOf(mode).coerceAtLeast(0)) {
+                        tabs.forEach { entry ->
                             androidx.compose.material3.Tab(
                                 selected = mode == entry,
                                 onClick = {
@@ -346,13 +362,22 @@ fun ExportPreviewDialog(
                                     }
                                 },
                                 text = {
-                                    Text(if (entry == ExportPreviewMode.Templates) strings.exportTabTemplates else strings.exportTabCustom)
+                                    Text(
+                                        when (entry) {
+                                            ExportPreviewMode.Studio -> strings.shareStudioTab
+                                            ExportPreviewMode.Templates -> strings.exportTabTemplates
+                                            ExportPreviewMode.Custom -> strings.exportTabCustom
+                                        }
+                                    )
                                 },
                             )
                         }
                     }
                 }
 
+                if (studio != null && mode == ExportPreviewMode.Studio) {
+                    studio(Modifier.fillMaxWidth().weight(1f))
+                } else {
                 // The stage. `weight(1f)` hands it everything the chrome does not need, so the
                 // preview is sized by the space that actually exists rather than by a constant.
                 BoxWithConstraints(
@@ -438,6 +463,14 @@ fun ExportPreviewDialog(
                         onMapBackground = { templateChoice = templateChoice.copy(mapBackground = it); styleChanged(ExportStyleControl.MAP_BACKGROUND) },
                         onLight = { templateChoice = templateChoice.copy(lightOverride = it); styleChanged(ExportStyleControl.LIGHT) },
                     )
+                    if (privacyTrim && routeHiddenWhenTrimmed) {
+                        Text(
+                            text = strings.routeHiddenTooShortToTrim,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
                 } else {
                 ValuesTier(
                     category = category,
@@ -481,6 +514,8 @@ fun ExportPreviewDialog(
                     }
                 }
 
+                val exportActionEnabled = canExport && !isExporting &&
+                    !(mode == ExportPreviewMode.Custom && privacyTrim && blockCustomExportWhenHidden)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -488,7 +523,7 @@ fun ExportPreviewDialog(
                     OutlinedButton(
                         onClick = { onShare(settings) },
                         modifier = Modifier.weight(1f),
-                        enabled = canExport && !isExporting
+                        enabled = exportActionEnabled
                     ) {
                         if (isExporting) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -502,13 +537,14 @@ fun ExportPreviewDialog(
                         Button(
                             onClick = { onSave(settings) },
                             modifier = Modifier.weight(1f),
-                            enabled = canExport && !isExporting
+                            enabled = exportActionEnabled
                         ) {
                             Icon(Icons.Default.Download, contentDescription = strings.save, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(strings.save)
                         }
                     }
+                }
                 }
             }
         }
@@ -631,10 +667,11 @@ private fun ValuesTier(
                         )
                     }
                     val panelShown = settings.statsOverlay.isVisible
+                    // TASK-430 / SCOPE_1.9.6 §4: Dark theme also sets the basemap (night rules), so it
+                    // stays enabled with no panel. Disabling it stranded riders on one map shade.
                     ValueChip(
                         label = strings.darkTheme,
                         selected = settings.darkTheme,
-                        enabled = panelShown,
                         onClick = { onDarkTheme(!settings.darkTheme) }
                     )
                     if (!showAggregateControls) {
@@ -663,6 +700,8 @@ private fun ValuesTier(
                     ValueChip(
                         label = strings.aggregatePreviewLegend,
                         selected = settings.showLegend,
+                        // The legend is part of the panel, so without one there is nothing to switch.
+                        enabled = settings.statsOverlay.isVisible,
                         onClick = { onShowLegend(!settings.showLegend) }
                     )
                     ValueChip(

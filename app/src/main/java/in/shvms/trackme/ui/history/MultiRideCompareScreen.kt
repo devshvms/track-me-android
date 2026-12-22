@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.ui.history
 
 import `in`.shvms.trackme.ui.components.TrackMeMapAttribution
+import `in`.shvms.trackme.ui.components.isLightExportBasemap
 import `in`.shvms.trackme.ui.components.rememberMapStyle
 import `in`.shvms.trackme.ui.components.rememberMessenger
 import android.content.Context
@@ -12,7 +13,6 @@ import android.graphics.Typeface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +50,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,10 +59,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import `in`.shvms.trackme.TrackMeApp
 import `in`.shvms.trackme.data.local.entity.RideWithPoints
@@ -69,14 +76,14 @@ import androidx.compose.runtime.collectAsState
 import `in`.shvms.trackme.data.local.entity.presentationLatitude
 import `in`.shvms.trackme.data.local.entity.presentationLongitude
 import `in`.shvms.trackme.domain.export.ComparisonImageExporter
+import `in`.shvms.trackme.domain.export.ComparisonOverlayPanel
+import `in`.shvms.trackme.domain.export.drawComparisonPanel
 import `in`.shvms.trackme.domain.export.template.ExportTemplateId
 import `in`.shvms.trackme.domain.export.template.PlaceReference
 import `in`.shvms.trackme.domain.export.template.SelectionLeg
-import `in`.shvms.trackme.theme.BrandThemeConfig
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import `in`.shvms.trackme.ui.components.moveSafely
 import `in`.shvms.trackme.ui.components.captureOffscreenMap
-import `in`.shvms.trackme.ui.components.visibleBounds
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
@@ -99,6 +106,7 @@ import com.google.maps.android.compose.rememberCameraPositionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
@@ -167,8 +175,9 @@ fun MultiRideCompareScreen(
     val cameraPositionState = rememberCameraPositionState {
         if (bounds != null) position = initialRouteCamera(allLatLngs, bounds)
     }
+    val hasExportableRide = remember(routes) { routes.any { it.ride.points.size >= 2 } }
     val openPreview = {
-        if (visibleRoutes.isEmpty()) {
+        if (!hasExportableRide) {
             messenger.show(strings.compareRidesMapNotReady)
         } else {
             showPreview = true
@@ -212,7 +221,8 @@ fun MultiRideCompareScreen(
                         properties = MapProperties(isTrafficEnabled = false, mapStyleOptions = mapStyle),
                         uiSettings = MapUiSettings(zoomControlsEnabled = false, compassEnabled = false)
                     ) {
-                        visibleRoutes.forEachIndexed { index, route ->
+                        routes.forEachIndexed { index, route ->
+                            if (route.points.isEmpty()) return@forEachIndexed
                             val routeColor = comparisonRouteColors[index % comparisonRouteColors.size]
                             val latLngs = route.points.map { LatLng(it.presentationLatitude, it.presentationLongitude) }
                             Polyline(points = latLngs, color = Color(routeColor), width = 8f)
@@ -243,7 +253,10 @@ fun MultiRideCompareScreen(
                         kotlinx.coroutines.delay(200)
                         cameraPositionState.moveSafely { CameraUpdateFactory.newLatLngBounds(bounds, 72) }
                     }
-                    TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
+                    TrackMeMapAttribution(
+                        modifier = Modifier.align(Alignment.BottomStart),
+                        onLightMap = isLightExportBasemap(com.google.maps.android.compose.MapType.NORMAL, darkTheme = mapStyle != null),
+                    )
                 }
             } else {
                 Surface(
@@ -286,7 +299,7 @@ fun MultiRideCompareScreen(
             }
             Button(
                 onClick = openPreview,
-                enabled = visibleRoutes.isNotEmpty(),
+                enabled = hasExportableRide,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             ) {
                 Icon(Icons.Default.Share, contentDescription = null)
@@ -299,7 +312,6 @@ fun MultiRideCompareScreen(
     if (showPreview) {
         UnifiedAggregateRidePreviewDialog(
             routes = routes,
-            visibleRoutes = visibleRoutes,
             onDismiss = { showPreview = false }
         )
     }
@@ -308,7 +320,6 @@ fun MultiRideCompareScreen(
 @Composable
 private fun UnifiedAggregateRidePreviewDialog(
     routes: List<ComparisonRoute>,
-    visibleRoutes: List<ComparisonRoute>,
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -316,6 +327,7 @@ private fun UnifiedAggregateRidePreviewDialog(
     val messenger = rememberMessenger()
     val scope = rememberCoroutineScope()
     var previewMapInstance by remember { mutableStateOf<com.google.android.gms.maps.GoogleMap?>(null) }
+    var previewFrameWidthPx by remember { mutableIntStateOf(0) }
     var isExporting by remember { mutableStateOf(false) }
     var exportFailure by remember { mutableStateOf<ExportPreviewFailure?>(null) }
     var pendingGalleryFile by remember { mutableStateOf<java.io.File?>(null) }
@@ -330,26 +342,25 @@ private fun UnifiedAggregateRidePreviewDialog(
     val unitSystem by app.preferencesManager.unitSystem.collectAsState()
     val imperial = unitSystem == "imperial"
     val locale = java.util.Locale.getDefault()
-    var placedLegs by remember(visibleRoutes) { mutableStateOf<List<SelectionLeg>?>(null) }
-    val plainLegs = remember(visibleRoutes) { ExportTemplateAggregate.legs(visibleRoutes) }
+    var placedLegs by remember(routes) { mutableStateOf<List<SelectionLeg>?>(null) }
+    val plainLegs = remember(routes) { ExportTemplateAggregate.legs(routes) }
     val availableTemplates = remember(plainLegs) { ExportTemplateAggregate.available(plainLegs) }
-    val aggregateDateLine = remember(visibleRoutes, locale, strings) {
+    val aggregateDateLine = remember(routes, locale, strings) {
         val monthFormat = java.text.SimpleDateFormat(
             android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMy"), locale,
         )
-        ExportTemplateAggregate.dateLine(visibleRoutes, strings, locale) { monthFormat.format(java.util.Date(it)) }
+        ExportTemplateAggregate.dateLine(routes, strings, locale) { monthFormat.format(java.util.Date(it)) }
     }
 
     /** The selection as the chosen options describe it: trimmed or whole, named or not. */
-    fun templateRoutes(privacyTrim: Boolean): List<ComparisonRoute> = visibleRoutes
+    fun templateRoutes(privacyTrim: Boolean): List<ComparisonRoute> = routes
         .map { route -> if (privacyTrim) route else route.copy(points = route.ride.points) }
-        .filter { it.points.isNotEmpty() }
 
     fun templateLegs(place: PlaceReference): List<SelectionLeg> =
         if (place == PlaceReference.OFF) plainLegs else placedLegs ?: plainLegs
 
-    val templatesSupport = remember(visibleRoutes, plainLegs, placedLegs, availableTemplates, imperial, strings, aggregateDateLine) {
-        if (availableTemplates.isEmpty() || visibleRoutes.isEmpty()) {
+    val templatesSupport = remember(routes, plainLegs, placedLegs, availableTemplates, imperial, strings, aggregateDateLine) {
+        if (availableTemplates.isEmpty() || routes.isEmpty()) {
             null
         } else {
             ExportTemplatesSupport(
@@ -373,7 +384,7 @@ private fun UnifiedAggregateRidePreviewDialog(
                     // single-ride path was careful to avoid.
                     if (placedLegs == null) {
                         scope.launch {
-                            placedLegs = ExportTemplateAggregate.legsWithPlaces(visibleRoutes, androidGeocoder(context))
+                            placedLegs = ExportTemplateAggregate.legsWithPlaces(routes, androidGeocoder(context))
                         }
                     }
                 },
@@ -438,7 +449,7 @@ private fun UnifiedAggregateRidePreviewDialog(
                     imperial = imperial,
                     dateLine = aggregateDateLine,
                 ) ?: error("aggregate template render returned no bitmap")
-                writeTemplatePng(context, bitmap, visibleRoutes.first().ride.ride.id, choice.id).also { bitmap.recycle() }
+                writeTemplatePng(context, bitmap, routes.first().ride.ride.id, choice.id).also { bitmap.recycle() }
             }.onSuccess { file ->
                 `in`.shvms.trackme.analytics.AnalyticsManager.trackExportRendered(
                     kind = kind,
@@ -518,15 +529,22 @@ private fun UnifiedAggregateRidePreviewDialog(
 
         // Re-rendered at the selected ratio's true pixel size rather than screenshotting the
         // preview view, which produced an image whose resolution depended on screen density. The
-        // framing travels as bounds because zoom means nothing without a viewport size.
-        val framing = map.visibleBounds()
+        // framing is the preview's own camera, with its zoom converted to the larger frame.
+        val previewCamera = map.cameraPosition
         val (exportWidth, exportHeight) = settings.exportSize
         val exportRoutes = routes
             .map { route -> if (settings.privacyTrim) route else route.copy(points = route.ride.points) }
-            .filter { it.points.isNotEmpty() }
+        if (exportRoutes.none { it.points.isNotEmpty() }) {
+            isExporting = false
+            messenger.show(strings.compareRidesMapNotReady)
+            return
+        }
         val exportConnectors = comparisonConnectors(exportRoutes)
         val exportMarkerSize = ExportRenderScale.markerSize(exportWidth)
         val exportStroke = ExportRenderScale.routeStroke(exportWidth)
+        val overlay = comparisonOverlayPlan(
+            settings.statsOverlay, settings.showLegend, exportRoutes, strings.rideHistoryTitle, exportWidth, exportHeight,
+        )
 
         captureOffscreenMap(
             context = context,
@@ -537,6 +555,7 @@ private fun UnifiedAggregateRidePreviewDialog(
                 settings.mapStyle(context)?.let { exportMap.setMapStyle(it) }
                 val allPoints = mutableListOf<LatLng>()
                 exportRoutes.forEachIndexed { index, route ->
+                    if (route.points.isEmpty()) return@forEachIndexed
                     val routeColor = comparisonRouteColors[index % comparisonRouteColors.size]
                     val latLngs = route.points.map { LatLng(it.presentationLatitude, it.presentationLongitude) }
                     allPoints += latLngs
@@ -564,10 +583,19 @@ private fun UnifiedAggregateRidePreviewDialog(
                         )
                     }
                 }
-                val target = framing ?: LatLngBounds.Builder()
-                    .also { builder -> allPoints.forEach(builder::include) }
-                    .build()
-                exportMap.moveCamera(CameraUpdateFactory.newLatLngBounds(target, 0))
+                // Before the camera moves: a camera is centred in the padded area, on both maps.
+                exportMap.setPadding(0, overlay.mapPaddingTop, 0, overlay.mapPaddingBottom)
+                exportMap.moveCamera(
+                    if (previewFrameWidthPx > 0) {
+                        CameraUpdateFactory.newLatLngZoom(
+                            previewCamera.target,
+                            comparisonExportZoom(previewCamera.zoom, previewFrameWidthPx, exportWidth),
+                        )
+                    } else {
+                        val all = LatLngBounds.Builder().also { builder -> allPoints.forEach(builder::include) }.build()
+                        CameraUpdateFactory.newLatLngBounds(all, overlay.routePadding)
+                    }
+                )
             }
         ) { snapshot, _ ->
             if (snapshot == null) {
@@ -578,8 +606,10 @@ private fun UnifiedAggregateRidePreviewDialog(
             scope.launch(Dispatchers.IO) {
                 runCatching {
                     ComparisonImageExporter(
-                        legend = aggregatePreviewLegend(visibleRoutes, strings.rideHistoryTitle, settings.showLegend),
+                        overlay = overlay,
                         darkTheme = settings.darkTheme,
+                        typeface = TemplateTypeface.get(context),
+                        onLightMap = isLightExportBasemap(settings.mapType, settings.darkTheme),
                     ).export(snapshot, context)
                 }.onSuccess { file ->
                     if (share) {
@@ -641,7 +671,9 @@ private fun UnifiedAggregateRidePreviewDialog(
         initialShowLegend = true,
         initialShowSequence = true,
         showAggregateControls = true,
-        canExport = visibleRoutes.isNotEmpty(),
+        canExport = routes.any { it.ride.points.size >= 2 },
+        routeHiddenWhenTrimmed = routes.any { it.points.isEmpty() && it.ride.points.size >= 2 },
+        blockCustomExportWhenHidden = routes.all { it.points.isEmpty() },
         templates = templatesSupport,
         isExporting = isExporting,
         errorMessage = when (exportFailure) {
@@ -658,7 +690,7 @@ private fun UnifiedAggregateRidePreviewDialog(
             routes.map { route ->
                 if (settings.privacyTrim) route else route.copy(points = route.ride.points)
             }
-        }.filter { it.points.isNotEmpty() }
+        }
         val previewConnectors = remember(previewRoutes) { comparisonConnectors(previewRoutes) }
         val allLatLngs = remember(previewRoutes) {
             previewRoutes.flatMap { route -> route.points.map { LatLng(it.presentationLatitude, it.presentationLongitude) } }
@@ -678,9 +710,19 @@ private fun UnifiedAggregateRidePreviewDialog(
                 val density = LocalDensity.current
                 val previewWidthPx = with(density) { maxWidth.roundToPx() }
                 val previewHeightPx = with(density) { maxHeight.roundToPx() }
+                val overlay = remember(
+                    previewRoutes, settings.statsOverlay, settings.showLegend, strings.rideHistoryTitle, previewWidthPx, previewHeightPx
+                ) {
+                    comparisonOverlayPlan(
+                        settings.statsOverlay, settings.showLegend, previewRoutes, strings.rideHistoryTitle, previewWidthPx, previewHeightPx,
+                    )
+                }
+                val overlayTop = with(density) { overlay.mapPaddingTop.toDp() }
+                val overlayBottom = with(density) { overlay.mapPaddingBottom.toDp() }
 
                 // Keyed on the viewport, not only the routes: changing ratio reshapes the viewport,
-                // and a fit computed for the previous shape leaves the routes cropped.
+                // and a fit computed for the previous shape leaves the routes cropped. Moving the
+                // panel reshapes the part of it the routes may use, so that refits as well.
                 var isPreviewMapLoaded by remember { mutableStateOf(false) }
 
                 // Gated on the map actually being loaded, not on a 200ms guess.
@@ -701,7 +743,7 @@ private fun UnifiedAggregateRidePreviewDialog(
 
                 // The remaining delay is for the resize on a ratio change to settle, not for the map to exist.
 
-                LaunchedEffect(bounds, previewWidthPx, previewHeightPx, isPreviewMapLoaded) {
+                LaunchedEffect(bounds, previewWidthPx, previewHeightPx, overlayTop, overlayBottom, isPreviewMapLoaded) {
 
                     if (!isPreviewMapLoaded) return@LaunchedEffect
 
@@ -709,10 +751,7 @@ private fun UnifiedAggregateRidePreviewDialog(
 
                     kotlinx.coroutines.delay(120)
                     cameraPositionState.moveSafely {
-                        CameraUpdateFactory.newLatLngBounds(
-                            bounds,
-                            ExportRenderScale.fitPadding(previewWidthPx, previewHeightPx)
-                        )
+                        CameraUpdateFactory.newLatLngBounds(bounds, overlay.routePadding)
                     }
                 }
 
@@ -737,10 +776,15 @@ private fun UnifiedAggregateRidePreviewDialog(
                         mapToolbarEnabled = false
                     )
                     ,
+                    contentPadding = PaddingValues(top = overlayTop, bottom = overlayBottom),
                     onMapLoaded = { isPreviewMapLoaded = true }
                 ) {
-                    MapEffect { map -> previewMapInstance = map }
+                    MapEffect(previewWidthPx) { map ->
+                        previewMapInstance = map
+                        previewFrameWidthPx = previewWidthPx
+                    }
                     previewRoutes.forEachIndexed { index, route ->
+                        if (route.points.isEmpty()) return@forEachIndexed
                         val routeColor = comparisonRouteColors[index % comparisonRouteColors.size]
                         val latLngs = route.points.map { LatLng(it.presentationLatitude, it.presentationLongitude) }
                         Polyline(points = latLngs, color = Color(routeColor), width = previewStroke)
@@ -771,101 +815,35 @@ private fun UnifiedAggregateRidePreviewDialog(
                         }
                     }
                 }
-                TrackMeMapAttribution(modifier = Modifier.align(Alignment.BottomStart))
-
-                val panelRect = settings.statsOverlay.rect()
-                if (panelRect != null && (settings.statsOverlay.isVisible || settings.showLegend)) {
-                    val legendRows = remember(previewRoutes, strings.rideHistoryTitle) {
-                        aggregatePreviewLegend(previewRoutes, strings.rideHistoryTitle, showLegend = true)
-                    }
-                    val panelColor = if (settings.darkTheme) {
-                        BrandThemeConfig.navy800.copy(alpha = 0.87f)
-                    } else {
-                        Color.White.copy(alpha = 0.85f)
-                    }
-                    val onPanel = if (settings.darkTheme) Color.White else Color.Black
-                    // Same placement vocabulary as the single-ride preview, so the two screens
-                    // behave identically. Height wraps rather than following the rect: the legend
-                    // is a list whose length depends on how many rides were selected, and a fixed
-                    // fraction would clip the last row on a four-ride comparison.
-                    val topPlacement = settings.statsOverlay == StatsOverlayStyle.TopLeft ||
-                        settings.statsOverlay == StatsOverlayStyle.TopRight
-                    val alignEnd = settings.statsOverlay.alignsTextEnd
-                    val corner = with(LocalDensity.current) {
-                        panelRect.cornerRadiusPx(previewWidthPx, previewHeightPx).toDp()
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(panelRect.widthFraction)
-                            .wrapContentHeight()
-                            .align(
-                                when {
-                                    topPlacement && alignEnd -> Alignment.TopEnd
-                                    topPlacement -> Alignment.TopStart
-                                    alignEnd -> Alignment.BottomEnd
-                                    else -> Alignment.BottomStart
-                                }
-                            )
-                            .padding(
-                                with(LocalDensity.current) {
-                                    (panelRect.inset * minOf(previewWidthPx, previewHeightPx)).toDp()
-                                }
-                            )
-                            .clip(RoundedCornerShape(corner))
-                            // The panel background belongs here, wrapping everything. The route
-                            // label line used to sit outside it with only a colour swap, so in
-                            // light mode it was black text straight onto the map.
-                            .background(panelColor)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            if (settings.statsOverlay.isVisible) {
-                                Text(
-                                    previewRoutes.joinToString(" • ") { it.label },
-                                    color = onPanel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                            if (settings.showLegend) {
-                                AggregateLegendPanel(legendRows, settings.darkTheme)
-                            }
-                        }
-                    }
-                }
+                TrackMeMapAttribution(
+                    modifier = Modifier.align(Alignment.BottomStart),
+                    bottomOffset = overlayBottom,
+                    onLightMap = isLightExportBasemap(settings.mapType, settings.darkTheme),
+                )
+                overlay.panel?.let { panel -> ComparisonPanel(panel, settings.darkTheme) }
             }
         }
     }
 }
 
+/** The export's panel on screen: the same plan through the same drawing code, not a Compose copy of it. */
 @Composable
-private fun AggregateLegendPanel(
-    legendRows: List<Pair<String, String>>,
-    darkTheme: Boolean,
-    modifier: Modifier = Modifier
-) {
-    if (legendRows.isEmpty()) return
-    // Rows only. This used to paint its own hardcoded navy background — which is both why the
-    // Dark theme control did nothing here, and why it cannot paint one now: the caller wraps it
-    // in the themed panel, and a second background inside would double the tint.
-    val onPanel = if (darkTheme) Color.White else Color.Black
-    Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-    ) {
-        legendRows.take(MAX_COMPARISON_RIDES).forEach { (label, title) ->
-            Text(
-                text = "$label  $title",
-                color = onPanel,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
+private fun ComparisonPanel(panel: ComparisonOverlayPanel, darkTheme: Boolean) {
+    val context = LocalContext.current
+    val typeface = remember(context) { TemplateTypeface.get(context) }
+    val size = with(LocalDensity.current) { DpSize(panel.width.toDp(), panel.height.toDp()) }
+    Box(
+        Modifier
+            .offset { IntOffset(panel.left.roundToInt(), panel.top.roundToInt()) }
+            .size(size)
+            .semantics { contentDescription = panel.lines.joinToString("\n") }
+            .drawBehind {
+                translate(-panel.left, -panel.top) {
+                    drawIntoCanvas { drawComparisonPanel(it.nativeCanvas, panel, darkTheme, typeface) }
+                }
+            }
+    )
 }
-
 
 private fun saveComparisonImage(context: Context, file: java.io.File): Boolean =
     saveImageToGallery(context, file, "Aggregate")

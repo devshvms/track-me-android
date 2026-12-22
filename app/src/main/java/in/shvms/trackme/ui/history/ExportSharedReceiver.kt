@@ -39,7 +39,7 @@ class ExportSharedReceiver : BroadcastReceiver() {
         }
         val channel = resolveShareChannel(chosenComponent?.packageName)
 
-        AnalyticsManager.trackExportShared(kind)
+        AnalyticsManager.trackExportShared(kind, cardProperties(intent))
         AnalyticsManager.trackRouteCardShared(
             template = kind.value,
             channel = channel,
@@ -47,6 +47,20 @@ class ExportSharedReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        /** A share card's telemetry properties travel as extras with this prefix: strings and booleans only. */
+        const val CARD_EXTRA_PREFIX = "card_"
+
+        internal fun cardProperties(intent: Intent): Map<String, Any> {
+            val extras = intent.extras ?: return emptyMap()
+            return extras.keySet().filter { it.startsWith(CARD_EXTRA_PREFIX) }.mapNotNull { key ->
+                @Suppress("DEPRECATION")
+                when (val value = extras.get(key)) {
+                    is String, is Boolean -> key.removePrefix(CARD_EXTRA_PREFIX) to value
+                    else -> null
+                }
+            }.toMap()
+        }
+
         const val ACTION = "in.shvms.trackme.EXPORT_SHARED"
         const val EXTRA_KIND = "kind"
 

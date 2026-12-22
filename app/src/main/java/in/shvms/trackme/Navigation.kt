@@ -1,5 +1,7 @@
 package `in`.shvms.trackme
 
+import `in`.shvms.trackme.data.local.runWalkRecords
+import androidx.compose.runtime.produceState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -265,6 +267,7 @@ fun MainNavigation() {
                     composable("gamification_progress") {
                         val app = LocalContext.current.applicationContext as `in`.shvms.trackme.TrackMeApp
                         val summary by app.homeDashboardRepository.summary.collectAsState(initial = null)
+                        val runWalkSections = rememberRunWalkRecords()
                         
                         summary?.let { s ->
                             // TASK-275: through the adapter, not by reading the lifetime pair
@@ -275,9 +278,22 @@ fun MainNavigation() {
                                 snapshot = snapshot,
                                 achievements = s.levelAchievements,
                                 strings = strings,
+                                onOpenRunWalk = if (runWalkSections.isNullOrEmpty()) null else {
+                                    { navController.navigate("progress_run_walk") }
+                                },
                                 onNavigateBack = { navController.navigateUp() }
                             )
                         }
+                    }
+                    composable("progress_run_walk") {
+                        val sections = rememberRunWalkRecords()
+                        `in`.shvms.trackme.ui.achievements.RunWalkRecordsScreen(
+                            sections = sections,
+                            strings = strings,
+                            imperial = imperial,
+                            onOpenRide = { id -> navController.navigate("ride_detail/$id") },
+                            onNavigateBack = { navController.navigateUp() },
+                        )
                     }
                     composable("history") { 
                         HistoryScreen(
@@ -390,4 +406,22 @@ private fun TabIcon(
     } else {
         Icon(icon, contentDescription = contentDescription)
     }
+}
+
+/**
+ * TASK-422: My Progress → Run / Walk, loaded off the main thread and reloaded when either switch
+ * changes. Null while loading.
+ */
+@Composable
+private fun rememberRunWalkRecords(): List<`in`.shvms.trackme.domain.achievements.RunWalkRecords.Section>? {
+    val app = LocalContext.current.applicationContext as TrackMeApp
+    val flags by app.featureFlagsManager.flags.collectAsState()
+    val achievements = flags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_ACHIEVEMENTS] == true
+    val fastestSplits = flags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_FASTEST_SPLITS] == true
+    val sections by produceState<List<`in`.shvms.trackme.domain.achievements.RunWalkRecords.Section>?>(null, achievements, fastestSplits) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            app.database.rideDao().runWalkRecords(achievements, fastestSplits)
+        }
+    }
+    return sections
 }

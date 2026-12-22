@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import `in`.shvms.trackme.data.local.entity.GPSPointEntity
+import `in`.shvms.trackme.data.local.entity.PauseOrigin
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.data.local.entity.RideWithPoints
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +19,14 @@ import kotlinx.coroutines.flow.Flow
  * history at once, and pulling full rows (route polylines included) to look at a weekday would make
  * a settings screen pay for data it never touches.
  */
+/** TASK-422: the three point columns fastest-effort timing reads. */
+data class EffortPointRow(
+    val timestamp: Long,
+    val cumulativeDistanceMeters: Double?,
+    val isPaused: Boolean,
+    val pauseOrigin: PauseOrigin?,
+)
+
 data class RideHistoryRow(
     val startTime: Long,
     val dashboardActiveDurationMillis: Long,
@@ -162,6 +171,21 @@ interface RideDao {
      */
     @Query("UPDATE rides SET revealKind = :kind, revealPreviousBest = :previousBest, revealMilestoneCount = :milestoneCount WHERE id = :rideId")
     suspend fun setEarnedReveal(rideId: Long, kind: String, previousBest: Double?, milestoneCount: Int?): Int
+
+    /** TASK-422: every Run and Walk, for the achievement replay. Rows waiting to be deleted are included. */
+    @Query("SELECT * FROM rides WHERE persona IN ('RUN', 'WALK')")
+    suspend fun getRunsAndWalks(): List<RideEntity>
+
+    /** TASK-422: only the columns effort timing reads, oldest first. */
+    @Query("SELECT timestamp, cumulativeDistanceMeters, isPaused, pauseOrigin FROM gps_points WHERE rideId = :rideId ORDER BY timestamp ASC, id ASC")
+    suspend fun getEffortPoints(rideId: Long): List<EffortPointRow>
+
+    /**
+     * TASK-422: what the activity holds now. A targeted UPDATE, like [setEarnedReveal], and it leaves
+     * `isSynced` alone: a changed current-record marker must not re-upload an older ride.
+     */
+    @Query("UPDATE rides SET earnedAchievementsJson = :json WHERE id = :rideId")
+    suspend fun setEarnedAchievements(rideId: Long, json: String?): Int
 
     /** SCOPE_1.8.9 §7 — the cached place labels for the trimmed route's ends. */
     @Query("UPDATE rides SET placeLabelStart = :start, placeLabelEnd = :end WHERE id = :rideId")

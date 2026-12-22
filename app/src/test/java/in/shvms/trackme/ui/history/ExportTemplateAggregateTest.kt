@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.ui.history
 
 import `in`.shvms.trackme.data.local.entity.GPSPointEntity
+import `in`.shvms.trackme.data.local.entity.PostRideCalculation
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.data.local.entity.RideWithPoints
 import `in`.shvms.trackme.domain.export.template.ExportTemplateId
@@ -33,7 +34,18 @@ class ExportTemplateAggregateTest {
     private fun route(id: Long, from: Pair<Double, Double>, to: Pair<Double, Double>, metres: Double, label: String): ComparisonRoute {
         val points = listOf(point(from.first, from.second), point(to.first, to.second))
         val ride = RideWithPoints(
-            ride = RideEntity(id = id, startTime = id * 1_000_000, endTime = id * 1_000_000 + 3_600_000, dashboardActiveDurationMillis = 3_600_000),
+            ride = RideEntity(
+                id = id,
+                startTime = id * 1_000_000,
+                endTime = id * 1_000_000 + 3_600_000,
+                dashboardActiveDurationMillis = 3_600_000,
+                postRideCalculation = PostRideCalculation(
+                    maxSpeed = 0f,
+                    distance = metres,
+                    avgSpeed = 0f,
+                    pauseDuration = 0L,
+                ),
+            ),
             points = points,
         )
         return ComparisonRoute(ride = ride, label = label, points = points)
@@ -218,5 +230,35 @@ class ExportTemplateAggregateTest {
         // and hard-coding the digits here would let the two drift while this test still passed.
         assertEquals(UnitFormatter.rideDistanceValue(480_000.0, false, locale), content.heroValue)
         assertEquals(UnitFormatter.distanceUnitLabel(false), content.heroUnit)
+    }
+
+    @Test
+    fun `hidden short ride keeps its distance and count without creating a geocodable leg`() {
+        val shortRide = ComparisonRoute(
+            ride = RideWithPoints(
+                ride = RideEntity(
+                    id = 3,
+                    startTime = 3_000_000,
+                    endTime = 3_060_000,
+                    dashboardActiveDurationMillis = 60_000,
+                    postRideCalculation = PostRideCalculation(
+                        maxSpeed = 0f,
+                        distance = 350.0,
+                        avgSpeed = 0f,
+                        pauseDuration = 0L,
+                    ),
+                ),
+                points = listOf(point(12.9716, 77.5946), point(12.9740, 77.5946)),
+            ),
+            label = "C",
+            points = emptyList(),
+        )
+        val selection = tourRoutes + shortRide
+        val legs = ExportTemplateAggregate.legs(selection)
+        assertEquals(2, legs.size)
+        val dateLine = ExportTemplateAggregate.dateLine(selection, strings, locale) { "Mar 2026" }
+        assertTrue("expected 3 rides in $dateLine", dateLine.contains("3"))
+        val content = ExportTemplateAggregate.build(selection, legs, strings, imperial = false, locale = locale, dateLine = dateLine, link = null)
+        assertEquals(UnitFormatter.rideDistanceValue(480_350.0, false, locale), content.heroValue)
     }
 }

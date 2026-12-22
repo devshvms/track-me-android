@@ -54,6 +54,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import `in`.shvms.trackme.TrackMeApp
+import `in`.shvms.trackme.data.remote.FeatureFlag
+import `in`.shvms.trackme.data.remote.LivePresence
 import `in`.shvms.trackme.data.remote.LiveShareManager
 import `in`.shvms.trackme.data.remote.LiveShareState
 import `in`.shvms.trackme.data.remote.LiveShareStatus
@@ -114,6 +117,14 @@ fun LiveShareBroadcastHudPanel(
     }
 
     val context = LocalContext.current
+    // Reuse the countdown tick so a stale observation clears the pill even without a new fix.
+    val application = context.applicationContext as? TrackMeApp
+    val idleMinute = application != null && liveShareState.status == LiveShareStatus.ACTIVE &&
+        LivePresence.isIdle(
+            enabled = application.featureFlagsManager.isEnabled(FeatureFlag.RX_LIVE_IDLE_CADENCE),
+            track = application.liveShareManager.presenceTrack(liveShareState.sessionId),
+            nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
+        )
     val isOsPowerSave = remember(context) {
         (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
     }
@@ -158,9 +169,9 @@ fun LiveShareBroadcastHudPanel(
                 )
             }
 
-            if (liveShareState.isZeroViewerHibernating) {
+            if (idleMinute || liveShareState.isZeroViewerHibernating) {
                 BroadcastStatusPill(
-                    text = strings.hudHibernatingPill,
+                    text = if (idleMinute) strings.hudIdleMinutePill else strings.hudHibernatingPill,
                     icon = Icons.Default.Schedule,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -42,7 +42,7 @@ import kotlin.math.ln
 import kotlin.math.min
 
 /** The app's one typeface, loaded once. Inter is the brand's single family (BRAND_SYSTEM.md). */
-private object TemplateTypeface {
+internal object TemplateTypeface {
     @Volatile private var cached: Typeface? = null
     fun get(context: Context): Typeface = cached ?: (
         runCatching { ResourcesCompat.getFont(context, R.font.inter_variable) }.getOrNull() ?: Typeface.DEFAULT
@@ -146,12 +146,27 @@ private suspend fun captureTraceBackdrop(
     content: TemplateContent,
     canvas: TemplateCanvas,
     widthPx: Int,
+): MapBackdrop? = captureRouteBackdrop(
+    context, content.runs, content.joins, traceRouteBoxDesign(canvas), widthPx, (widthPx / canvas.aspect).toInt(),
+)
+
+/**
+ * A lite basemap for any route box: the Trace's, or the share postcard's (TASK-421). [boxDesign] is in
+ * 1080-wide design units. The map holds no route; the renderer draws the trimmed line over it, at the
+ * points the SDK projected (see [captureTraceBackdrop]).
+ */
+internal suspend fun captureRouteBackdrop(
+    context: Context,
+    runs: List<List<`in`.shvms.trackme.domain.processor.RouteCoordinate>>,
+    joins: List<List<`in`.shvms.trackme.domain.processor.RouteCoordinate>>,
+    boxDesign: `in`.shvms.trackme.domain.export.template.PixelBox,
+    widthPx: Int,
+    heightPx: Int,
 ): MapBackdrop? {
-    val heightPx = (widthPx / canvas.aspect).toInt()
-    val all = (content.runs + content.joins).flatten()
-    if (all.size < 2) return null
+    val all = (runs + joins).flatten()
+    if (all.size < 2 || widthPx <= 0 || heightPx <= 0) return null
     val scale = widthPx / TemplateRenderer.DESIGN_WIDTH
-    val box = traceRouteBoxDesign(canvas).let { it.copy(left = it.left * scale, top = it.top * scale, right = it.right * scale, bottom = it.bottom * scale) }
+    val box = boxDesign.let { it.copy(left = it.left * scale, top = it.top * scale, right = it.right * scale, bottom = it.bottom * scale) }
     val density = context.resources.displayMetrics.density
     val camera = cameraFor(all, box, widthPx, heightPx, density) ?: return null
     val style = MapLabelStyle.exportStyle(context, MapType.NORMAL, MapLabelStyle.NoLabels, darkTheme = true)
@@ -175,8 +190,8 @@ private suspend fun captureTraceBackdrop(
                         }
                         MapBackdrop(
                             bitmap = bitmap,
-                            runs = content.runs.map(::place),
-                            joins = content.joins.map(::place),
+                            runs = runs.map(::place),
+                            joins = joins.map(::place),
                             // Radii of the lifted ellipse about the corner where the Maps SDK draws its
                             // logo at default padding. Not yet measured on a device, unlike iOS's — whose
                             // first guess was wrong, so check it on the first device pass.

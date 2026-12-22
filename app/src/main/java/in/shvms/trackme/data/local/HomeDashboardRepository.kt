@@ -36,6 +36,7 @@ class HomeDashboardRepository(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val zoneId: () -> ZoneId = ZoneId::systemDefault,
     private val preferencesManager: AppPreferencesManager? = null,
+    private val membership: Flow<List<Membership>> = MutableStateFlow(emptyList()),
 ) {
     private val _isReconciling = MutableStateFlow(true)
     val isReconciling: StateFlow<Boolean> = _isReconciling.asStateFlow()
@@ -52,16 +53,21 @@ class HomeDashboardRepository(
         dashboardDao.observeHasSampleRide(),
         clock,
         preferencesManager?.cloudLifetimeTotals ?: MutableStateFlow(CloudLifetimeTotals()),
-    ) { rides, hasSample, now, cloudTotals ->
+        membership,
+    ) { rides, hasSample, now, cloudTotals, members ->
+        val groups = members.validGroups()
+        val synced = members.filter { it.synced }.map { it.localId }.toSet()
+        val duplicates = groups.values.sumOf { ids -> (ids.count { it in synced } - 1).coerceAtLeast(0) }
         // The selector stays pure over qualifying rides; the sample fact is attached afterwards so
         // no aggregate can ever be computed from it. TASK-225.
         HomeDashboardSelector.select(
-            rides = rides,
+            rides = projectDashboard(rides, groups, progress = false),
+            progressRides = if (groups.isEmpty()) null else projectDashboard(rides, groups, progress = true),
             nowEpochMillis = now,
             zoneId = zoneId(),
             cloudLifetimeDurationMillis = cloudTotals.activeDurationMillis,
             cloudLifetimeDistanceMeters = cloudTotals.distanceMeters,
-            cloudLifetimeActivityCount = cloudTotals.ridesCount,
+            cloudLifetimeActivityCount = (cloudTotals.ridesCount - duplicates).coerceAtLeast(0),
         ).copy(hasSampleRide = hasSample)
     }
 
