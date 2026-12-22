@@ -143,7 +143,7 @@ class RideChartReadModel private constructor(
      * or non-finite altitude is stored. The chart then hides the altitude series and its legend
      * chip instead of drawing a flat zero line (SCOPE_1.9.6 §4 "Ride Details polish" 3).
      */
-    val hasAltitudeData: Boolean by lazy { samples.any { it.altitudeMeters != 0.0 } }
+    val hasAltitudeData: Boolean by lazy { ElevationGainStat.hasAltitudeData(samples.asSequence().map { it.altitudeMeters }) }
 
     /** Auto-pause strips only — the sole category hidden by "Show auto-pauses" off. */
     val autoPauseIntervals: List<RideChartPauseInterval> =

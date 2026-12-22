@@ -12,12 +12,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** One cell of a [StatGrid]. */
-data class Stat(val label: String, val value: String)
+/** [valueDescription] replaces what TalkBack reads for [value], for a placeholder such as "—". */
+data class Stat(val label: String, val value: String, val valueDescription: String? = null)
 
 /**
  * A row of read-only metrics, separated by hairlines.
@@ -80,6 +83,7 @@ fun StatGrid(
         )
         Text(
           text = stat.value,
+          modifier = stat.valueDescription?.let { spoken -> Modifier.semantics { contentDescription = spoken } } ?: Modifier,
           style = MaterialTheme.typography.titleMedium.copy(
             fontFeatureSettings = "tnum",
           ),

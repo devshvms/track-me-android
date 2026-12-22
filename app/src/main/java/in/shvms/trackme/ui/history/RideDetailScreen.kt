@@ -6,6 +6,7 @@ import `in`.shvms.trackme.data.remote.FeatureFlag
 import `in`.shvms.trackme.domain.route.RouteDistanceMarker
 import `in`.shvms.trackme.domain.route.RouteMarkerCluster
 import `in`.shvms.trackme.domain.route.RunWalkRouteOverlay
+import `in`.shvms.trackme.domain.stats.ElevationGainStat
 import `in`.shvms.trackme.domain.stats.RideChartReadModel
 import `in`.shvms.trackme.domain.stats.RideChartViewport
 import `in`.shvms.trackme.TrackMeApp
@@ -500,6 +501,12 @@ fun RideDetailScreen(
                 }
             }
             val chartReadModel = syncChartReadModel ?: asyncChartReadModel ?: RideChartReadModel.empty()
+            // TASK-444: the whole recording, like the elevation gain it qualifies; null until read.
+            val rideHasAltitudeData = remember(allPoints) {
+                allPoints.takeIf { it.isNotEmpty() }?.let { pts ->
+                    ElevationGainStat.hasAltitudeData(pts.asSequence().map { it.altitude })
+                }
+            }
             
             val chartUsesPace = ridePersona.usesPace
             // TASK-419 perf: range calculation sorts all N samples (O(N log N));
@@ -603,7 +610,7 @@ fun RideDetailScreen(
                     .padding(padding)
                     .verticalScroll(scrollState, enabled = columnScrollEnabled)
             ) {
-                RideSummaryCard(ride = ride, imperial = imperial, strings = strings)
+                RideSummaryCard(ride = ride, imperial = imperial, strings = strings, hasAltitudeData = rideHasAltitudeData)
                 if (earnedAwards.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     EarnedAwardsCard(
@@ -1883,6 +1890,7 @@ private fun RideSummaryCard(
     ride: RideEntity,
     imperial: Boolean,
     strings: AppStrings,
+    hasAltitudeData: Boolean? = null,
 ) {
     Card(
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
@@ -2046,10 +2054,16 @@ private fun RideSummaryCard(
                         },
                     ),
                     ride.postRideCalculation?.elevationGainMeters?.let { elevationMeters ->
-                        Stat(
-                            strings.elevationGain,
-                            `in`.shvms.trackme.domain.UnitFormatter.elevation(elevationMeters, imperial),
-                        )
+                        if (ElevationGainStat.showsFigure(hasAltitudeData)) {
+                            Stat(
+                                strings.elevationGain,
+                                `in`.shvms.trackme.domain.UnitFormatter.elevation(elevationMeters, imperial),
+                            )
+                        } else {
+                            // No altitude data: "0 m" would claim a flat ride. There is no "not
+                            // available" string, so TalkBack reads the translated "Unknown".
+                            Stat(strings.elevationGain, ElevationGainStat.UNAVAILABLE_TEXT, valueDescription = strings.unknown)
+                        }
                     },
                     // The cell TASK-229 freed. Always rendered, never suppressed when it equals
                     // moving time: a ride with no pause showing both figures equal is the fact,
