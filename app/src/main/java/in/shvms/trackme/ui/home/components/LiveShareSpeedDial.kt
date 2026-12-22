@@ -161,7 +161,10 @@ internal fun LiveShareSpeedDialButton(
         animationSpec = if (isStarting) snap() else motion.effectsDefault.spec(),
         label = "liveShareFill"
     )
+    // Open, the button sits on a theme surface, so the X takes that surface's colour. Dark ink is
+    // only for the fixed sky-blue fill; on a dark surface it would all but vanish.
     val iconTint = when {
+        isOpen -> MaterialTheme.colorScheme.onSurface
         isActive || isStarting -> Color.Black.copy(alpha = 0.85f)
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -215,40 +218,61 @@ internal fun LiveShareSpeedDialButton(
                     onDismissRequest = { isOpen = false },
                     properties = PopupProperties(focusable = true)
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.semantics { isTraversalGroup = true }
-                    ) {
-                        ViewerStatusChip(
-                            activeViewers = liveShareState.activeViewers,
-                            modifier = Modifier.semantics { traversalIndex = 0f }
-                        )
-                        SpeedDialAction(
-                            icon = Icons.Default.Stop,
-                            label = strings.stopSharing,
-                            destructive = true,
-                            onClick = { act(65L, onStopShare) },
-                            modifier = Modifier
-                                .padding(bottom = 8.dp)
-                                .semantics { traversalIndex = 3f }
-                        )
-                        SpeedDialAction(
-                            icon = Icons.Default.ContentCopy,
-                            label = strings.copyLink,
-                            onClick = { act(40L, onCopyShare) },
-                            modifier = Modifier.semantics { traversalIndex = 2f }
-                        )
-                        SpeedDialAction(
-                            icon = Icons.AutoMirrored.Filled.Send,
-                            label = strings.shareLink,
-                            onClick = { act(40L, onSendShare) },
-                            modifier = Modifier.semantics { traversalIndex = 1f }
-                        )
-                    }
+                    LiveShareSpeedDialStack(
+                        activeViewers = liveShareState.activeViewers,
+                        onShare = { act(40L, onSendShare) },
+                        onCopy = { act(40L, onCopyShare) },
+                        onStop = { act(65L, onStopShare) },
+                    )
                 }
             }
         }
+    }
+}
+
+/**
+ * The speed-dial itself, drawn above the button: viewer status, then Stop (farthest from the
+ * thumb, with an extra 8 dp gap), Copy, Share. Screen readers go status, Share, Copy, Stop.
+ */
+@Composable
+internal fun LiveShareSpeedDialStack(
+    activeViewers: Int,
+    onShare: () -> Unit,
+    onCopy: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.semantics { isTraversalGroup = true }
+    ) {
+        ViewerStatusChip(
+            activeViewers = activeViewers,
+            modifier = Modifier.semantics { traversalIndex = 0f }
+        )
+        SpeedDialAction(
+            icon = Icons.Default.Stop,
+            label = strings.stopSharing,
+            destructive = true,
+            onClick = onStop,
+            modifier = Modifier
+                .padding(bottom = 8.dp)
+                .semantics { traversalIndex = 3f }
+        )
+        SpeedDialAction(
+            icon = Icons.Default.ContentCopy,
+            label = strings.copyLink,
+            onClick = onCopy,
+            modifier = Modifier.semantics { traversalIndex = 2f }
+        )
+        SpeedDialAction(
+            icon = Icons.AutoMirrored.Filled.Send,
+            label = strings.shareLink,
+            onClick = onShare,
+            modifier = Modifier.semantics { traversalIndex = 1f }
+        )
     }
 }
 

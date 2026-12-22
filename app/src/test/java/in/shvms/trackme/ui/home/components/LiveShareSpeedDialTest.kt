@@ -14,6 +14,7 @@ import `in`.shvms.trackme.data.remote.LiveShareState
 import `in`.shvms.trackme.data.remote.LiveShareStatus
 import `in`.shvms.trackme.testing.createRobolectricComposeRule
 import `in`.shvms.trackme.ui.localization.AppStrings
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -99,6 +100,22 @@ class LiveShareSpeedDialTest {
         // so it is read before them even though Stop is drawn above Copy and Share.
         assertEquals(listOf(1f, 2f, 3f), listOf(strings.shareLink, strings.copyLink, strings.stopSharing).map(::index))
         assertTrue(index("3 watching live") < index(strings.shareLink))
+    }
+
+    @Test
+    fun theStackIsStopCopyShareTopToBottomWithTheExtraGapAboveCopy() {
+        show({ active })
+        openActions()
+        fun bounds(label: String) = composeRule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
+        val stop = bounds(strings.stopSharing)
+        val copy = bounds(strings.copyLink)
+        val share = bounds(strings.shareLink)
+        val status = bounds("3 watching live")
+        assertTrue(status.bottom <= stop.top && stop.bottom <= copy.top && copy.bottom <= share.top)
+        // Stop sits farther from the others: the 8 dp spacing plus its own extra 8 dp.
+        val extra = (copy.top - stop.bottom) - (share.top - copy.bottom)
+        val eightDp = with(composeRule.density) { 8.dp.toPx() }
+        assertEquals(eightDp, extra, 1f)
     }
 
     @Test
