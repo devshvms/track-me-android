@@ -138,6 +138,13 @@ class RideChartReadModel private constructor(
 ) {
     val isPlottable: Boolean get() = samples.size >= 2 && maxVisualX > 0f
 
+    /**
+     * False when no sample carries an altitude: every one is exactly 0.0 m, which is how a missing
+     * or non-finite altitude is stored. The chart then hides the altitude series and its legend
+     * chip instead of drawing a flat zero line (SCOPE_1.9.6 §4 "Ride Details polish" 3).
+     */
+    val hasAltitudeData: Boolean by lazy { samples.any { it.altitudeMeters != 0.0 } }
+
     /** Auto-pause strips only — the sole category hidden by "Show auto-pauses" off. */
     val autoPauseIntervals: List<RideChartPauseInterval> =
         pauseIntervals.filter { it.kind == RidePauseKind.AUTO }

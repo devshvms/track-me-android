@@ -1,6 +1,7 @@
 package `in`.shvms.trackme.ui.history
 
 import `in`.shvms.trackme.data.local.entity.GPSPointEntity
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +20,17 @@ class ChartAccessibilityTest {
         assertTrue(summary.contains("Average speed 14.4 km/h"))
         assertTrue(summary.contains("Altitude from 100 to 120 meters"))
         assertTrue(summary.contains("1 GPS signal gap"))
+    }
+
+    @Test
+    fun chartSummaryLeavesOutAltitudeWhenTheRideHasNone() {
+        val summary = buildChartAccessibilityDescription(
+            listOf(point(timestamp = 1_000L, speed = 2f, altitude = 0.0), point(timestamp = 2_000L, speed = 4f, altitude = 0.0))
+        )
+
+        assertTrue(summary.startsWith("Speed chart."))
+        assertFalse(summary.contains("Altitude"))
+        assertTrue(summary.contains("Average speed 10.8 km/h"))
     }
 
     @Test
