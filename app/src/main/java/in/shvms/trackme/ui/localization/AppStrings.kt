@@ -698,6 +698,18 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val allowPreciseLocation: String = s("allowPreciseLocation", "Allow precise")
     // TASK-421: the rider's own condition note on a share card, so it reads as an observation, not a measurement.
     val shareCardConditionNote: String = s("shareCardConditionNote", "%1\$s (your note)")
+    val shareStudioTab: String = s("shareStudioTab", "Share Studio")
+    val shareCardPostcard: String = s("shareCardPostcard", "Route postcard")
+    val shareCardReceipt: String = s("shareCardReceipt", "Training receipt")
+    val shareCardStickers: String = s("shareCardStickers", "Photo stickers")
+    val shareCardShowRoute: String = s("shareCardShowRoute", "Show route")
+    val shareCardChoosePhoto: String = s("shareCardChoosePhoto", "Choose photo")
+    val shareCardResetPositions: String = s("shareCardResetPositions", "Reset positions")
+    val shareCardEditDetails: String = s("shareCardEditDetails", "Edit details")
+    val shareCardShowDate: String = s("shareCardShowDate", "Show date")
+    val shareCardShowBadge: String = s("shareCardShowBadge", "Show badge")
+    val shareCardRenderFailed: String = s("shareCardRenderFailed", "Couldn't create the image. Try again.")
+    val imageSaved: String = s("imageSaved", "Image saved")
     val debugModeEnabledMessage: String = s("debugModeEnabledMessage", "Debug mode is enabled")
     // Help & Feedback
     val helpFeedbackTitle: String = s("helpFeedbackTitle", "Help & Feedback")
@@ -899,6 +911,8 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val achievementFastest5k: String = s("achievementFastest5k", "Fastest 5 km")
     val achievementFastest1k: String = s("achievementFastest1k", "Fastest 1 km")
     val achievementLongestDistance: String = s("achievementLongestDistance", "Longest distance")
+    val achievementLongestRun: String = s("achievementLongestRun", "Longest run")
+    val achievementLongestWalk: String = s("achievementLongestWalk", "Longest walk")
     val achievementLongestMovingTime: String = s("achievementLongestMovingTime", "Longest moving time")
     val achievementEarnedOnRun: String = s("achievementEarnedOnRun", "Earned on this run")
     val achievementEarnedOnWalk: String = s("achievementEarnedOnWalk", "Earned on this walk")
@@ -1818,6 +1832,8 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementFastest5k" to "5 km más rápidos",
             "achievementFastest1k" to "1 km más rápido",
             "achievementLongestDistance" to "Mayor distancia",
+            "achievementLongestRun" to "Carrera más larga",
+            "achievementLongestWalk" to "Caminata más larga",
             "achievementLongestMovingTime" to "Mayor tiempo en movimiento",
             "achievementEarnedOnRun" to "Logrado en esta carrera",
             "achievementEarnedOnWalk" to "Logrado en esta caminata",
@@ -1982,6 +1998,18 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededBody" to "Las rutas, la distancia y Compartir en vivo necesitan ubicación precisa. No se puede grabar solo con ubicación aproximada.",
             "allowPreciseLocation" to "Permitir precisa",
             "shareCardConditionNote" to "%1\$s (tu nota)",
+            "shareStudioTab" to "Estudio de tarjetas",
+            "shareCardPostcard" to "Postal del recorrido",
+            "shareCardReceipt" to "Ficha de entrenamiento",
+            "shareCardStickers" to "Pegatinas para fotos",
+            "shareCardShowRoute" to "Mostrar recorrido",
+            "shareCardChoosePhoto" to "Elegir foto",
+            "shareCardResetPositions" to "Restablecer posiciones",
+            "shareCardEditDetails" to "Editar detalles",
+            "shareCardShowDate" to "Mostrar fecha",
+            "shareCardShowBadge" to "Mostrar insignia",
+            "shareCardRenderFailed" to "No se pudo crear la imagen. Inténtalo de nuevo.",
+            "imageSaved" to "Imagen guardada",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satélite",
             "mapTerrain" to "Terreno",
@@ -2744,6 +2772,8 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementFastest5k" to "5 km les plus rapides",
             "achievementFastest1k" to "1 km le plus rapide",
             "achievementLongestDistance" to "Plus longue distance",
+            "achievementLongestRun" to "Plus longue course",
+            "achievementLongestWalk" to "Plus longue marche",
             "achievementLongestMovingTime" to "Plus long temps en mouvement",
             "achievementEarnedOnRun" to "Obtenu lors de cette course",
             "achievementEarnedOnWalk" to "Obtenu lors de cette marche",
@@ -2908,6 +2938,18 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededBody" to "Les itinéraires, la distance et le Partage en direct nécessitent la localisation précise. L'enregistrement est impossible en mode approximatif.",
             "allowPreciseLocation" to "Autoriser précise",
             "shareCardConditionNote" to "%1\$s (votre note)",
+            "shareStudioTab" to "Studio de cartes",
+            "shareCardPostcard" to "Carte postale du trajet",
+            "shareCardReceipt" to "Reçu d’entraînement",
+            "shareCardStickers" to "Autocollants photo",
+            "shareCardShowRoute" to "Afficher le trajet",
+            "shareCardChoosePhoto" to "Choisir une photo",
+            "shareCardResetPositions" to "Réinitialiser les positions",
+            "shareCardEditDetails" to "Modifier les détails",
+            "shareCardShowDate" to "Afficher la date",
+            "shareCardShowBadge" to "Afficher le badge",
+            "shareCardRenderFailed" to "Impossible de créer l'image. Réessayez.",
+            "imageSaved" to "Image enregistrée",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satellite",
             "mapTerrain" to "Terrain",
@@ -3670,6 +3712,8 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementFastest5k" to "Schnellste 5 km",
             "achievementFastest1k" to "Schnellster 1 km",
             "achievementLongestDistance" to "Längste Distanz",
+            "achievementLongestRun" to "Längster Lauf",
+            "achievementLongestWalk" to "Längster Spaziergang",
             "achievementLongestMovingTime" to "Längste Bewegungszeit",
             "achievementEarnedOnRun" to "Bei diesem Laufen erreicht",
             "achievementEarnedOnWalk" to "Bei diesem Gehen erreicht",
@@ -3834,6 +3878,18 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededBody" to "Routen, Distanz und Live-Freigabe benötigen den genauen Standort. Mit nur ungefährem Standort wird nicht aufgezeichnet.",
             "allowPreciseLocation" to "Genauen erlauben",
             "shareCardConditionNote" to "%1\$s (deine Notiz)",
+            "shareStudioTab" to "Kartenstudio",
+            "shareCardPostcard" to "Routenpostkarte",
+            "shareCardReceipt" to "Trainingsbeleg",
+            "shareCardStickers" to "Fotosticker",
+            "shareCardShowRoute" to "Route anzeigen",
+            "shareCardChoosePhoto" to "Foto auswählen",
+            "shareCardResetPositions" to "Positionen zurücksetzen",
+            "shareCardEditDetails" to "Details bearbeiten",
+            "shareCardShowDate" to "Datum anzeigen",
+            "shareCardShowBadge" to "Abzeichen anzeigen",
+            "shareCardRenderFailed" to "Das Bild konnte nicht erstellt werden. Bitte erneut versuchen.",
+            "imageSaved" to "Bild gespeichert",
             "mapNormal" to "Normal",
             "mapSatellite" to "Satellit",
             "mapTerrain" to "Gelände",
@@ -4596,6 +4652,8 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementFastest5k" to "सबसे तेज़ 5 किमी",
             "achievementFastest1k" to "सबसे तेज़ 1 किमी",
             "achievementLongestDistance" to "सबसे लंबी दूरी",
+            "achievementLongestRun" to "सबसे लंबी दौड़",
+            "achievementLongestWalk" to "सबसे लंबी पैदल सैर",
             "achievementLongestMovingTime" to "सबसे लंबा गति समय",
             "achievementEarnedOnRun" to "इस दौड़ में अर्जित",
             "achievementEarnedOnWalk" to "इस पैदल सैर में अर्जित",
@@ -4760,6 +4818,18 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededBody" to "रूट, दूरी और लाइव शेयर के लिए सटीक लोकेशन ज़रूरी है। केवल अनुमानित लोकेशन पर रिकॉर्डिंग नहीं होगी।",
             "allowPreciseLocation" to "सटीक अनुमति दें",
             "shareCardConditionNote" to "%1\$s (आपका नोट)",
+            "shareStudioTab" to "शेयर स्टूडियो",
+            "shareCardPostcard" to "रूट पोस्टकार्ड",
+            "shareCardReceipt" to "ट्रेनिंग रसीद",
+            "shareCardStickers" to "फ़ोटो स्टिकर",
+            "shareCardShowRoute" to "रूट दिखाएँ",
+            "shareCardChoosePhoto" to "फ़ोटो चुनें",
+            "shareCardResetPositions" to "जगहें रीसेट करें",
+            "shareCardEditDetails" to "जानकारी बदलें",
+            "shareCardShowDate" to "तारीख दिखाएं",
+            "shareCardShowBadge" to "बैज दिखाएँ",
+            "shareCardRenderFailed" to "इमेज नहीं बन सकी। फिर से प्रयास करें।",
+            "imageSaved" to "इमेज सेव हो गई",
             "mapNormal" to "सामान्य",
             "mapSatellite" to "सैटेलाइट",
             "mapTerrain" to "भू-भाग",
@@ -5522,6 +5592,8 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementFastest5k" to "最速5 km",
             "achievementFastest1k" to "最速1 km",
             "achievementLongestDistance" to "最長距離",
+            "achievementLongestRun" to "最長ランニング",
+            "achievementLongestWalk" to "最長ウォーキング",
             "achievementLongestMovingTime" to "最長移動時間",
             "achievementEarnedOnRun" to "このランニングで獲得",
             "achievementEarnedOnWalk" to "このウォーキングで獲得",
@@ -5686,6 +5758,18 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededBody" to "ルート、距離、ライブ共有には正確な位置情報が必要です。おおよその位置情報のみでは記録できません。",
             "allowPreciseLocation" to "正確を許可",
             "shareCardConditionNote" to "%1\$s（あなたのメモ）",
+            "shareStudioTab" to "シェアスタジオ",
+            "shareCardPostcard" to "ルートのポストカード",
+            "shareCardReceipt" to "トレーニング記録",
+            "shareCardStickers" to "写真ステッカー",
+            "shareCardShowRoute" to "ルートを表示",
+            "shareCardChoosePhoto" to "写真を選択",
+            "shareCardResetPositions" to "位置をリセット",
+            "shareCardEditDetails" to "詳細を編集",
+            "shareCardShowDate" to "日付を表示",
+            "shareCardShowBadge" to "バッジを表示",
+            "shareCardRenderFailed" to "画像を作成できませんでした。もう一度お試しください。",
+            "imageSaved" to "画像を保存しました",
             "mapNormal" to "標準",
             "mapSatellite" to "衛星",
             "mapTerrain" to "地形",
@@ -6448,6 +6532,8 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "achievementFastest5k" to "最快 5 km",
             "achievementFastest1k" to "最快 1 km",
             "achievementLongestDistance" to "最长距离",
+            "achievementLongestRun" to "最长跑步",
+            "achievementLongestWalk" to "最长步行",
             "achievementLongestMovingTime" to "最长移动时间",
             "achievementEarnedOnRun" to "本次跑步获得",
             "achievementEarnedOnWalk" to "本次步行获得",
@@ -6612,6 +6698,18 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "preciseLocationNeededBody" to "路线、距离和实时共享需要精确位置。仅授予大致位置时无法录制。",
             "allowPreciseLocation" to "允许精确位置",
             "shareCardConditionNote" to "%1\$s（你的备注）",
+            "shareStudioTab" to "分享工作室",
+            "shareCardPostcard" to "路线明信片",
+            "shareCardReceipt" to "训练凭证",
+            "shareCardStickers" to "照片贴纸",
+            "shareCardShowRoute" to "显示路线",
+            "shareCardChoosePhoto" to "选择照片",
+            "shareCardResetPositions" to "重置位置",
+            "shareCardEditDetails" to "编辑详情",
+            "shareCardShowDate" to "显示日期",
+            "shareCardShowBadge" to "显示徽章",
+            "shareCardRenderFailed" to "无法创建图片，请重试。",
+            "imageSaved" to "图片已保存",
             "mapNormal" to "普通",
             "mapSatellite" to "卫星",
             "mapTerrain" to "地形",

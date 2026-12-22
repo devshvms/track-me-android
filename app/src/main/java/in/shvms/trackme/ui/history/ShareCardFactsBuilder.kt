@@ -32,8 +32,8 @@ import java.util.Locale
  * compositions draw from. Choices are applied later, by `ShareCardContent.of`.
  *
  * Every label and value is the Ride Details screen's own (EXPORT_SHARE_CONTRACTS §1–2: the parity target
- * is the screen the share action lives on): the same strings, `UnitFormatter` calls and arguments, and its
- * `HH:MM:SS` durations. The route is always privacy-trimmed; a route too short to trim comes back with
+ * is the screen the share action lives on): the same strings, `UnitFormatter` calls and arguments. The one
+ * exception is durations, which cards show short (`49:46`, `1:45:12`; SCOPE_1.9.6 §4). The route is always privacy-trimmed; a route too short to trim comes back with
  * `endsTrimmed = false`, which `ShareCardContent.of` treats as no route at all.
  */
 internal object ShareCardFactsBuilder {
@@ -56,7 +56,7 @@ internal object ShareCardFactsBuilder {
 
         val figures = buildMap {
             put(ShareCardField.DISTANCE, ShareCardFigure(strings.distance, UnitFormatter.rideDistance(calc?.distance ?: 0.0, imperial, locale)))
-            displayActiveDurationMillis(entity)?.let { put(ShareCardField.MOVING_TIME, ShareCardFigure(strings.duration, rideClock(it, locale))) }
+            displayActiveDurationMillis(entity)?.let { put(ShareCardField.MOVING_TIME, ShareCardFigure(strings.duration, cardClock(it, locale))) }
             val averageMps = (calc?.avgSpeed ?: 0f).toDouble()
             if (averageMps > 0.0) {
                 put(
@@ -65,7 +65,7 @@ internal object ShareCardFactsBuilder {
                     else ShareCardFigure(strings.avgSpeed, UnitFormatter.speed(averageMps, imperial, locale)),
                 )
             }
-            displayTotalElapsedMillis(entity)?.let { put(ShareCardField.ELAPSED_TIME, ShareCardFigure(strings.total, rideClock(it, locale))) }
+            displayTotalElapsedMillis(entity)?.let { put(ShareCardField.ELAPSED_TIME, ShareCardFigure(strings.total, cardClock(it, locale))) }
             calc?.elevationGainMeters?.let {
                 put(ShareCardField.ELEVATION_GAIN, ShareCardFigure(strings.elevationGain, UnitFormatter.elevation(it, imperial, locale)))
             }
@@ -136,19 +136,15 @@ internal object ShareCardFactsBuilder {
     private fun splitRow(split: RideSplit, imperial: Boolean, locale: Locale): ShareCardSplitRow {
         val label = if (split.isPartial) UnitFormatter.rideDistance(split.distanceMeters, imperial, locale)
         else "${UnitFormatter.distanceUnitLabel(imperial)} ${split.index}"
-        return ShareCardSplitRow(label, splitClock(split.movingMillis, locale))
+        return ShareCardSplitRow(label, cardClock(split.movingMillis, locale))
     }
 }
 
-/** Ride Details' `HH:MM:SS` (RideDetailScreen's private `formatDuration`, same arguments). */
-internal fun rideClock(durationMillis: Long, locale: Locale = Locale.getDefault()): String {
-    if (durationMillis <= 0) return "00:00:00"
-    val totalSeconds = durationMillis / 1000
-    return String.format(locale, "%02d:%02d:%02d", totalSeconds / 3600, (totalSeconds % 3600) / 60, totalSeconds % 60)
-}
-
-/** A split's time, "6:02" (or "1:02:10" past an hour): the stopwatch form split tables use. */
-internal fun splitClock(durationMillis: Long, locale: Locale = Locale.getDefault()): String {
+/**
+ * A card's durations and split times (SCOPE_1.9.6 §4): `49:46` under an hour, `1:45:12` from an hour.
+ * Ride Details keeps `HH:MM:SS`; this is the card exception to EXPORT_SHARE_CONTRACTS §2.
+ */
+internal fun cardClock(durationMillis: Long, locale: Locale = Locale.getDefault()): String {
     val totalSeconds = (durationMillis / 1000).coerceAtLeast(0)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60

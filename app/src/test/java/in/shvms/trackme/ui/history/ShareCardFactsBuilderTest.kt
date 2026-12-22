@@ -11,6 +11,12 @@ import `in`.shvms.trackme.domain.export.card.ShareCardContent
 import `in`.shvms.trackme.domain.export.card.ShareCardField
 import `in`.shvms.trackme.domain.export.card.shareCardLink
 import `in`.shvms.trackme.ui.localization.AppStrings
+import `in`.shvms.trackme.domain.achievements.AchievementType
+import `in`.shvms.trackme.domain.achievements.EarnedAchievement
+import `in`.shvms.trackme.domain.export.card.ShareCardComposition
+import `in`.shvms.trackme.domain.model.RidePersona
+import `in`.shvms.trackme.ui.achievements.cardAwardName
+import `in`.shvms.trackme.ui.localization.getAppStrings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -57,8 +63,8 @@ class ShareCardFactsBuilderTest {
         )
     }
 
-    private fun facts(r: RideWithPoints = ride(), imperial: Boolean = false) =
-        ShareCardFactsBuilder.build(r, emptyList(), strings, imperial, { "Sun 20 Dec" }, locale)
+    private fun facts(r: RideWithPoints = ride(), imperial: Boolean = false, awards: List<EarnedAchievement> = emptyList()) =
+        ShareCardFactsBuilder.build(r, awards, strings, imperial, { "Sun 20 Dec" }, locale)
 
     @Test
     fun `figures are the Ride Details screen's own labels and values`() {
@@ -66,9 +72,9 @@ class ShareCardFactsBuilderTest {
         assertEquals(strings.distance, f.getValue(ShareCardField.DISTANCE).label)
         assertEquals(UnitFormatter.rideDistance(3400.0, false, locale), f.getValue(ShareCardField.DISTANCE).value)
         assertEquals(strings.duration, f.getValue(ShareCardField.MOVING_TIME).label)
-        assertEquals("00:18:53", f.getValue(ShareCardField.MOVING_TIME).value)
+        assertEquals("18:53", f.getValue(ShareCardField.MOVING_TIME).value)
         assertEquals(strings.total, f.getValue(ShareCardField.ELAPSED_TIME).label)
-        assertEquals("00:20:00", f.getValue(ShareCardField.ELAPSED_TIME).value)
+        assertEquals("20:00", f.getValue(ShareCardField.ELAPSED_TIME).value)
         assertEquals(strings.avgPace, f.getValue(ShareCardField.EFFORT).label)
         assertEquals(UnitFormatter.pace(3.0, false, locale), f.getValue(ShareCardField.EFFORT).value)
         assertEquals(UnitFormatter.elevation(84.0, false, locale), f.getValue(ShareCardField.ELEVATION_GAIN).value)
@@ -94,7 +100,7 @@ class ShareCardFactsBuilderTest {
     fun `an unreconciled ride shows no moving time rather than a guess`() {
         val f = facts(ride(reconciled = false)).figures
         assertFalse(ShareCardField.MOVING_TIME in f)
-        assertEquals("00:20:00", f.getValue(ShareCardField.ELAPSED_TIME).value)
+        assertEquals("20:00", f.getValue(ShareCardField.ELAPSED_TIME).value)
     }
 
     @Test
@@ -142,10 +148,43 @@ class ShareCardFactsBuilderTest {
     }
 
     @Test
-    fun `clocks`() {
-        assertEquals("00:00:00", rideClock(0))
-        assertEquals("01:02:03", rideClock(3_723_000))
-        assertEquals("5:33", splitClock(333_000))
-        assertEquals("1:02:03", splitClock(3_723_000))
+    fun `card durations use the short form, unlike Ride Details`() {
+        assertEquals("49:46", cardClock(2_986_000))
+        assertEquals("1:45:12", cardClock(6_312_000))
+        assertEquals("0:00", cardClock(0))
+        assertEquals("5:33", cardClock(333_000))
+    }
+
+    @Test
+    fun `longest distance names the activity on the card, other awards keep their names`() {
+        fun award(type: AchievementType, persona: RidePersona) =
+            EarnedAchievement(type, persona, 8_200.0, 7_600.0, 1_000L, isCurrentRecord = true)
+        assertEquals("Longest run", cardAwardName(award(AchievementType.LONGEST_DISTANCE, RidePersona.RUN), strings))
+        assertEquals("Longest walk", cardAwardName(award(AchievementType.LONGEST_DISTANCE, RidePersona.WALK), strings))
+        assertEquals(strings.achievementFastest1k, cardAwardName(award(AchievementType.FASTEST_1K, RidePersona.RUN), strings))
+        val badges = facts(awards = listOf(award(AchievementType.LONGEST_DISTANCE, RidePersona.RUN))).badges
+        assertTrue(badges.single().headline.startsWith("Longest run · "))
+        for (lang in listOf("es", "fr", "de", "hi", "ja", "zh")) {
+            assertNotEquals(lang, "Longest run", getAppStrings(lang).achievementLongestRun)
+            assertNotEquals(lang, "Longest walk", getAppStrings(lang).achievementLongestWalk)
+        }
+    }
+
+    @Test
+    fun `edit details keeps to 3 figures on the postcard and stickers and 4 on the receipt`() {
+        val all = ShareCardField.entries.toSet()
+        var choices = ShareCardChoices()
+        assertFalse(choices.canAdd(ShareCardField.ELEVATION_GAIN, all))
+        assertEquals(choices, choices.withField(ShareCardField.ELEVATION_GAIN, on = true, supported = all))
+        choices = choices.withComposition(ShareCardComposition.RECEIPT, all).withField(ShareCardField.ELEVATION_GAIN, on = true, supported = all)
+        assertEquals(4, choices.shownFields(all).size)
+        assertFalse(choices.canAdd(ShareCardField.FASTEST_SPLIT, all))
+        assertTrue(choices.canAdd(ShareCardField.DISTANCE, all)) // already on: can always go off
+        // Only figures the activity has count: without moving time, a fourth choice fits the postcard.
+        val noMoving = all - ShareCardField.MOVING_TIME
+        assertEquals(3, ShareCardChoices().withField(ShareCardField.ELEVATION_GAIN, true, noMoving).shownFields(noMoving).size)
+        // Leaving the receipt keeps the first three, so every toggle that reads on draws.
+        val back = choices.withComposition(ShareCardComposition.PHOTO_STICKERS, all)
+        assertEquals(listOf(ShareCardField.DISTANCE, ShareCardField.MOVING_TIME, ShareCardField.EFFORT), back.fields)
     }
 }
