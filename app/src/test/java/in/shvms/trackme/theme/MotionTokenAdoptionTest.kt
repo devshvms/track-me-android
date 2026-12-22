@@ -30,6 +30,7 @@ class MotionTokenAdoptionTest {
     private val exempt = mapOf(
         "ui/components/AchievementBadge.kt" to "infiniteRepeatable: glow pulse and shine sweep",
         "ui/home/components/InteractiveShareLocationButton.kt" to "infiniteRepeatable: STARTING blink",
+        "ui/home/components/LiveShareSpeedDial.kt" to "infiniteRepeatable: STARTING blink (TASK-428 speed-dial)",
         "ui/home/components/RadialStartRideButton.kt" to "duration-coupled launch pulse (scale + alpha)",
         "ui/home/components/ActiveRideHudPanel.kt" to
             "stop-slide is one timed sequence with the acknowledgement delay and the commit; a " +
