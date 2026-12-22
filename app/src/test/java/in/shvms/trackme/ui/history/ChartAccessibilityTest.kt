@@ -40,6 +40,15 @@ class ChartAccessibilityTest {
         )
     }
 
+    @Test
+    fun nonFiniteAltitudeIsNeverSpoken() {
+        val missing = point(1_000L, 2f, Double.NaN)
+        val invalid = point(2_000L, 2f, Double.POSITIVE_INFINITY)
+        assertTrue(buildChartAccessibilityDescription(listOf(missing, invalid)).startsWith("Speed chart."))
+        val below = point(3_000L, 2f, -12.0)
+        assertTrue(buildChartAccessibilityDescription(listOf(missing, below)).contains("Altitude from -12 to -12"))
+    }
+
     private fun point(timestamp: Long, speed: Float, altitude: Double) = GPSPointEntity(
         rideId = 1L,
         latitude = 0.0,

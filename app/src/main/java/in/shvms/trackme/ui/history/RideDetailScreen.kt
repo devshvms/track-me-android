@@ -2459,8 +2459,7 @@ internal fun buildChartAccessibilityDescription(points: List<GPSPointEntity>, im
 
     val duration = formatDuration((points.last().timestamp - points.first().timestamp).coerceAtLeast(0L))
     val averageSpeedMps = points.map { it.speed.toDouble() }.average()
-    val minAltitude = points.minOf { it.altitude }
-    val maxAltitude = points.maxOf { it.altitude }
+    val altitudes = points.mapNotNull { it.altitude.takeIf(Double::isFinite) }
     val gapCount = points.zipWithNext().count { (previous, current) ->
         current.timestamp - previous.timestamp > 25_000L
     }
@@ -2472,9 +2471,11 @@ internal fun buildChartAccessibilityDescription(points: List<GPSPointEntity>, im
 
     val averageSpeed = "Average speed ${`in`.shvms.trackme.domain.UnitFormatter.speed(averageSpeedMps, imperial)}. "
     // No altitude data (every point 0.0 m): the chart draws no altitude series, so don't announce one.
-    if (points.none { it.altitude != 0.0 }) {
+    if (altitudes.none { it != 0.0 }) {
         return "Speed chart. Duration $duration. $averageSpeed$gapSummary"
     }
+    val minAltitude = altitudes.min()
+    val maxAltitude = altitudes.max()
     return "Speed and altitude chart. Duration $duration. $averageSpeed" +
         "Altitude from ${String.format(Locale.getDefault(), "%.0f", minAltitude)} to " +
         "${String.format(Locale.getDefault(), "%.0f", maxAltitude)} meters. $gapSummary"
