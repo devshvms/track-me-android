@@ -5,6 +5,7 @@ import `in`.shvms.trackme.domain.model.RidePersona
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,14 +47,14 @@ class AchievementRecorderTest {
         val store = FakeStore(listOf(run(1, 3_000.0, 1_200_000), run(2, 3_500.0, 1_100_000)))
         val recorder = AchievementRecorder(store)
 
-        val first = recorder.refresh(fastestSplits = false)
+        val first = recorder.refresh(fastestSplits = false)!!
         assertEquals(setOf(2L), first.written)
         assertEquals(mapOf(2L to listOf(AchievementType.LONGEST_DISTANCE)), first.newlyEarned)
         val award = AchievementCodec.decode(store.json[2]).single()
         assertEquals(3_000.0, award.previousBest!!, 0.0)
         assertTrue(award.isCurrentRecord)
 
-        val again = recorder.refresh(fastestSplits = false)
+        val again = recorder.refresh(fastestSplits = false)!!
         assertTrue(again.written.isEmpty())
         assertEquals(listOf(2L), store.writes)
     }
@@ -65,7 +66,7 @@ class AchievementRecorderTest {
         recorder.refresh(fastestSplits = false)
 
         store.facts[3] = run(3, 4_000.0, 1_000_000)
-        val outcome = recorder.refresh(fastestSplits = false)
+        val outcome = recorder.refresh(fastestSplits = false)!!
 
         assertEquals(setOf(2L, 3L), outcome.written)
         assertEquals(mapOf(3L to listOf(AchievementType.LONGEST_DISTANCE)), outcome.newlyEarned)
@@ -89,7 +90,7 @@ class AchievementRecorderTest {
             existingJson = null,
         )
 
-        val outcome = AchievementRecorder(store).refresh(fastestSplits = false)
+        val outcome = AchievementRecorder(store).refresh(fastestSplits = false)!!
 
         assertTrue(store.timed.isEmpty())
         assertEquals(mapOf(2L to listOf(AchievementType.LONGEST_DISTANCE)), outcome.newlyEarned)
@@ -106,5 +107,17 @@ class AchievementRecorderTest {
         AchievementRecorder(store).refresh(fastestSplits = true)
 
         assertEquals(listOf(1L), store.timed)
+    }
+
+    @Test
+    fun `a refresh told to skip after reading the history writes nothing`() = runBlocking {
+        val store = FakeStore(listOf(run(1, 3_000.0, 1_200_000), run(2, 3_500.0, 1_100_000)))
+        var asked = 0
+
+        val outcome = AchievementRecorder(store).refresh(fastestSplits = false, skipIf = { asked++; true })
+
+        assertNull(outcome)
+        assertEquals(1, asked)
+        assertTrue(store.writes.isEmpty())
     }
 }
