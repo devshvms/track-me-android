@@ -63,6 +63,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -147,7 +148,8 @@ internal fun RideChartControlsBar(
     hasAutoPauses: Boolean,
     onToggleAutoPauses: () -> Unit,
     onReset: () -> Unit,
-    onExpand: (() -> Unit)?,
+    /** The inline chart offers "Full ride" here once zoomed; the split view has its own. */
+    showFullRide: Boolean,
     strings: AppStrings,
     modifier: Modifier = Modifier,
 ) {
@@ -171,19 +173,62 @@ internal fun RideChartControlsBar(
             )
         }
         Spacer(Modifier.weight(1f))
-        if (onExpand != null && viewport.isZoomed) {
+        if (showFullRide && viewport.isZoomed) {
             TextButton(onClick = onReset) {
                 Text(strings.fullRide, style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+}
+
+/**
+ * The chart's legend: speed (or pace) and, when the ride has altitude data, elevation. On the
+ * inline chart it also carries the expand icon at its right end, replacing the standalone expand
+ * row that sat between the map and the chart (SCOPE_1.9.6 §4 "Ride Details polish" 1). The icon
+ * draws at 20 dp so the row keeps its caption height; Compose extends its touch target to 48 dp.
+ */
+@Composable
+internal fun RideChartLegendRow(
+    usesPace: Boolean,
+    showAltitude: Boolean,
+    speedColor: Color,
+    altColor: Color,
+    onExpand: (() -> Unit)?,
+    strings: AppStrings,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        RideChartLegendChip(if (usesPace) strings.pace else strings.speed, speedColor)
+        if (showAltitude) RideChartLegendChip(strings.elevation, altColor)
+        Spacer(Modifier.weight(1f))
         if (onExpand != null) {
-            IconButton(
-                onClick = onExpand,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(Icons.Default.Fullscreen, contentDescription = strings.expandChart)
-            }
+            Icon(
+                imageVector = Icons.Default.Fullscreen,
+                contentDescription = strings.expandChart,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(20.dp)
+                    .clickable(role = Role.Button, onClickLabel = strings.expandChart, onClick = onExpand),
+            )
         }
+    }
+}
+
+@Composable
+private fun RideChartLegendChip(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
@@ -300,8 +345,12 @@ internal fun RideBoundedInspectionChart(
     modifier: Modifier = Modifier,
     onScrubFinished: () -> Unit = {},
     onFullRide: (() -> Unit)? = null,
+    /** Inline only: draws the legend row above the chart, with the expand icon at its end. */
+    showLegend: Boolean = false,
+    onExpand: (() -> Unit)? = null,
 ) {
     if (!readModel.isPlottable || readModel.samples.isEmpty() || points.isEmpty()) return
+    val showAltitude = readModel.hasAltitudeData
 
     val speedRange = if (maxSpeed == minSpeed) 1f else (maxSpeed - minSpeed)
     val altRange = if (maxAlt == minAlt) 1f else (maxAlt - minAlt)
@@ -355,6 +404,17 @@ internal fun RideBoundedInspectionChart(
     val safeScrubForSemantics = scrubIndex.coerceIn(0, modelMaxIndex)
 
     Column(modifier = modifier) {
+        if (showLegend) {
+            RideChartLegendRow(
+                usesPace = usesPace,
+                showAltitude = showAltitude,
+                speedColor = speedColor,
+                altColor = altColor,
+                onExpand = onExpand,
+                strings = strings,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
         Card(
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier
@@ -574,7 +634,7 @@ internal fun RideBoundedInspectionChart(
                                 val sVal = effortValue(b.speedMps, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
                                 val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
                                 val aY = topPadding + usableHeight - (((b.altitude - minAlt) / altRange) * usableHeight)
-                                if (b.maxAltitude > b.minAltitude) {
+                                if (showAltitude && b.maxAltitude > b.minAltitude) {
                                     val aMinY = topPadding + usableHeight - (((b.minAltitude - minAlt) / altRange) * usableHeight)
                                     val aMaxY = topPadding + usableHeight - (((b.maxAltitude - minAlt) / altRange) * usableHeight)
                                     drawLine(altColor.copy(alpha = 0.55f), Offset(x, aMaxY), Offset(x, aMinY), strokeWidth = 2.0f)
@@ -588,7 +648,7 @@ internal fun RideBoundedInspectionChart(
                                 }
                             }
                             drawPath(speedPath, color = speedColor, style = Stroke(width = 3.5f))
-                            drawPath(altPath, color = altColor, style = Stroke(width = 3.0f))
+                            if (showAltitude) drawPath(altPath, color = altColor, style = Stroke(width = 3.0f))
                         }
                     }
 
@@ -627,14 +687,16 @@ internal fun RideBoundedInspectionChart(
                                 drawRoundRect(speedColor.copy(alpha = 0.88f), Offset(sX, (sY - sH - 4f).coerceAtLeast(4f)), Size(sW, sH), CornerRadius(4f, 4f))
                                 drawText(sLayout, topLeft = Offset(sX + 8f, (sY - sH).coerceAtLeast(8f)))
 
-                                drawCircle(altColor, 7f, Offset(scrubX, aY))
-                                drawCircle(Color.White, 3.5f, Offset(scrubX, aY))
-                                val aLayout = altPillCache.layout(String.format("%.0f m", aVal))
-                                val aW = aLayout.size.width + 16f
-                                val aH = aLayout.size.height + 8f
-                                val aX = if (scrubX + 12f + aW < width) scrubX + 12f else (scrubX - 12f - aW).coerceAtLeast(4f)
-                                drawRoundRect(altColor.copy(alpha = 0.88f), Offset(aX, (aY + 6f).coerceAtMost(height - aH - 4f)), Size(aW, aH), CornerRadius(4f, 4f))
-                                drawText(aLayout, topLeft = Offset(aX + 8f, (aY + 10f).coerceAtMost(height - aH)))
+                                if (showAltitude) {
+                                    drawCircle(altColor, 7f, Offset(scrubX, aY))
+                                    drawCircle(Color.White, 3.5f, Offset(scrubX, aY))
+                                    val aLayout = altPillCache.layout(String.format("%.0f m", aVal))
+                                    val aW = aLayout.size.width + 16f
+                                    val aH = aLayout.size.height + 8f
+                                    val aX = if (scrubX + 12f + aW < width) scrubX + 12f else (scrubX - 12f - aW).coerceAtLeast(4f)
+                                    drawRoundRect(altColor.copy(alpha = 0.88f), Offset(aX, (aY + 6f).coerceAtMost(height - aH - 4f)), Size(aW, aH), CornerRadius(4f, 4f))
+                                    drawText(aLayout, topLeft = Offset(aX + 8f, (aY + 10f).coerceAtMost(height - aH)))
+                                }
                             }
                         }
                     }

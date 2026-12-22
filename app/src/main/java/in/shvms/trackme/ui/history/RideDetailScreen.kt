@@ -2470,8 +2470,12 @@ internal fun buildChartAccessibilityDescription(points: List<GPSPointEntity>, im
         else -> "$gapCount GPS signal gaps."
     }
 
-    return "Speed and altitude chart. Duration $duration. " +
-        "Average speed ${`in`.shvms.trackme.domain.UnitFormatter.speed(averageSpeedMps, imperial)}. " +
+    val averageSpeed = "Average speed ${`in`.shvms.trackme.domain.UnitFormatter.speed(averageSpeedMps, imperial)}. "
+    // No altitude data (every point 0.0 m): the chart draws no altitude series, so don't announce one.
+    if (points.none { it.altitude != 0.0 }) {
+        return "Speed chart. Duration $duration. $averageSpeed$gapSummary"
+    }
+    return "Speed and altitude chart. Duration $duration. $averageSpeed" +
         "Altitude from ${String.format(Locale.getDefault(), "%.0f", minAltitude)} to " +
         "${String.format(Locale.getDefault(), "%.0f", maxAltitude)} meters. $gapSummary"
 }
@@ -2614,17 +2618,22 @@ private fun RideInspectionInlineChartHost(
         scrubIndexState.value.also { lastVisibleScrub[0] = it }
     }
     val indexToShow = (rawScrub ?: points.lastIndex).coerceIn(points.indices)
-    RideChartControlsBar(
-        viewport = viewport,
-        showAutoPauses = showAutoPauses,
-        hasAutoPauses = readModel.autoPauseIntervals.isNotEmpty(),
-        onToggleAutoPauses = onToggleAutoPauses,
-        onReset = { onViewportChange(RideChartViewport.FULL) },
-        onExpand = onExpand,
-        strings = strings,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    )
-    Spacer(modifier = Modifier.height(4.dp))
+    // The expand icon lives on the chart's legend row; this bar only appears when it has a chip
+    // or a zoom to reset, so there is no empty row between the map and the chart.
+    val hasAutoPauses = readModel.autoPauseIntervals.isNotEmpty()
+    if (hasAutoPauses || viewport.isZoomed) {
+        RideChartControlsBar(
+            viewport = viewport,
+            showAutoPauses = showAutoPauses,
+            hasAutoPauses = hasAutoPauses,
+            onToggleAutoPauses = onToggleAutoPauses,
+            onReset = { onViewportChange(RideChartViewport.FULL) },
+            showFullRide = true,
+            strings = strings,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+    }
     RideBoundedInspectionChart(
         points = points,
         readModel = readModel,
@@ -2643,7 +2652,10 @@ private fun RideInspectionInlineChartHost(
         imperial = imperial,
         liveShareIntervals = liveShareIntervals,
         strings = strings,
-        modifier = Modifier.fillMaxWidth().height(190.dp).padding(horizontal = 16.dp),
+        // 190 dp of chart plus the legend row above it.
+        modifier = Modifier.fillMaxWidth().height(214.dp).padding(horizontal = 16.dp),
+        showLegend = true,
+        onExpand = onExpand,
     )
     Spacer(modifier = Modifier.height(10.dp))
     RideInspectorSummaryRow(
@@ -2702,7 +2714,7 @@ private fun RideSplitChartPanel(
             hasAutoPauses = readModel.autoPauseIntervals.isNotEmpty(),
             onToggleAutoPauses = onToggleAutoPauses,
             onReset = onFullRide,
-            onExpand = null,
+            showFullRide = false,
             strings = strings,
         )
         if (readModel.isPlottable) {

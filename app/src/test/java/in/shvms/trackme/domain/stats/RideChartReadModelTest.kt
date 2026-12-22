@@ -35,6 +35,22 @@ class RideChartReadModelTest {
     )
 
     @Test
+    fun `a ride with every altitude at zero has no altitude data`() {
+        val base = 1_700_000_000_000L
+        val flat = (0 until 6).map { entity(it, base + it * 1_000L, alt = 0.0, cumDist = it * 3.0) }
+        assertFalse(RideChartReadModel.fromEntities(flat).hasAltitudeData)
+
+        val nonFinite = (0 until 6).map { entity(it, base + it * 1_000L, alt = Double.NaN, cumDist = it * 3.0) }
+        assertFalse("NaN is stored as 0.0, so it is no data", RideChartReadModel.fromEntities(nonFinite).hasAltitudeData)
+
+        val oneReading = flat.mapIndexed { i, p -> if (i == 3) p.copy(altitude = 0.4) else p }
+        assertTrue(RideChartReadModel.fromEntities(oneReading).hasAltitudeData)
+
+        val belowSeaLevel = (0 until 6).map { entity(it, base + it * 1_000L, alt = -12.0, cumDist = it * 3.0) }
+        assertTrue(RideChartReadModel.fromEntities(belowSeaLevel).hasAltitudeData)
+    }
+
+    @Test
     fun `25-minute contiguous auto pause collapses into one strip with moving vs elapsed split`() {
         val base = 1_700_000_000_000L
         val points = mutableListOf<GPSPointEntity>()
