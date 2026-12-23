@@ -31,3 +31,4 @@ plugins {
 
 rootProject.name = "TrackMe"
 include(":app")
+include(":worldprobe")
