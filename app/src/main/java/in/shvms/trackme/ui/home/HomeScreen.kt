@@ -31,8 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
 import `in`.shvms.trackme.theme.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
@@ -155,17 +154,34 @@ private fun openAppSettings(context: android.content.Context) {
 }
 
 /**
- * TASK-249: how much of the idle backdrop map still shows — ~90% transparent, per shvm, raised from
- * the ~80% TASK-244 shipped. The brief is "glass like": street labels should not be readable, but
- * the road and route lines should still register as structure behind the deck.
+ * TASK-446 (Product, 23 Dec, option A): the idle Home backdrop.
  *
- * Alpha alone is what moves here. The 18dp blur above already does the work of destroying small
- * shapes while leaving long lines legible as shapes — text is fine detail and dies first, roads are
- * continuous strokes and survive — so fading further trades away brightness without flattening the
- * structure. Reaching for a heavier scrim instead would grey the whole thing, which is the failure
- * TASK-221's amendment named and TASK-244 was written to avoid.
+ * TASK-244/249 faded the map itself to 10% and blurred it. Google's logo is drawn inside the map, so
+ * it was faded and blurred with it, and the logo must stay legible (Maps Platform attribution). The
+ * look is kept by drawing the map at full strength under the app background at 90%, which composes
+ * to the same ~10% map, and clearing that scrim over a strip at the bottom of the map, where the logo
+ * and the TrackMe mark sit. The dashboard stops above the strip, so no card covers it. The blur is
+ * gone: it can't spare a logo that is drawn inside the map.
  */
-private const val IDLE_MAP_ALPHA = 0.1f
+internal object HomeIdleBackdrop {
+    /** The app background's share over the map: 90%, so the map shows at ~10%, as it did. */
+    const val SCRIM_ALPHA = 0.9f
+
+    /** The clear strip at the map's bottom: Google's 20 dp mark on its 8 dp margin, plus 4 dp. */
+    const val ATTRIBUTION_STRIP_DP = 32f
+
+    /** The scrim fades out over this height just above the strip, instead of ending in a hard edge. */
+    const val FADE_DP = 24f
+
+    /** Gradient stops, top to bottom, as (fraction, scrim alpha) for a map [heightPx] tall. */
+    fun scrimStops(heightPx: Float, density: Float): List<Pair<Float, Float>> {
+        if (heightPx <= 0f || density <= 0f) return listOf(0f to SCRIM_ALPHA, 1f to SCRIM_ALPHA)
+        val strip = (ATTRIBUTION_STRIP_DP * density / heightPx).coerceIn(0f, 1f)
+        val clearFrom = 1f - strip
+        val fade = (FADE_DP * density / heightPx).coerceIn(0f, clearFrom)
+        return listOf(0f to SCRIM_ALPHA, (clearFrom - fade) to SCRIM_ALPHA, clearFrom to 0f, 1f to 0f)
+    }
+}
 
 @Composable
 fun HomeScreen(
@@ -1283,7 +1299,6 @@ fun HomeScreen(
             // is never valid in the next one, and a tail that outlived its group would be exactly
             // the retained position history §5.1.4 forbids.
             val headingTailBuffer = rememberHeadingTailBuffer(groupSession.groupId)
-            val canBlurMap = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
             run {
                 val groupSyncIntervalSec = groupSession.syncIntervalSec
@@ -1305,36 +1320,24 @@ fun HomeScreen(
                 // Hoisted, because the TrackMe wordmark has to sit on the same baseline as
                 // Google's mark and Google's mark is drawn inside this padding. Two independent
                 // expressions of the same number is how they drifted apart.
+                val isIdleDashboard = presentationMode == HomePresentationMode.IDLE_DASHBOARD
                 val mapContentPadding = PaddingValues(
                     top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 16.dp,
-                    // The map is full-bleed, so without the navigation-bar inset the attribution
-                    // sits under the nav bar -- it is required to stay visible.
-                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                        if (uiState.trackingState != TrackingState.IDLE) 88.dp else 0.dp
+                    // TASK-446: on idle Home the marks sit in the clear strip at the map's bottom.
+                    // Home already ends above the bottom bar, so the navigation-bar inset below
+                    // would lift them out of the strip and under the dashboard's last card.
+                    bottom = if (isIdleDashboard) {
+                        0.dp
+                    } else {
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                            if (uiState.trackingState != TrackingState.IDLE) 88.dp else 0.dp
+                    }
                 )
-                val isIdleDashboard = presentationMode == HomePresentationMode.IDLE_DASHBOARD
-                val idleMapBlurRadiusPx = with(LocalDensity.current) { 18.dp.toPx() }
 
                 GoogleMap(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // Blur the frozen map before the scrim so street labels do not compete
-                        // with the dashboard cards. RenderEffect is Android 12+; older devices
-                        // keep the map covered by the heavier fallback scrim below.
-                        .graphicsLayer {
-                            // TASK-244/249, shvm: the idle backdrop is ~90% transparent — the map
-                            // itself fades toward the app background rather than being buried
-                            // under more black. That is deliberate: the spec's own amendment says
-                            // "a heavier scrim would flatten it into grey", so the lever is the
-                            // map's alpha, not the scrim's. The scrim below drops accordingly, or
-                            // fading and then re-darkening would just be grey by another route.
-                            alpha = if (isIdleDashboard) IDLE_MAP_ALPHA else 1f
-                            renderEffect = if (isIdleDashboard && canBlurMap) {
-                                BlurEffect(idleMapBlurRadiusPx, idleMapBlurRadiusPx)
-                            } else {
-                                null
-                            }
-                        },
+                    // TASK-446: always at full strength. Idle Home fades it with a scrim drawn
+                    // above it instead (HomeIdleBackdrop), so Google's logo is never faded.
+                    modifier = Modifier.fillMaxSize(),
                     cameraPositionState = cameraPositionState,
                     properties = MapProperties(
                         // Idle Home owns a real map view but never owns location. The location
@@ -1527,11 +1530,10 @@ fun HomeScreen(
 
             val scrimTopAlpha by animateFloatAsState(
                 targetValue = when {
-                    // The map is already faded to IDLE_MAP_ALPHA, so the scrim only has to give the
+                    // The background scrim already fades the map to ~10%, so this only has to give the
                     // deck a little depth. Without blur it keeps a touch more, because unblurred
                     // street labels still read faintly even at low alpha.
-                    presentationMode == HomePresentationMode.IDLE_DASHBOARD && !canBlurMap -> 0.30f
-                    presentationMode == HomePresentationMode.IDLE_DASHBOARD -> 0.18f
+                    presentationMode == HomePresentationMode.IDLE_DASHBOARD -> 0.30f
                     else -> 0.28f
                 },
                 animationSpec = if (animationsEnabled) tween(420, easing = LinearEasing) else snap(),
@@ -1539,12 +1541,30 @@ fun HomeScreen(
             )
             val scrimBottomAlpha by animateFloatAsState(
                 targetValue = when {
-                    presentationMode == HomePresentationMode.IDLE_DASHBOARD && !canBlurMap -> 0.12f
-                    presentationMode == HomePresentationMode.IDLE_DASHBOARD -> 0.06f
+                    presentationMode == HomePresentationMode.IDLE_DASHBOARD -> 0.12f
                     else -> 0f
                 },
                 animationSpec = if (animationsEnabled) tween(420, easing = LinearEasing) else snap(),
                 label = "home_scrim_bottom",
+            )
+            // TASK-446: the idle fade, as the app background over a full-strength map. Clear over
+            // the attribution strip at the bottom, where Google's logo and the TrackMe mark sit.
+            val idleScrimStrength by animateFloatAsState(
+                targetValue = if (presentationMode == HomePresentationMode.IDLE_DASHBOARD) 1f else 0f,
+                animationSpec = if (animationsEnabled) tween(420, easing = LinearEasing) else snap(),
+                label = "home_idle_scrim",
+            )
+            val idleScrimColor = MaterialTheme.colorScheme.background
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .drawWithCache {
+                        val stops = HomeIdleBackdrop.scrimStops(size.height, density)
+                            .map { (at, alpha) -> at to idleScrimColor.copy(alpha = alpha * idleScrimStrength) }
+                            .toTypedArray()
+                        val brush = Brush.verticalGradient(colorStops = stops)
+                        onDrawBehind { drawRect(brush) }
+                    }
             )
             Box(
                 Modifier
@@ -1942,7 +1962,11 @@ fun HomeScreen(
             val dashboardVisible = presentationMode == HomePresentationMode.IDLE_DASHBOARD
             AnimatedVisibility(
                 visible = dashboardVisible,
-                modifier = Modifier.matchParentSize(),
+                // TASK-446: the deck ends above the attribution strip, so no card ever covers
+                // Google's logo, scrolled or not.
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(bottom = HomeIdleBackdrop.ATTRIBUTION_STRIP_DP.dp),
                 enter = if (animationsEnabled) {
                     slideInVertically(
                         animationSpec = tween(420, delayMillis = 320, easing = FastOutSlowInEasing),
