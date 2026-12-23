@@ -133,6 +133,17 @@ internal class ShareCardRender(
  * a map that holds no route; the renderer draws the trimmed line at the SDK's projected points. A basemap
  * that can't be captured degrades to the plain ground, never to a line over a map it wasn't projected onto.
  */
+/**
+ * TASK-447: the width the Share Studio preview is drawn at. A postcard is drawn at its export width
+ * and scaled down on screen, so the preview is the saved image. Its map snapshot carries Google's
+ * logo at a fixed size in screen pixels, and the brand chip is placed after it. Drawn at the smaller
+ * preview width, the logo took a bigger share of the card and pushed the chip to the right, over the
+ * route's end, while the saved image centred it. Receipts and stickers scale evenly, and stickers
+ * redraw on every drag frame, so they stay at the on-screen width.
+ */
+internal fun shareCardPreviewRenderWidth(content: ShareCardContent, displayWidthPx: Int): Int =
+    if (content.composition == ShareCardComposition.POSTCARD) content.size.canvas.widthPx else displayWidthPx
+
 internal suspend fun renderShareCard(
     context: Context,
     request: ShareCardRequest,
@@ -496,7 +507,14 @@ private fun ShareCardStage(
                 onRendered(null)
                 return@LaunchedEffect
             }
-            onRendered(renderShareCard(context, ShareCardRequest.of(content, photo, arrangement), widthPx, conditionNote))
+            onRendered(
+                renderShareCard(
+                    context,
+                    ShareCardRequest.of(content, photo, arrangement),
+                    shareCardPreviewRenderWidth(content, widthPx),
+                    conditionNote,
+                ),
+            )
         }
         val current = preview
         when {
