@@ -166,6 +166,30 @@ class TrackingService : Service() {
     private lateinit var trackingV2StepSensor: TrackingV2StepSensor
     private var trackingV1DebugDiagnostics = TrackingV1DebugDiagnostics()
     private val dwellDetector = DwellDetector()
+    private var rideStartTapElapsedMs: Long = 0L
+    private var hasEmittedRideFixOutcome: Boolean = false
+    private var isCurrentRideFirstRide: Boolean = false
+
+    private fun emitRideFirstFixIfNeeded(accuracyMeters: Float) {
+        if (hasEmittedRideFixOutcome) return
+        hasEmittedRideFixOutcome = true
+        val waitMs = (SystemClock.elapsedRealtime() - rideStartTapElapsedMs).coerceAtLeast(0L)
+        AnalyticsManager.trackRideFirstFix(
+            waitMillis = waitMs,
+            accuracyMeters = accuracyMeters,
+            isFirstRide = isCurrentRideFirstRide,
+        )
+    }
+
+    private fun emitRideNoFixIfNeeded() {
+        if (hasEmittedRideFixOutcome) return
+        hasEmittedRideFixOutcome = true
+        val waitedMs = (SystemClock.elapsedRealtime() - rideStartTapElapsedMs).coerceAtLeast(0L)
+        AnalyticsManager.trackRideNoFix(
+            waitedMillis = waitedMs,
+            isFirstRide = isCurrentRideFirstRide,
+        )
+    }
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -331,6 +355,7 @@ class TrackingService : Service() {
 
                 val latLng = LatLng(location.latitude, location.longitude)
                 trackingManager.addPathPoint(latLng)
+                emitRideFirstFixIfNeeded(if (location.hasAccuracy()) location.accuracy else -1f)
 
                 val admitsDistance = !isPointPaused && distance >= 1.5f && effectiveSpeed > 0.3f
                 if (BuildConfig.DEBUG) {
@@ -512,6 +537,7 @@ class TrackingService : Service() {
             }
         }
         if (snapshot.rejectedOutlierCount != prior.rejectedOutlierCount) return
+        emitRideFirstFixIfNeeded(if (location.hasAccuracy()) location.accuracy else -1f)
         val stationary = snapshot.movementState ==
             `in`.shvms.trackme.domain.processor.TrackingV2MovementState.STATIONARY
         trackingManager.setAutoPaused(v2Session.isAutoPaused)
@@ -1138,6 +1164,9 @@ class TrackingService : Service() {
             try {
                 val restoredRide = restorePersistedRide()
                 if (!restoredRide) {
+                    rideStartTapElapsedMs = SystemClock.elapsedRealtime()
+                    hasEmittedRideFixOutcome = false
+                    isCurrentRideFirstRide = !rideDao.hasCompletedRealRide()
                     trackingAlgorithmVersion = 2
                     restoredV2Peak = 0.0
                     lastV2DisplayPoint = null
@@ -1621,6 +1650,9 @@ class TrackingService : Service() {
         val finalDuration = rideDuration
         val finalElapsedDuration = elapsedWallClockDuration
         val rideToProcess = currentRideId
+        if (rideToProcess != null) {
+            emitRideNoFixIfNeeded()
+        }
         val capturedLiveShareIntervals = if (preserveRideForRecovery) {
             emptyList()
         } else {
@@ -1768,6 +1800,7 @@ class TrackingService : Service() {
             armStandbyFromHome(trigger = "indoor_test_discard")
             return
         }
+        emitRideNoFixIfNeeded()
         dwellDetector.isAutoTripChainingEnabled = true
         val anchorLoc = lastLocation
         clearLiveSharePauseTracking()
@@ -2067,6 +2100,9 @@ class TrackingService : Service() {
                     }
                     return@launch
                 }
+                rideStartTapElapsedMs = SystemClock.elapsedRealtime()
+                hasEmittedRideFixOutcome = false
+                isCurrentRideFirstRide = !rideDao.hasCompletedRealRide()
                 trackingAlgorithmVersion = 2
                 restoredV2Peak = 0.0
                 lastV2DisplayPoint = null
@@ -2193,6 +2229,9 @@ class TrackingService : Service() {
         }
 
         val points = rideDao.getPointsForRideSync(ride.id)
+        hasEmittedRideFixOutcome = points.isNotEmpty()
+        rideStartTapElapsedMs = SystemClock.elapsedRealtime()
+        isCurrentRideFirstRide = !rideDao.hasCompletedRealRide()
         trackingManager.reset()
         updateState(TrackingState.TRACKING)
         currentRideId = ride.id

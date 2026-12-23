@@ -224,6 +224,8 @@ fun HomeScreen(
     var hasRequestedStartRideUndo by remember { mutableStateOf(false) }
     var showV2MotionPermissionPrimer by rememberSaveable { mutableStateOf(false) }
     var showPreciseLocationDialog by remember { mutableStateOf(false) }
+    var awaitingLocationDialog by remember { mutableStateOf(false) }
+    var awaitingNotificationDialog by remember { mutableStateOf(false) }
     val showStandbyOneTapNotice by app.preferencesManager.showStandbyOneTapNotice.collectAsState()
     var hasLocationPermission by remember {
         mutableStateOf(
@@ -281,9 +283,59 @@ fun HomeScreen(
                     context,
                     Manifest.permission.ACCESS_FINE_LOCATION
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val coarseNow = hasCoarseLocationPermission()
                 hasLocationPermission = fineNow
                 if (fineNow) {
                     showPreciseLocationDialog = false
+                }
+                if (!awaitingLocationDialog) {
+                    val prefs = app.preferencesManager
+                    val prev = prefs.getLastReportedLocationPermission()
+                    val activity = context as? android.app.Activity
+                    val shouldShowRationale = activity?.let {
+                        androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                            it,
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                        )
+                    } ?: false
+                    val current = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.classifyLocationPermission(
+                        fineGranted = fineNow,
+                        coarseGranted = coarseNow,
+                        hasAskedBefore = prefs.hasAskedLocationPermission(),
+                        shouldShowRationale = shouldShowRationale,
+                    )
+                    if (prev != null && prev != current.wire) {
+                        prefs.setLastReportedLocationPermission(current.wire)
+                        AnalyticsManager.trackLocationPermissionResult(
+                            result = current,
+                            background = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.BackgroundLocationState.NOT_ASKED,
+                            surface = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.PermissionSurface.SETTINGS_RETURN,
+                        )
+                    } else if (prev == null) {
+                        prefs.setLastReportedLocationPermission(current.wire)
+                    }
+                }
+                if (!awaitingNotificationDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val prefs = app.preferencesManager
+                    val prevNotif = prefs.getLastReportedNotificationPermission()
+                    val notifGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val currentNotif = if (notifGranted) {
+                        `in`.shvms.trackme.analytics.Week1FunnelTelemetry.NotificationPermissionResult.GRANTED
+                    } else {
+                        `in`.shvms.trackme.analytics.Week1FunnelTelemetry.NotificationPermissionResult.DENIED
+                    }
+                    if (prevNotif != null && prevNotif != currentNotif.wire) {
+                        prefs.setLastReportedNotificationPermission(currentNotif.wire)
+                        AnalyticsManager.trackNotificationPermissionResult(
+                            result = currentNotif,
+                            surface = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.PermissionSurface.SETTINGS_RETURN,
+                        )
+                    } else if (prevNotif == null) {
+                        prefs.setLastReportedNotificationPermission(currentNotif.wire)
+                    }
                 }
             }
         }
@@ -549,6 +601,18 @@ fun HomeScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { granted ->
+            awaitingNotificationDialog = false
+            val notifResult = if (granted) {
+                `in`.shvms.trackme.analytics.Week1FunnelTelemetry.NotificationPermissionResult.GRANTED
+            } else {
+                `in`.shvms.trackme.analytics.Week1FunnelTelemetry.NotificationPermissionResult.DENIED
+            }
+            (context.applicationContext as? TrackMeApp)?.preferencesManager
+                ?.setLastReportedNotificationPermission(notifResult.wire)
+            AnalyticsManager.trackNotificationPermissionResult(
+                result = notifResult,
+                surface = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.PermissionSurface.START,
+            )
             // Notification access is optional; ride tracking still proceeds. A grant in this
             // running process must subscribe immediately, not wait for another cold launch.
             if (granted) {
@@ -592,6 +656,16 @@ fun HomeScreen(
     // Ride start never waits on this: the caller launches and proceeds, exactly as before.
     fun requestNotificationPermissionIfNeeded(): Boolean {
         val prefs = (context.applicationContext as? TrackMeApp)?.preferencesManager
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            if (prefs != null && !prefs.hasReportedNotificationNotRequired()) {
+                prefs.markNotificationNotRequiredReported()
+                AnalyticsManager.trackNotificationPermissionResult(
+                    result = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.NotificationPermissionResult.NOT_REQUIRED,
+                    surface = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.PermissionSurface.START,
+                )
+            }
+            return false
+        }
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.POST_NOTIFICATIONS,
@@ -601,7 +675,10 @@ fun HomeScreen(
             isGranted = granted,
             hasAskedBefore = prefs?.hasAskedNotificationPermission() ?: false,
         )
-        if (should) prefs?.markNotificationPermissionAsked()
+        if (should) {
+            prefs?.markNotificationPermissionAsked()
+            awaitingNotificationDialog = true
+        }
         return should
     }
 
@@ -650,6 +727,7 @@ fun HomeScreen(
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
         onResult = { permissions ->
+            awaitingLocationDialog = false
             val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 ContextCompat.checkSelfPermission(
                     context,
@@ -657,6 +735,27 @@ fun HomeScreen(
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             val hasCoarse = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
                 hasCoarseLocationPermission()
+            val prefs = (context.applicationContext as? TrackMeApp)?.preferencesManager
+            prefs?.markLocationPermissionAsked()
+            val activity = context as? android.app.Activity
+            val shouldShowRationale = activity?.let {
+                androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                    it,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                )
+            } ?: false
+            val classified = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.classifyLocationPermission(
+                fineGranted = granted,
+                coarseGranted = hasCoarse,
+                hasAskedBefore = true,
+                shouldShowRationale = shouldShowRationale,
+            )
+            prefs?.setLastReportedLocationPermission(classified.wire)
+            AnalyticsManager.trackLocationPermissionResult(
+                result = classified,
+                background = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.BackgroundLocationState.NOT_ASKED,
+                surface = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.PermissionSurface.START,
+            )
             hasLocationPermission = granted
             val persona = pendingStartPersona
             val directShareDuration = pendingDirectLiveShareDuration
@@ -1112,6 +1211,7 @@ fun HomeScreen(
             confirmButton = {
                 Button(onClick = {
                     showPreciseLocationDialog = false
+                    awaitingLocationDialog = true
                     locationPermissionLauncher.launch(
                         arrayOf(
                             Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -1148,6 +1248,7 @@ fun HomeScreen(
             text = { Text(strings.locationPermissionDesc) },
             confirmButton = {
                 Button(onClick = {
+                    awaitingLocationDialog = true
                     locationPermissionLauncher.launch(
                         arrayOf(
                             Manifest.permission.ACCESS_COARSE_LOCATION,

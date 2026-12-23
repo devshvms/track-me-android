@@ -90,16 +90,45 @@ fun OnboardingScreen(onFinish: (OnboardingOutcome) -> Unit) {
     var furthestPage by remember { mutableIntStateOf(0) }
     var usedSkip by remember { mutableStateOf(false) }
     val startedAt = remember { System.currentTimeMillis() }
+    var awaitingLocationDialog by remember { mutableStateOf(false) }
+    var lastObservedLocationResult by remember {
+        mutableStateOf(
+            if (hasLocation(context)) "precise"
+            else if (hasCoarseLocation(context)) "approximate"
+            else null
+        )
+    }
 
     LaunchedEffect(Unit) { attempts = OnboardingGate.recordAttempt(context) }
     LaunchedEffect(pager.settledPage) {
         furthestPage = maxOf(furthestPage, pager.settledPage)
         dwell.enter(pager.settledPage)
+        OnboardingGate.recordStepViewed(context, pager.settledPage)
     }
     DisposableEffect(lifecycleOwner, pager) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> dwell.resume(pager.settledPage)
+                Lifecycle.Event.ON_RESUME -> {
+                    dwell.resume(pager.settledPage)
+                    if (!awaitingLocationDialog) {
+                        val fine = hasLocation(context)
+                        val coarse = hasCoarseLocation(context)
+                        val current = when {
+                            fine -> "precise"
+                            coarse -> "approximate"
+                            lastObservedLocationResult != null -> "denied_permanently"
+                            else -> null
+                        }
+                        if (current != null && current != lastObservedLocationResult && lastObservedLocationResult != null) {
+                            lastObservedLocationResult = current
+                            OnboardingGate.recordLocationPermissionResult(
+                                context,
+                                resultWire = current,
+                                surfaceWire = "settings_return",
+                            )
+                        }
+                    }
+                }
                 Lifecycle.Event.ON_PAUSE -> dwell.pause()
                 else -> Unit
             }
@@ -137,8 +166,33 @@ fun OnboardingScreen(onFinish: (OnboardingOutcome) -> Unit) {
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        awaitingLocationDialog = false
+        val fine = result[Manifest.permission.ACCESS_FINE_LOCATION] == true || hasLocation(context)
+        val coarse = result[Manifest.permission.ACCESS_COARSE_LOCATION] == true || hasCoarseLocation(context)
+        val granted = fine || coarse
+        val activity = context as? android.app.Activity
+        val shouldShowRationale = activity?.let {
+            androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                it,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            )
+        } ?: false
+        val classified = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.classifyLocationPermission(
+            fineGranted = fine,
+            coarseGranted = coarse,
+            hasAskedBefore = true,
+            shouldShowRationale = shouldShowRationale,
+        )
+        lastObservedLocationResult = classified.wire
+        OnboardingGate.recordLocationPermissionResult(
+            context,
+            resultWire = classified.wire,
+            surfaceWire = "onboarding",
+        )
+        (context.applicationContext as? `in`.shvms.trackme.TrackMeApp)?.preferencesManager?.let { prefs ->
+            prefs.markLocationPermissionAsked()
+            prefs.setLastReportedLocationPermission(classified.wire)
+        }
         locationGranted = granted
         locationDeclined = !granted
         if (finishAfterPermissionResult && granted) {
@@ -196,6 +250,7 @@ fun OnboardingScreen(onFinish: (OnboardingOutcome) -> Unit) {
                             locationDeclined = locationDeclined,
                             onAllowLocation = {
                                 finishAfterPermissionResult = false
+                                awaitingLocationDialog = true
                                 locationLauncher.launch(
                                     arrayOf(
                                         Manifest.permission.ACCESS_FINE_LOCATION,
@@ -224,6 +279,7 @@ fun OnboardingScreen(onFinish: (OnboardingOutcome) -> Unit) {
                 onPrimarySetupAction = {
                     if (!locationGranted && !locationDeclined) {
                         finishAfterPermissionResult = true
+                        awaitingLocationDialog = true
                         locationLauncher.launch(
                             arrayOf(
                                 Manifest.permission.ACCESS_FINE_LOCATION,
@@ -654,6 +710,12 @@ private fun hasLocation(context: Context): Boolean =
     androidx.core.content.ContextCompat.checkSelfPermission(
         context,
         Manifest.permission.ACCESS_FINE_LOCATION,
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+private fun hasCoarseLocation(context: Context): Boolean =
+    androidx.core.content.ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
 private fun hasNotifications(context: Context): Boolean =

@@ -87,6 +87,29 @@ class TrackMeApp : Application() {
         preferencesManager.setTelemetryEnabled(outcome.analyticsEnabled)
         `in`.shvms.trackme.analytics.AnalyticsManager.updateLocalConsent(outcome.analyticsEnabled)
 
+        val pendingFunnel = `in`.shvms.trackme.ui.onboarding.OnboardingGate.consumePendingFunnelEvents(this)
+        pendingFunnel.stepIndices.forEach { stepIndex ->
+            `in`.shvms.trackme.analytics.Week1FunnelTelemetry.OnboardingStep.fromIndex(stepIndex)?.let { step ->
+                `in`.shvms.trackme.analytics.AnalyticsManager.trackOnboardingStepViewed(
+                    step = step.id,
+                    stepIndex = step.index,
+                )
+            }
+        }
+        pendingFunnel.locationResults.forEach { (resultWire, surfaceWire) ->
+            val result = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.LocationPermissionResult.entries
+                .firstOrNull { it.wire == resultWire }
+            val surface = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.PermissionSurface.entries
+                .firstOrNull { it.wire == surfaceWire }
+            if (result != null && surface != null) {
+                `in`.shvms.trackme.analytics.AnalyticsManager.trackLocationPermissionResult(
+                    result = result,
+                    background = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.BackgroundLocationState.NOT_ASKED,
+                    surface = surface,
+                )
+            }
+        }
+
         `in`.shvms.trackme.analytics.AnalyticsManager.trackOnboardingCompleted(
             attempts = outcome.attempts,
             furthestPage = outcome.furthestPage,
