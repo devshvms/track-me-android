@@ -60,6 +60,7 @@ import `in`.shvms.trackme.ui.localization.LocalAppStrings
  * @param onSendShare Callback triggered when sending/sharing link via system intent.
  * @param onCopyShare Callback triggered when copying link to clipboard.
  * @param modifier Optional [Modifier] for layout placement.
+ * @param controlsV2 TASK-428: draw [LiveShareSpeedDialButton] instead. Follows `rx_live_controls_v2`.
  */
 @Composable
 fun InteractiveShareLocationButton(
@@ -69,8 +70,21 @@ fun InteractiveShareLocationButton(
     onStopShare: () -> Unit,
     onSendShare: () -> Unit,
     onCopyShare: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    controlsV2: Boolean = rememberLiveControlsV2(),
 ) {
+    if (controlsV2) {
+        LiveShareSpeedDialButton(
+            liveShareState = liveShareState,
+            isAuthenticated = isAuthenticated,
+            onStartShare = onStartShare,
+            onStopShare = onStopShare,
+            onSendShare = onSendShare,
+            onCopyShare = onCopyShare,
+            modifier = modifier
+        )
+        return
+    }
     var isDrawerOpen by remember { mutableStateOf(false) }
     val strings = LocalAppStrings.current
     val haptic = LocalHapticFeedback.current
