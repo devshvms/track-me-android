@@ -27,9 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
@@ -268,7 +268,8 @@ internal fun LiveShareSpeedDialStack(
             modifier = Modifier.semantics { traversalIndex = 2f }
         )
         SpeedDialAction(
-            icon = Icons.AutoMirrored.Filled.Send,
+            // Android's own share glyph, not a paper plane (Claude, visual review 23 Dec).
+            icon = Icons.Default.Share,
             label = strings.shareLink,
             onClick = onShare,
             modifier = Modifier.semantics { traversalIndex = 1f }
@@ -305,7 +306,8 @@ private fun SpeedDialAction(
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                // 14 sp: at 12 sp the captions read smaller than iOS's (Claude, visual review 23 Dec).
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = tint,
                 maxLines = 1,

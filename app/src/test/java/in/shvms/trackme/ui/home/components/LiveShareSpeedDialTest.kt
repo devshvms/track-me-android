@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,6 +17,7 @@ import `in`.shvms.trackme.data.remote.LiveShareStatus
 import `in`.shvms.trackme.testing.createRobolectricComposeRule
 import `in`.shvms.trackme.ui.localization.AppStrings
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -116,6 +119,18 @@ class LiveShareSpeedDialTest {
         val extra = (copy.top - stop.bottom) - (share.top - copy.bottom)
         val eightDp = with(composeRule.density) { 8.dp.toPx() }
         assertEquals(eightDp, extra, 1f)
+    }
+
+    @Test
+    fun actionCaptionsAre14sp() {
+        show({ active })
+        openActions()
+        for (label in listOf(strings.stopSharing, strings.copyLink, strings.shareLink)) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(label).fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            assertEquals("$label caption size", 14.sp, layouts.single().layoutInput.style.fontSize)
+        }
     }
 
     @Test
