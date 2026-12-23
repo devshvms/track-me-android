@@ -2660,6 +2660,11 @@ class TrackingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * TASK-440: the whole finalization runs with achievement reconciles held off, so a flag,
+     * sign-in or cloud-count change meanwhile can't store this ride's awards before `rideSaved`
+     * reports them (or from a distance `processRide` hasn't settled).
+     */
     private suspend fun finalizeRide(
         rideId: Long,
         finalDistance: Double,
@@ -2673,6 +2678,31 @@ class TrackingService : Service() {
         trackingV2Live: TrackingV2Snapshot? = null,
         trackingV2Final: TrackingV2Snapshot? = null,
         trackingV1Diagnostics: TrackingV1DebugDiagnostics = TrackingV1DebugDiagnostics(),
+    ) {
+        val finalize: suspend () -> Unit = {
+            finalizeRideHoldingAwards(
+                rideId, finalDistance, finalDuration, finalElapsedDuration, discardNearEmptyRide,
+                pruneAfterTimestampEpochMs, autoEndDwellMinutes, wasGpsThrottledAtAutoEnd,
+                liveShareIntervals, trackingV2Live, trackingV2Final, trackingV1Diagnostics,
+            )
+        }
+        val sync = (application as? TrackMeApp)?.achievementSync
+        if (sync == null) finalize() else sync.finalizing(rideId) { finalize() }
+    }
+
+    private suspend fun finalizeRideHoldingAwards(
+        rideId: Long,
+        finalDistance: Double,
+        finalDuration: Long,
+        finalElapsedDuration: Long,
+        discardNearEmptyRide: Boolean,
+        pruneAfterTimestampEpochMs: Long?,
+        autoEndDwellMinutes: Int?,
+        wasGpsThrottledAtAutoEnd: Boolean,
+        liveShareIntervals: List<`in`.shvms.trackme.domain.live.LiveShareInterval>,
+        trackingV2Live: TrackingV2Snapshot?,
+        trackingV2Final: TrackingV2Snapshot?,
+        trackingV1Diagnostics: TrackingV1DebugDiagnostics,
     ) {
         var croppedPoints = 0
         val prePruneRideWithPoints = if (pruneAfterTimestampEpochMs != null) {

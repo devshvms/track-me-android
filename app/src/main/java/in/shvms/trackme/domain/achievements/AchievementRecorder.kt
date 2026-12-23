@@ -46,9 +46,16 @@ internal class AchievementRecorder(private val store: Store) {
 
     private val mutex = Mutex()
 
-    /** [fastestSplits] is `rx_fastest_splits`. Off, efforts are not timed and stored fastest awards stay as they are. */
-    suspend fun refresh(fastestSplits: Boolean): Outcome = mutex.withLock {
+    /**
+     * [fastestSplits] is `rx_fastest_splits`. Off, efforts are not timed and stored fastest awards stay as they are.
+     *
+     * [skipIf] is asked under the lock, after the history is read, and a true answer ends the run
+     * with nothing written (null). TASK-440: that's how a silent recompute stands aside for a ride
+     * that is still being finalized.
+     */
+    suspend fun refresh(fastestSplits: Boolean, skipIf: () -> Boolean = { false }): Outcome? = mutex.withLock {
         val stored = store.runsAndWalks()
+        if (skipIf()) return@withLock null
         val rides = stored.map { ride ->
             if (!fastestSplits || !ride.facts.isEligible) {
                 ride.facts

@@ -308,13 +308,17 @@ class TrackMeApp : Application() {
             achievementsOn = { featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_ACHIEVEMENTS) },
             fastestSplitsOn = { featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_FASTEST_SPLITS) },
             historyComplete = {
+                val uid = authManager.currentUser.value?.uid
                 `in`.shvms.trackme.domain.achievements.HistoryCompleteness.isComplete(
-                    signedIn = authManager.currentUser.value != null,
-                    serverCloudRideCount = firestoreSyncManager.serverCloudRideCount.value,
+                    signedIn = uid != null,
+                    serverCloudRideCount = `in`.shvms.trackme.domain.achievements.ServerCloudRideCount.countFor(
+                        firestoreSyncManager.serverCloudRideCount.value, uid
+                    ),
                     localCloudRideCount = database.rideDao().getKnownFirestoreIds().size,
                 )
             },
             earned = `in`.shvms.trackme.analytics.AnalyticsManager::trackAchievementEarned,
+            reportError = { errorLogger.recordException(it) },
         )
         // TASK-422 Slice 2b: a silent recompute whenever the gate's inputs change: launch, a switch
         // turning on, sign-in or out, a fresh server count, or cloud rides arriving (how the history
