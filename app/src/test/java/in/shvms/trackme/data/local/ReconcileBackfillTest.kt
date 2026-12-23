@@ -196,6 +196,7 @@ class ReconcileBackfillTest {
         override suspend fun insertGPSPoint(point: GPSPointEntity): Long = point.id
         override suspend fun insertGPSPoints(points: List<GPSPointEntity>): List<Long> = points.map { it.id }
         override suspend fun getSampleRideId(): Long? = null
+        override suspend fun getQaFixtureRideIds(): List<Long> = emptyList()
         override fun getAllRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
         override suspend fun getAllRidesWithPointsSync(): List<RideWithPoints> = emptyList()
         override fun getAllCompletedRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())

@@ -76,8 +76,13 @@ interface RideDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGPSPoints(points: List<GPSPointEntity>): List<Long>
 
-    @Query("SELECT id FROM rides WHERE isSample = 1 LIMIT 1")
+    /** The onboarding sample. TASK-441: QA fixtures are samples too, but never stand in for it. */
+    @Query("SELECT id FROM rides WHERE isSample = 1 AND source != 'QA_FIXTURE' LIMIT 1")
     suspend fun getSampleRideId(): Long?
+
+    /** TASK-441: the debug QA importer's rides, for its delete-all. */
+    @Query("SELECT id FROM rides WHERE source = 'QA_FIXTURE'")
+    suspend fun getQaFixtureRideIds(): List<Long>
 
     /**
      * TASK-275: the import duplicate check, by track identity rather than by file identity.

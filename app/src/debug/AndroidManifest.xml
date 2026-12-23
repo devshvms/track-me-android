@@ -11,5 +11,17 @@
             android:exported="false"
             android:theme="@android:style/Theme.Material.Light.NoActionBar"
             tools:replace="android:exported" />
+
+        <!-- TASK-441: debug-only QA importer for the 1 h / 8 h performance rides. Exported for adb;
+             the DUMP permission keeps other apps out (the shell holds it, apps can't). -->
+        <receiver
+            android:name="in.shvms.trackme.debug.QaFixtureImportReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="in.shvms.trackme.debug.QA_IMPORT_FIXTURES" />
+                <action android:name="in.shvms.trackme.debug.QA_DELETE_FIXTURES" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

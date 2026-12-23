@@ -16,6 +16,12 @@ object RideSource {
     /** Parsed from a GPX file. Viewable, exportable and syncable; earns no progress. */
     const val IMPORTED = "IMPORTED"
 
+    /**
+     * TASK-441: a synthetic 1 h / 8 h performance ride from the debug-only QA importer. Always a
+     * sample too (`isSample`), so it's never synced and stays out of stats, awards and progress.
+     */
+    const val QA_FIXTURE = "QA_FIXTURE"
+
     /** True only for the one value that may contribute to gamification. */
     fun earnsProgress(source: String?): Boolean = source == RECORDED
 }
