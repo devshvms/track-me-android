@@ -15,7 +15,10 @@ import `in`.shvms.trackme.service.TrackingState
 import `in`.shvms.trackme.testing.createRobolectricComposeRule
 import `in`.shvms.trackme.ui.home.LiveRideMetricFormatter
 import `in`.shvms.trackme.ui.localization.AppStrings
+import `in`.shvms.trackme.ui.localization.SUPPORTED_LANGUAGE_CODES
+import `in`.shvms.trackme.ui.localization.getAppStrings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -168,5 +171,58 @@ class ActiveRideHudPanelTest {
         composeRule.onAllNodesWithText("2:49 /km").assertCountEquals(0)
         composeRule.onNodeWithText(strings.hudResumeLabel).assertExists()
         composeRule.onNodeWithText(strings.hudSlideToFinish).assertExists()
+    }
+
+    @Test
+    fun runUsesPaceWhileBikeAndCarUseSpeedAndHudStringsFormatAcross7Locales() {
+        SUPPORTED_LANGUAGE_CODES.forEach { lang ->
+            val localized = getAppStrings(lang)
+            assertTrue(localized.hudHandsFreePill.isNotBlank())
+            assertTrue(localized.hudSlideToFinish.isNotBlank())
+            assertTrue(localized.hudResumeLabel.isNotBlank())
+            val started = String.format(java.util.Locale.US, localized.hudStartedAt, "08:15")
+            assertTrue(started.contains("08:15"))
+            assertTrue(!started.contains("%1\$s"))
+        }
+
+        val strings = AppStrings()
+        val persona = androidx.compose.runtime.mutableStateOf(RidePersona.RUN)
+        composeRule.setContent {
+            ActiveRideHudPanel(
+                trackingState = TrackingState.TRACKING,
+                distanceText = "5.00 km",
+                durationText = "00:25:00",
+                elapsedDurationText = "00:25:00",
+                speedText = "12.0 km/h",
+                avgSpeedText = "11.5 km/h",
+                paceText = "5:00 /km",
+                avgPaceText = "5:13 /km",
+                rideStartTimeMillis = 1_735_000_000_000L,
+                selectedPersona = persona.value,
+                isAutoPaused = false,
+                timeSinceLastGps = 100L,
+                liveShareState = LiveShareState(),
+                isAuthenticated = true,
+                liveShareAuthRequired = strings.liveShareAuthRequired,
+                onPauseToggle = {},
+                onStopRide = {},
+                onStartShare = {},
+                onStopShare = {},
+                onSendShare = {},
+                onCopyShare = {},
+            )
+        }
+        composeRule.onNodeWithText("5:00 /km").assertExists()
+        composeRule.onAllNodesWithText("12.0 km/h").assertCountEquals(0)
+
+        composeRule.runOnIdle { persona.value = RidePersona.BIKE_DRIVE }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("12.0 km/h").assertExists()
+        composeRule.onAllNodesWithText("5:00 /km").assertCountEquals(0)
+
+        composeRule.runOnIdle { persona.value = RidePersona.CAR_DRIVE }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("12.0 km/h").assertExists()
+        composeRule.onAllNodesWithText("5:00 /km").assertCountEquals(0)
     }
 }
