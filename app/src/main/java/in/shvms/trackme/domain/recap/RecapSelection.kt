@@ -33,75 +33,72 @@ data class RecapWindow(
 )
 
 /**
- * Pure window calculation for Week (Mon–Sun), Month (1st–end), and Year ("My 2026" until Jan 31,
- * then current year).
+ * Pure window calculation for Week (Mon–Sun), Month (1st–end), and Year ("My 2026" from launch
+ * until Jan 31, then every Dec 31), matching SCOPE_1.9.8 §13 and iOS RecapWindows.
  */
 object RecapWindowSelector {
     const val MIN_TRIPS = 2
     const val MIN_TOTAL_KM = 5.0
+    const val LAUNCH_YEAR = 2026
+    const val WEEK_READY_HOUR_LOCAL = 9
 
     fun isEligible(tripCount: Int, totalKm: Double): Boolean =
         tripCount >= MIN_TRIPS && totalKm >= MIN_TOTAL_KM
 
     /**
-     * Returns candidate windows in priority order for History display:
-     * - [RecapPeriod.WEEK]: on Monday (after 09:00) or if current week is not yet eligible, prefers
-     *   the latest completed Mon–Sun week if eligible, otherwise current Mon–Sun week.
-     * - [RecapPeriod.MONTH]: on days 1..7, prefers previous month if eligible, otherwise current month.
-     * - [RecapPeriod.YEAR]: during January (month == 1), targets the just-finished year (until Jan 31);
-     *   otherwise targets the current year (including Dec 31 / late Dec launch).
+     * Returns the newest recap window of [period] that is ready at [nowMillis], or `null` when
+     * the seasonal year recap is out of season (Feb 1 – Dec 30 of non-launch years):
+     * - [RecapPeriod.WEEK]: last completed Mon–Sun week once Monday 09:00 local has passed;
+     *   before Monday 09:00, the week prior to that. Never the unfinished current week.
+     * - [RecapPeriod.MONTH]: last completed calendar month, ready from the 1st. Never unfinished.
+     * - [RecapPeriod.YEAR]: previous year throughout January (1–31 Jan); current year on Dec 31
+     *   and throughout December of [LAUNCH_YEAR] (2026). `null` otherwise.
      */
-    fun candidateWindows(
+    fun latestReady(
         period: RecapPeriod,
         nowMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): List<RecapWindow> {
+    ): RecapWindow? {
         val localDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
         return when (period) {
             RecapPeriod.WEEK -> {
                 val thisMonday = localDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                val prevMonday = thisMonday.minusWeeks(1)
-                val current = weekWindow(thisMonday, zoneId)
-                val previous = weekWindow(prevMonday, zoneId)
-                if (localDate.dayOfWeek == DayOfWeek.MONDAY) listOf(previous, current)
-                else listOf(current, previous)
+                val readyAtMillis = thisMonday.atTime(WEEK_READY_HOUR_LOCAL, 0)
+                    .atZone(zoneId)
+                    .toInstant()
+                    .toEpochMilli()
+                val weeksBack = if (nowMillis >= readyAtMillis) 1L else 2L
+                weekWindow(thisMonday.minusWeeks(weeksBack), zoneId)
             }
             RecapPeriod.MONTH -> {
                 val thisMonthStart = localDate.withDayOfMonth(1)
-                val prevMonthStart = thisMonthStart.minusMonths(1)
-                val current = monthWindow(thisMonthStart, zoneId)
-                val previous = monthWindow(prevMonthStart, zoneId)
-                if (localDate.dayOfMonth <= 7) listOf(previous, current)
-                else listOf(current, previous)
+                monthWindow(thisMonthStart.minusMonths(1), zoneId)
             }
             RecapPeriod.YEAR -> {
-                val targetYear = if (localDate.monthValue == 1) localDate.year - 1 else localDate.year
-                listOf(yearWindow(targetYear, zoneId))
+                val targetYear = when {
+                    localDate.monthValue == 1 -> localDate.year - 1
+                    localDate.monthValue == 12 &&
+                        (localDate.dayOfMonth == 31 || localDate.year == LAUNCH_YEAR) -> localDate.year
+                    else -> null
+                }
+                targetYear?.let { yearWindow(it, zoneId) }
             }
         }
     }
 
-    /** Returns the completed period window that a scheduled notification announces. */
+    /** Convenience wrapper returning [latestReady] as a 0- or 1-element list. */
+    fun candidateWindows(
+        period: RecapPeriod,
+        nowMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): List<RecapWindow> = listOfNotNull(latestReady(period, nowMillis, zoneId))
+
+    /** Returns the completed period window that a scheduled notification announces, or `null`. */
     fun completedNotificationWindow(
         period: RecapPeriod,
         nowMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): RecapWindow {
-        val localDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
-        return when (period) {
-            RecapPeriod.WEEK -> {
-                val thisMonday = localDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                weekWindow(thisMonday.minusWeeks(1), zoneId)
-            }
-            RecapPeriod.MONTH -> {
-                monthWindow(localDate.withDayOfMonth(1).minusMonths(1), zoneId)
-            }
-            RecapPeriod.YEAR -> {
-                val targetYear = if (localDate.monthValue == 1) localDate.year - 1 else localDate.year
-                yearWindow(targetYear, zoneId)
-            }
-        }
-    }
+    ): RecapWindow? = latestReady(period, nowMillis, zoneId)
 
     internal fun weekWindow(monday: LocalDate, zoneId: ZoneId): RecapWindow {
         val start = monday.atStartOfDay(zoneId).toInstant().toEpochMilli()

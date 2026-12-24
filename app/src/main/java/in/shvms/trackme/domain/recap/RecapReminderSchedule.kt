@@ -33,7 +33,7 @@ object RecapReminderSchedule {
                 RecapPeriod.YEAR -> zoned.monthValue == 1 || (zoned.monthValue == 12 && zoned.dayOfMonth == 31)
             }
             if (!isScheduleDay) continue
-            val window = RecapWindowSelector.completedNotificationWindow(period, nowMillis, zoneId)
+            val window = RecapWindowSelector.completedNotificationWindow(period, nowMillis, zoneId) ?: continue
             if (lastNotifiedKey(period) == window.periodKey) continue
             if (isPeriodEligible(window)) return window
         }

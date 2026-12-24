@@ -112,7 +112,8 @@ internal object RecapVideoPipeline {
         nowMillis: Long,
         strings: AppStrings,
         languageCode: String,
-    ): RecapPreparedPeriod = withContext(Dispatchers.IO) {
+    ): RecapPreparedPeriod? = withContext(Dispatchers.IO) {
+        val window = RecapWindowSelector.latestReady(period, nowMillis) ?: return@withContext null
         val summaries = rideDao.getAllCompletedRideSummaries().first()
         val candidates = summaries.mapNotNull { s ->
             if (s.isSample || s.pendingDelete || (s.endTime ?: 0L) <= 0L) return@mapNotNull null
@@ -126,12 +127,7 @@ internal object RecapVideoPipeline {
                 points = emptyList(),
             )
         }
-        val windows = RecapWindowSelector.candidateWindows(period, nowMillis)
-        var selection = RecapTripSelector.select(windows.first(), candidates)
-        if (!selection.isEligible && windows.size > 1) {
-            val secondary = RecapTripSelector.select(windows[1], candidates)
-            if (secondary.isEligible) selection = secondary
-        }
+        val selection = RecapTripSelector.select(window, candidates)
         if (!selection.isEligible) {
             return@withContext RecapPreparedPeriod(
                 window = selection.window,

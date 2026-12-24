@@ -147,9 +147,9 @@ fun RecapVideoDialog(
             languageCode = language,
         )
         prepared = loaded
-        includedIds = loaded.items.map { it.rideId }.toSet()
+        includedIds = loaded?.items?.map { it.rideId }.orEmpty().toSet()
         loading = false
-        if (loaded.selection.isEligible) {
+        if (loaded != null && loaded.selection.isEligible) {
             AnalyticsManager.trackRecapVideoOpened(selectedPeriod.key, source)
             val readyKey = loaded.window.periodKey
             if (app.recapPreferencesStore.lastReadyKey(selectedPeriod) != readyKey) {
@@ -205,8 +205,14 @@ fun RecapVideoDialog(
         }
     }
 
+    val yearWindow = remember {
+        `in`.shvms.trackme.domain.recap.RecapWindowSelector.latestReady(
+            RecapPeriod.YEAR,
+            System.currentTimeMillis(),
+        )
+    }
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
-    val displayYear = remember(currentYear) {
+    val displayYear = yearWindow?.year ?: remember(currentYear) {
         if (Calendar.getInstance().get(Calendar.MONTH) == Calendar.JANUARY) currentYear - 1 else currentYear
     }
 
@@ -301,11 +307,13 @@ fun RecapVideoDialog(
                 }
 
                 // Period selector
-                val periods = listOf(
-                    RecapPeriod.WEEK to strings.recapPeriodWeek,
-                    RecapPeriod.MONTH to strings.recapPeriodMonth,
-                    RecapPeriod.YEAR to String.format(Locale.getDefault(), strings.recapPeriodYear, displayYear),
-                )
+                val periods = buildList {
+                    add(RecapPeriod.WEEK to strings.recapPeriodWeek)
+                    add(RecapPeriod.MONTH to strings.recapPeriodMonth)
+                    if (yearWindow != null || initialPeriod == RecapPeriod.YEAR) {
+                        add(RecapPeriod.YEAR to String.format(Locale.getDefault(), strings.recapPeriodYear, displayYear))
+                    }
+                }
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     periods.forEachIndexed { index, (period, label) ->
                         SegmentedButton(
