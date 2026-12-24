@@ -50,9 +50,13 @@ object HomeDashboardSelector {
                 .thenBy { RidePersona.entries.indexOf(it.persona) }
         )
         val earned = (progressRides ?: sorted).filter { RideSource.earnsProgress(it.sourceRaw) }
-        // Cloud aggregates include imports. A mixed join must never turn these into credit.
-        val earnedCloudDuration = if (progressRides == null) cloudLifetimeDurationMillis else 0L
-        val earnedCloudCount = if (progressRides == null) cloudLifetimeActivityCount else 0
+        // TASK-442: the cloud floors stay when joins exist. A phone can hold only part of the
+        // history (periodic sync loads the newest 10), so zeroing them dropped levels the moment a
+        // rider joined two rides. A join adds no cloud credit: legs stay separate cloud rides, the
+        // caller already removes the duplicate legs from the count, and duration doesn't double.
+        // (The cloud total has always included imports; joins don't change that.)
+        val earnedCloudDuration = cloudLifetimeDurationMillis
+        val earnedCloudCount = cloudLifetimeActivityCount
         val latest = sorted.firstOrNull()?.toRecent()
         return HomeDashboardSummary(
             currentWeek = currentWeek,

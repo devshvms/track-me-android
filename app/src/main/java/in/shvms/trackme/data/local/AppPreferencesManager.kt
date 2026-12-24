@@ -173,6 +173,34 @@ class AppPreferencesManager(private val context: Context) {
         prefs.edit().putBoolean("notification_permission_asked", true).apply()
     }
 
+    fun hasAskedLocationPermission(): Boolean =
+        prefs.getBoolean("location_permission_asked", false)
+
+    fun markLocationPermissionAsked() {
+        prefs.edit().putBoolean("location_permission_asked", true).apply()
+    }
+
+    fun hasReportedNotificationNotRequired(): Boolean =
+        prefs.getBoolean("notification_not_required_reported", false)
+
+    fun markNotificationNotRequiredReported() {
+        prefs.edit().putBoolean("notification_not_required_reported", true).apply()
+    }
+
+    fun getLastReportedLocationPermission(): String? =
+        prefs.getString("funnel_last_location_permission", null)
+
+    fun setLastReportedLocationPermission(value: String) {
+        prefs.edit().putString("funnel_last_location_permission", value).apply()
+    }
+
+    fun getLastReportedNotificationPermission(): String? =
+        prefs.getString("funnel_last_notification_permission", null)
+
+    fun setLastReportedNotificationPermission(value: String) {
+        prefs.edit().putString("funnel_last_notification_permission", value).apply()
+    }
+
     fun setTelemetryEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("telemetry_enabled", enabled).apply()
         _telemetryEnabled.value = enabled

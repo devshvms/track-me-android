@@ -251,8 +251,9 @@ class FirestoreSyncManager(
      * TASK-422 Slice 2b: the rider's cloud ride count from a SERVER read in this session, or null
      * until one succeeds. [totalCloudRidesCount] starts at 0 and stays 0 when its read fails, so the
      * achievement "Wait" gate (`HistoryCompleteness`) can't tell "no cloud rides" from "unknown" by it.
+     * TASK-440: tagged with the account it was read for, so it never stands in for another account.
      */
-    val serverCloudRideCount = MutableStateFlow<Int?>(null)
+    val serverCloudRideCount = MutableStateFlow<`in`.shvms.trackme.domain.achievements.ServerCloudRideCount?>(null)
 
     private val periodicSyncMutex = Mutex()
     private val periodicSyncThrottle = PeriodicSyncThrottle()
@@ -345,7 +346,7 @@ class FirestoreSyncManager(
                 val distance = (snapshot.get(com.google.firebase.firestore.AggregateField.sum("distance")) as? Number)?.toDouble() ?: 0.0
 
                 totalCloudRidesCount.value = count
-                serverCloudRideCount.value = count
+                serverCloudRideCount.value = `in`.shvms.trackme.domain.achievements.ServerCloudRideCount(user.uid, count)
                 preferencesManager?.setCloudLifetimeTotals(activeDuration, distance, count)
             } catch (e: Exception) {
                 errorLogger.log("Failed to refresh cloud count: ${e.message}")

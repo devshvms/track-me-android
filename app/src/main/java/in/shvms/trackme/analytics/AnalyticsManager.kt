@@ -18,9 +18,13 @@ object AnalyticsManager {
     private const val PREF_KEY_LOCAL_CONSENT = "telemetry_enabled"
     // TASK-355: persisted once-per-install `Application Installed` ownership (see InstallEventPolicy).
     private const val PREF_KEY_INSTALL_EVENT_STATE = "install_event_state"
+    private const val PREF_KEY_ONBOARDING_STEPS_SENT = "funnel_onboarding_steps_sent"
     private var isInitialized = false
     private var configListener: ListenerRegistration? = null
     private var installPrefs: android.content.SharedPreferences? = null
+    private val inMemoryOnboardingStepsSent = mutableSetOf<String>()
+    internal var funnelCaptureSinkForTests: ((String, Map<String, Any>) -> Unit)? = null
+    internal var funnelEnabledOverrideForTests: Boolean? = null
     private var installEventState: InstallEventState = InstallEventState.NOT_APPLICABLE
     private var installVersionName: String? = null
     private var installVersionCode: Long = 0L
@@ -1069,6 +1073,90 @@ object AnalyticsManager {
                 "location_granted" to locationGranted,
                 "notifications_granted" to notificationsGranted,
             )
+        )
+    }
+
+    // ------------------------------------------------------------------------------------
+    // TASK-445 (SCOPE_1.9.7 C2 step 2): week-1 funnel events
+    // ------------------------------------------------------------------------------------
+
+    private fun isFunnelTelemetryEnabled(): Boolean =
+        funnelEnabledOverrideForTests ?: _isTelemetryEnabled.value
+
+    private fun emitFunnelEvent(name: String, properties: Map<String, Any>) {
+        val sink = funnelCaptureSinkForTests
+        if (sink != null) {
+            sink(name, properties)
+        } else {
+            PostHog.capture(name, properties = properties)
+        }
+    }
+
+    internal fun resetFunnelTestState() {
+        inMemoryOnboardingStepsSent.clear()
+        funnelCaptureSinkForTests = null
+        funnelEnabledOverrideForTests = null
+    }
+
+    fun trackOnboardingStepViewed(step: String, stepIndex: Int) {
+        if (!isFunnelTelemetryEnabled()) return
+        val prefs = installPrefs
+        val sent = prefs?.getStringSet(PREF_KEY_ONBOARDING_STEPS_SENT, emptySet())
+            ?.toMutableSet()
+            ?: inMemoryOnboardingStepsSent
+        if (!sent.add(step)) return
+        if (prefs != null) {
+            prefs.edit().putStringSet(PREF_KEY_ONBOARDING_STEPS_SENT, sent).apply()
+        }
+        emitFunnelEvent(
+            Week1FunnelTelemetry.EVENT_ONBOARDING_STEP_VIEWED,
+            Week1FunnelTelemetry.onboardingStepViewedProperties(step, stepIndex),
+        )
+    }
+
+    fun trackLocationPermissionResult(
+        result: Week1FunnelTelemetry.LocationPermissionResult,
+        background: Week1FunnelTelemetry.BackgroundLocationState,
+        surface: Week1FunnelTelemetry.PermissionSurface,
+    ) {
+        if (!isFunnelTelemetryEnabled()) return
+        emitFunnelEvent(
+            Week1FunnelTelemetry.EVENT_LOCATION_PERMISSION_RESULT,
+            Week1FunnelTelemetry.locationPermissionResultProperties(result, background, surface),
+        )
+    }
+
+    fun trackNotificationPermissionResult(
+        result: Week1FunnelTelemetry.NotificationPermissionResult,
+        surface: Week1FunnelTelemetry.PermissionSurface,
+    ) {
+        if (!isFunnelTelemetryEnabled()) return
+        emitFunnelEvent(
+            Week1FunnelTelemetry.EVENT_NOTIFICATION_PERMISSION_RESULT,
+            Week1FunnelTelemetry.notificationPermissionResultProperties(result, surface),
+        )
+    }
+
+    fun trackRideFirstFix(
+        waitMillis: Long,
+        accuracyMeters: Float,
+        isFirstRide: Boolean,
+    ) {
+        if (!isFunnelTelemetryEnabled()) return
+        emitFunnelEvent(
+            Week1FunnelTelemetry.EVENT_RIDE_FIRST_FIX,
+            Week1FunnelTelemetry.rideFirstFixProperties(waitMillis, accuracyMeters, isFirstRide),
+        )
+    }
+
+    fun trackRideNoFix(
+        waitedMillis: Long,
+        isFirstRide: Boolean,
+    ) {
+        if (!isFunnelTelemetryEnabled()) return
+        emitFunnelEvent(
+            Week1FunnelTelemetry.EVENT_RIDE_NO_FIX,
+            Week1FunnelTelemetry.rideNoFixProperties(waitedMillis, isFirstRide),
         )
     }
 

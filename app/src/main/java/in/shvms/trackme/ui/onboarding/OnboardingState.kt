@@ -125,8 +125,64 @@ object OnboardingGate {
         return next
     }
 
+    /**
+     * TASK-445: Buffers onboarding step views locally until the user answers the consent toggle
+     * on the final screen. Nothing leaves the device before consent is granted.
+     */
+    fun recordStepViewed(context: Context, stepIndex: Int) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_PENDING_STEPS, "").orEmpty()
+            .split(",")
+            .filter { it.isNotEmpty() }
+        val key = stepIndex.toString()
+        if (key in existing) return
+        prefs.edit().putString(KEY_PENDING_STEPS, (existing + key).joinToString(",")).apply()
+    }
+
+    fun recordLocationPermissionResult(
+        context: Context,
+        resultWire: String,
+        surfaceWire: String,
+    ) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_PENDING_LOCATION_RESULTS, "").orEmpty()
+            .split(";")
+            .filter { it.isNotEmpty() }
+        val entry = "$resultWire|$surfaceWire"
+        prefs.edit()
+            .putString(KEY_PENDING_LOCATION_RESULTS, (existing + entry).joinToString(";"))
+            .apply()
+    }
+
+    data class PendingFunnelEvents(
+        val stepIndices: List<Int>,
+        val locationResults: List<Pair<String, String>>,
+    )
+
+    fun consumePendingFunnelEvents(context: Context): PendingFunnelEvents {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val steps = prefs.getString(KEY_PENDING_STEPS, "").orEmpty()
+            .split(",")
+            .mapNotNull { it.toIntOrNull() }
+        val locationResults = prefs.getString(KEY_PENDING_LOCATION_RESULTS, "").orEmpty()
+            .split(";")
+            .mapNotNull { raw ->
+                val parts = raw.split("|")
+                if (parts.size == 2 && parts[0].isNotEmpty() && parts[1].isNotEmpty()) {
+                    parts[0] to parts[1]
+                } else null
+            }
+        prefs.edit()
+            .remove(KEY_PENDING_STEPS)
+            .remove(KEY_PENDING_LOCATION_RESULTS)
+            .apply()
+        return PendingFunnelEvents(stepIndices = steps, locationResults = locationResults)
+    }
+
     private const val KEY_ATTEMPTS = "onboarding_attempts"
     private const val KEY_COMPLETED_AT = "onboarding_completed_at_millis"
+    private const val KEY_PENDING_STEPS = "onboarding_pending_steps"
+    private const val KEY_PENDING_LOCATION_RESULTS = "onboarding_pending_location_results"
 }
 
 /**

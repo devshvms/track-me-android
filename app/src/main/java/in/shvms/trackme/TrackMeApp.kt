@@ -87,6 +87,29 @@ class TrackMeApp : Application() {
         preferencesManager.setTelemetryEnabled(outcome.analyticsEnabled)
         `in`.shvms.trackme.analytics.AnalyticsManager.updateLocalConsent(outcome.analyticsEnabled)
 
+        val pendingFunnel = `in`.shvms.trackme.ui.onboarding.OnboardingGate.consumePendingFunnelEvents(this)
+        pendingFunnel.stepIndices.forEach { stepIndex ->
+            `in`.shvms.trackme.analytics.Week1FunnelTelemetry.OnboardingStep.fromIndex(stepIndex)?.let { step ->
+                `in`.shvms.trackme.analytics.AnalyticsManager.trackOnboardingStepViewed(
+                    step = step.id,
+                    stepIndex = step.index,
+                )
+            }
+        }
+        pendingFunnel.locationResults.forEach { (resultWire, surfaceWire) ->
+            val result = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.LocationPermissionResult.entries
+                .firstOrNull { it.wire == resultWire }
+            val surface = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.PermissionSurface.entries
+                .firstOrNull { it.wire == surfaceWire }
+            if (result != null && surface != null) {
+                `in`.shvms.trackme.analytics.AnalyticsManager.trackLocationPermissionResult(
+                    result = result,
+                    background = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.BackgroundLocationState.NOT_ASKED,
+                    surface = surface,
+                )
+            }
+        }
+
         `in`.shvms.trackme.analytics.AnalyticsManager.trackOnboardingCompleted(
             attempts = outcome.attempts,
             furthestPage = outcome.furthestPage,
@@ -308,13 +331,17 @@ class TrackMeApp : Application() {
             achievementsOn = { featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_ACHIEVEMENTS) },
             fastestSplitsOn = { featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_FASTEST_SPLITS) },
             historyComplete = {
+                val uid = authManager.currentUser.value?.uid
                 `in`.shvms.trackme.domain.achievements.HistoryCompleteness.isComplete(
-                    signedIn = authManager.currentUser.value != null,
-                    serverCloudRideCount = firestoreSyncManager.serverCloudRideCount.value,
+                    signedIn = uid != null,
+                    serverCloudRideCount = `in`.shvms.trackme.domain.achievements.ServerCloudRideCount.countFor(
+                        firestoreSyncManager.serverCloudRideCount.value, uid
+                    ),
                     localCloudRideCount = database.rideDao().getKnownFirestoreIds().size,
                 )
             },
             earned = `in`.shvms.trackme.analytics.AnalyticsManager::trackAchievementEarned,
+            reportError = { errorLogger.recordException(it) },
         )
         // TASK-422 Slice 2b: a silent recompute whenever the gate's inputs change: launch, a switch
         // turning on, sign-in or out, a fresh server count, or cloud rides arriving (how the history

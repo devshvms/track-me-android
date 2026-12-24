@@ -360,6 +360,56 @@ class HomeDashboardSelectorTest {
         assertEquals("Explorer", cloudSnapshot.currentLevelNameKey)
     }
 
+    @Test
+    fun `a join keeps the cloud progress floor on a phone holding part of the history`() {
+        // TASK-442: the newest 10 rides are local (periodic sync); 50 rides and 2,000 min are in the cloud.
+        val tenLocalRides = (1L..10L).map { id ->
+            ride(
+                id = id,
+                at = Instant.parse("2026-08-25T10:00:00Z").minusSeconds(id * 3_600L).toString(),
+                duration = 10 * 60_000L,
+            )
+        }
+        // Rides 1 and 2 are joined: progress sees them as one activity.
+        val joined = tenLocalRides.drop(2) + tenLocalRides[0].copy(
+            distanceMeters = 2_000.0,
+            activeDurationMillis = 20 * 60_000L,
+        )
+        fun summary(progress: List<HomeDashboardRideProjection>?) = HomeDashboardSelector.select(
+            rides = tenLocalRides,
+            progressRides = progress,
+            nowEpochMillis = now,
+            zoneId = utc,
+            cloudLifetimeDurationMillis = 2_000L * 60_000L,
+            cloudLifetimeDistanceMeters = 50_000.0,
+            cloudLifetimeActivityCount = 49, // 50 cloud rides less the one duplicate leg.
+        )
+        val before = summary(progress = null)
+        val after = summary(progress = joined)
+
+        assertEquals(2_000L * 60_000L, after.gamificationActiveDurationMillis)
+        assertEquals(49, after.gamificationActivityCount)
+        assertEquals(
+            GamificationEngine.deriveSnapshot(before.toGamificationFacts()).currentLevelId,
+            GamificationEngine.deriveSnapshot(after.toGamificationFacts()).currentLevelId,
+        )
+        assertEquals("level_4", GamificationEngine.deriveSnapshot(after.toGamificationFacts()).currentLevelId)
+    }
+
+    @Test
+    fun `a join with no cloud history still earns only recorded local rides`() {
+        val recorded = ride(id = 1, at = "2026-08-25T10:00:00Z", duration = 30 * 60_000L)
+        val imported = ride(id = 2, at = "2026-08-25T09:00:00Z", duration = 90 * 60_000L, source = RideSource.IMPORTED)
+        val summary = HomeDashboardSelector.select(
+            rides = listOf(recorded, imported),
+            progressRides = listOf(recorded),
+            nowEpochMillis = now,
+            zoneId = utc,
+        )
+        assertEquals(1, summary.gamificationActivityCount)
+        assertEquals(30 * 60_000L, summary.gamificationActiveDurationMillis)
+    }
+
     private fun vectors(): JSONObject = JSONObject(
         File("src/test/resources/home-gamification-v1.json").readText()
     )

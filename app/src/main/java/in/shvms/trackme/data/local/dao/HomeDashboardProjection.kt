@@ -90,7 +90,7 @@ interface HomeDashboardDao {
      * TASK-225. Deliberately separate from [observeRides]: that projection filters isSample = 0 and
      * must keep doing so. One indexed existence check, no route points.
      */
-    @Query("SELECT EXISTS(SELECT 1 FROM rides WHERE isSample = 1 AND pendingDelete = 0)")
+    @Query("SELECT EXISTS(SELECT 1 FROM rides WHERE isSample = 1 AND pendingDelete = 0 AND source != 'QA_FIXTURE')")
     fun observeHasSampleRide(): Flow<Boolean>
 
     @Query("SELECT COUNT(*) FROM gps_points WHERE rideId = :rideId")

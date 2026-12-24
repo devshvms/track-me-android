@@ -37,12 +37,14 @@ class AchievementSyncTest {
     private class Harness(rides: List<AchievementRide>, var complete: Boolean, var achievements: Boolean = true) {
         val store = FakeStore(rides)
         val reported = mutableListOf<AchievementType>()
+        val errors = mutableListOf<Throwable>()
         val sync = AchievementSync(
             recorder = AchievementRecorder(store),
             achievementsOn = { achievements },
             fastestSplitsOn = { false },
             historyComplete = { complete },
             earned = { reported += it },
+            reportError = { errors += it },
         )
     }
 
@@ -108,5 +110,108 @@ class AchievementSyncTest {
         h.achievements = true
         assertEquals(setOf(2L), h.sync.reconcile()!!.written)
         assertTrue(h.reported.isEmpty())
+    }
+
+    // TASK-440: a flag, sign-in or cloud-count change while a ride is being finalized.
+
+    @Test
+    fun `a reconcile during finalization stands aside, so the saved ride still reports its award`() = runBlocking {
+        val h = Harness(listOf(run(1, 3_000.0), run(2, 3_500.0)), complete = true)
+        h.sync.reconcile()
+        h.store.writes.clear()
+
+        h.sync.finalizing(3) {
+            // The end time is written: ride 3 is now a finished Run in the store.
+            h.store.facts[3] = run(3, 4_000.0)
+            // A switch flips mid-processRide. Before TASK-440 this stored ride 3's award silently.
+            assertNull(h.sync.reconcile())
+            assertTrue("nothing written while ride 3 is finalizing", h.store.writes.isEmpty())
+
+            val outcome = h.sync.rideSaved(3)!!
+            assertEquals(listOf(AchievementType.LONGEST_DISTANCE), outcome.newlyEarned[3L])
+        }
+        assertEquals(listOf(AchievementType.LONGEST_DISTANCE), h.reported)
+    }
+
+    @Test
+    fun `a reconcile skipped during finalization runs once the ride is done`() = runBlocking {
+        // The history completes (a sign-in) while ride 3 finalizes, but its save sees the gate shut.
+        val h = Harness(listOf(run(1, 3_000.0), run(2, 3_500.0)), complete = false)
+
+        h.sync.finalizing(3) {
+            h.store.facts[3] = run(3, 4_000.0)
+            assertNull(h.sync.rideSaved(3))
+            h.complete = true
+            assertNull(h.sync.reconcile())
+            assertTrue(h.store.writes.isEmpty())
+        }
+
+        // The deferred reconcile caught up silently: ride 3 holds the record, nothing reported.
+        assertTrue(3L in h.store.writes)
+        assertTrue(AchievementCodec.decode(h.store.json[3L]).any { it.type == AchievementType.LONGEST_DISTANCE })
+        assertTrue("a recompute never reports achievement_earned", h.reported.isEmpty())
+    }
+
+    @Test
+    fun `finalization that ends early or throws still releases reconcile`() = runBlocking {
+        val h = Harness(listOf(run(1, 3_000.0), run(2, 3_500.0)), complete = true)
+
+        runCatching {
+            h.sync.finalizing(9) {
+                assertNull(h.sync.reconcile())
+                error("finalize failed")
+            }
+        }.also { assertEquals("finalize failed", it.exceptionOrNull()?.message) }
+
+        // The skipped reconcile ran on the way out, and nothing is held any more.
+        assertEquals(listOf(2L), h.store.writes)
+        h.store.facts[3] = run(3, 4_000.0)
+        assertTrue(3L in h.sync.reconcile()!!.written)
+        assertTrue(h.errors.isEmpty())
+    }
+
+    @Test
+    fun `a failing deferred reconcile is reported and doesn't replace the finalize result`() = runBlocking {
+        val store = object : AchievementRecorder.Store {
+            var failing = false
+            override suspend fun runsAndWalks(): List<AchievementRecorder.StoredRide> =
+                if (failing) error("db closed") else emptyList()
+            override suspend fun effortSamples(rideId: Long): List<EffortSample> = emptyList()
+            override suspend fun saveEarned(rideId: Long, json: String?) = Unit
+        }
+        val errors = mutableListOf<Throwable>()
+        val sync = AchievementSync(
+            recorder = AchievementRecorder(store),
+            achievementsOn = { true },
+            fastestSplitsOn = { false },
+            historyComplete = { true },
+            earned = {},
+            reportError = { errors += it },
+        )
+
+        val result = sync.finalizing(1) {
+            assertNull(sync.reconcile())
+            store.failing = true
+            "saved"
+        }
+        assertEquals("saved", result)
+        assertEquals(listOf("db closed"), errors.map { it.message })
+    }
+
+    @Test
+    fun `a server ride count only counts for the account it was read for`() {
+        val tagged = ServerCloudRideCount(uid = "rider-a", count = 40)
+        assertEquals(40, ServerCloudRideCount.countFor(tagged, "rider-a"))
+        // Switched accounts, or a late read for the old account: unknown, so the gate stays shut.
+        assertNull(ServerCloudRideCount.countFor(tagged, "rider-b"))
+        assertNull(ServerCloudRideCount.countFor(tagged, null))
+        assertNull(ServerCloudRideCount.countFor(null, "rider-a"))
+        assertFalse(
+            HistoryCompleteness.isComplete(
+                signedIn = true,
+                serverCloudRideCount = ServerCloudRideCount.countFor(tagged, "rider-b"),
+                localCloudRideCount = 40,
+            )
+        )
     }
 }

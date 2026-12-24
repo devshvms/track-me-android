@@ -220,6 +220,7 @@ class GPSProcessorTest {
             return points.map { it.id }
         }
         override suspend fun getSampleRideId(): Long? = null
+        override suspend fun getQaFixtureRideIds(): List<Long> = emptyList()
         override fun getAllRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
         override suspend fun getAllRidesWithPointsSync(): List<RideWithPoints> = emptyList()
         override fun getAllCompletedRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
@@ -254,5 +255,6 @@ class GPSProcessorTest {
         override suspend fun markAllAsUnsynced(): Int = 0
         override suspend fun deleteAllPoints(): Int = 0
         override suspend fun deleteAllRides(): Int = 0
+        override suspend fun hasCompletedRealRide(): Boolean = false
     }
 }

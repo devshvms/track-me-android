@@ -1,5 +1,6 @@
 package `in`.shvms.trackme.domain.stats
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,19 +12,32 @@ class ReviewPromptPolicyTest {
     private val day = 24L * 60 * 60 * 1000
 
     @Test
-    fun eligible_whenEnoughRides_neverPrompted_newVersion() {
+    fun threshold_isTwoGoodRides() {
+        // TASK-450: asked after the second good ride, not the third.
+        assertEquals(2, ReviewPromptPolicy.MIN_GOOD_RIDES)
+    }
+
+    @Test
+    fun eligible_atTwoGoodRides_neverPrompted_newVersion() {
         assertTrue(
             ReviewPromptPolicy.isEligible(
-                goodRideCount = 3, lastPromptedAtMillis = 0L, lastPromptedVersion = null,
+                goodRideCount = 2, lastPromptedAtMillis = 0L, lastPromptedVersion = null,
                 currentVersion = "1.6.0", nowMillis = now
             )
         )
     }
 
     @Test
-    fun notEligible_belowRideThreshold() {
+    fun notEligible_afterOneGoodRide() {
         assertFalse(
-            ReviewPromptPolicy.isEligible(2, 0L, null, "1.6.0", now)
+            ReviewPromptPolicy.isEligible(1, 0L, null, "1.6.0", now)
+        )
+    }
+
+    @Test
+    fun notEligible_withNoGoodRides() {
+        assertFalse(
+            ReviewPromptPolicy.isEligible(0, 0L, null, "1.6.0", now)
         )
     }
 
