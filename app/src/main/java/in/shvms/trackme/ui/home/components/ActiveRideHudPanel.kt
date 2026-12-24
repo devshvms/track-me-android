@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.tween
 import `in`.shvms.trackme.data.remote.LiveRideState
 import `in`.shvms.trackme.data.remote.LiveShareState
@@ -873,7 +874,7 @@ internal fun UnifiedPauseStopPill(
                 .clip(CircleShape)
                 .background(TrackMeRed),
         ) {
-            val thumbGroupWidthDp = 76.dp
+            val thumbGroupWidthDp = 72.dp
             val maxSlidePx = with(density) { (maxWidth - thumbGroupWidthDp).coerceAtLeast(1.dp).toPx() }
 
             fun requestStop() {
@@ -894,14 +895,17 @@ internal fun UnifiedPauseStopPill(
                 contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 16.dp, end = thumbGroupWidthDp + 4.dp),
+                    .padding(start = 14.dp, end = thumbGroupWidthDp),
             ) {
                 Text(
                     text = strings.hudSlideToFinish,
                     color = Color.White.copy(alpha = 0.92f),
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 12.5.sp,
+                        lineHeight = 14.sp,
+                    ),
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
