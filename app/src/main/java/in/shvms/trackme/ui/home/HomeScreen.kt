@@ -445,22 +445,27 @@ fun HomeScreen(
         context.startActivity(Intent.createChooser(sendIntent, strings.liveShareButton))
     }
 
-    fun copyLiveRideLink(showToast: Boolean = true) {
-        val shareLink = liveRideState.shareLink ?: return
+    fun copyLiveRideLink(
+        showToast: Boolean = true,
+        state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
+    ) {
+        val shareLink = state.shareLink ?: return
         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val clip = android.content.ClipData.newPlainText("Live Ride Link", shareLink)
         clipboard.setPrimaryClip(clip)
         AnalyticsManager.trackLiveRideLinkShared(
             target = `in`.shvms.trackme.domain.live.LiveRideLinkShareTarget.COPY,
-            ridersCount = liveRideState.ridersCount,
-            watchersCount = liveRideState.watchersCount,
+            ridersCount = state.ridersCount,
+            watchersCount = state.watchersCount,
         )
         if (showToast) messenger.show(strings.linkCopied)
     }
 
-    fun shareLiveRideLink() {
-        val shareLink = liveRideState.shareLink ?: return
-        val noun = `in`.shvms.trackme.domain.live.LiveRideCopy.liveNoun(liveRideState.activity, strings)
+    fun shareLiveRideLink(
+        state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
+    ) {
+        val shareLink = state.shareLink ?: return
+        val noun = `in`.shvms.trackme.domain.live.LiveRideCopy.liveNoun(state.activity, strings)
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, strings.liveRideTitle)
@@ -469,8 +474,8 @@ fun HomeScreen(
         }
         AnalyticsManager.trackLiveRideLinkShared(
             target = `in`.shvms.trackme.domain.live.LiveRideLinkShareTarget.SYSTEM_SHEET,
-            ridersCount = liveRideState.ridersCount,
-            watchersCount = liveRideState.watchersCount,
+            ridersCount = state.ridersCount,
+            watchersCount = state.watchersCount,
         )
         context.startActivity(Intent.createChooser(sendIntent, strings.liveRideTitle))
     }
@@ -1225,6 +1230,7 @@ fun HomeScreen(
             val method = when (req.source) {
                 QuickStartRequest.Source.SHORTCUT -> ActivityStartMethod.SHORTCUT
                 QuickStartRequest.Source.TILE -> ActivityStartMethod.TILE
+                QuickStartRequest.Source.LIVE_INVITE -> ActivityStartMethod.LIVE_INVITE
             }
             beginDashboardStart(req.persona, method)
         }
@@ -1410,14 +1416,21 @@ fun HomeScreen(
                                 notifyWatchersOnEnd = notifyWatchersOnEnd,
                                 isLiveSharePrimary = false,
                             )
-                            result.onSuccess {
-                                copyLiveRideLink(showToast = false)
+                            result.onSuccess { started ->
+                                copyLiveRideLink(showToast = false, state = started)
                                 if (autoWatchers.isEmpty()) {
-                                    shareLiveRideLink()
+                                    shareLiveRideLink(state = started)
+                                }
+                                if (started.groupId == null) {
+                                    messenger.show(strings.liveRideWatchOnlyNotice, duration = SnackbarDuration.Long)
                                 }
                             }.onFailure { err ->
                                 messenger.show(
-                                    err.message?.takeIf { it.isNotBlank() } ?: strings.unknown,
+                                    `in`.shvms.trackme.data.remote.formatLiveRideErrorMessage(
+                                        error = err,
+                                        fallback = strings.liveRideStartFailed,
+                                        strings = strings,
+                                    ),
                                     duration = SnackbarDuration.Long,
                                 )
                             }

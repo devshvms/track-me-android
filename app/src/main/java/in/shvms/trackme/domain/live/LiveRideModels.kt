@@ -119,11 +119,11 @@ object LiveRideCopy {
         LiveRideActivity.WordingFamily.DRIVE -> strings.liveRideJoinDrive
     }
 
-    fun activeVerb(activity: LiveRideActivity, strings: AppStrings): String = when (activity.wordingFamily) {
-        LiveRideActivity.WordingFamily.WALK -> strings.liveRideVerbWalking
-        LiveRideActivity.WordingFamily.RUN -> strings.liveRideVerbRunning
-        LiveRideActivity.WordingFamily.RIDE -> strings.liveRideVerbRiding
-        LiveRideActivity.WordingFamily.DRIVE -> strings.liveRideVerbDriving
+    fun activeSegmentTemplate(activity: LiveRideActivity, strings: AppStrings): String = when (activity.wordingFamily) {
+        LiveRideActivity.WordingFamily.WALK -> strings.liveRideWalkingSegment
+        LiveRideActivity.WordingFamily.RUN -> strings.liveRideRunningSegment
+        LiveRideActivity.WordingFamily.RIDE -> strings.liveRideRidingSegment
+        LiveRideActivity.WordingFamily.DRIVE -> strings.liveRideDrivingSegment
     }
 
     /**
@@ -140,7 +140,7 @@ object LiveRideCopy {
         val safeRiders = riders?.coerceAtLeast(0)
         val safeWatchers = watchers?.coerceAtLeast(0)
         val ridersPart = safeRiders?.let { count ->
-            "$count ${activeVerb(activity, strings)}"
+            String.format(locale, activeSegmentTemplate(activity, strings), count)
         }
         val watchersPart = safeWatchers?.let { count ->
             String.format(locale, strings.liveRideWatchingSegment, count)

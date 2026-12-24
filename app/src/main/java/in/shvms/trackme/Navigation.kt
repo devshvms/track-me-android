@@ -477,14 +477,18 @@ fun MainNavigation() {
                                     app.setPendingQuickStart(
                                         `in`.shvms.trackme.domain.quickstart.QuickStartRequest(
                                             persona = activity.toRidePersona(),
-                                            source = `in`.shvms.trackme.domain.quickstart.QuickStartRequest.Source.SHORTCUT,
+                                            source = `in`.shvms.trackme.domain.quickstart.QuickStartRequest.Source.LIVE_INVITE,
                                             createdAtMillis = System.currentTimeMillis(),
                                         ),
                                     )
                                 }
                                 navigateToTab("home")
                             } else {
-                                liveRideJoinError = result.exceptionOrNull()?.message ?: strings.unknown
+                                liveRideJoinError = `in`.shvms.trackme.data.remote.formatLiveRideErrorMessage(
+                                    error = result.exceptionOrNull(),
+                                    fallback = strings.liveRideJoinFailed,
+                                    strings = strings,
+                                )
                             }
                         }
                     }

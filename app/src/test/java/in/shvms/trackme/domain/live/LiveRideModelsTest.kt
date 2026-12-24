@@ -16,32 +16,42 @@ class LiveRideModelsTest {
         assertEquals(LiveRideActivity.WALK, LiveRideActivity.fromPersona(RidePersona.WALK))
         assertEquals("live walk", LiveRideCopy.liveNoun(LiveRideActivity.WALK, en))
         assertEquals("Join and walk", LiveRideCopy.joinAction(LiveRideActivity.WALK, en))
-        assertEquals("walking", LiveRideCopy.activeVerb(LiveRideActivity.WALK, en))
+        assertEquals("%1\$d walking", LiveRideCopy.activeSegmentTemplate(LiveRideActivity.WALK, en))
 
         assertEquals(LiveRideActivity.RUN, LiveRideActivity.fromPersona(RidePersona.RUN))
         assertEquals("live run", LiveRideCopy.liveNoun(LiveRideActivity.RUN, en))
         assertEquals("Join and run", LiveRideCopy.joinAction(LiveRideActivity.RUN, en))
-        assertEquals("running", LiveRideCopy.activeVerb(LiveRideActivity.RUN, en))
+        assertEquals("%1\$d running", LiveRideCopy.activeSegmentTemplate(LiveRideActivity.RUN, en))
 
         assertEquals(LiveRideActivity.CYCLE, LiveRideActivity.fromPersona(RidePersona.CYCLING))
         assertEquals(LiveRideActivity.BIKE, LiveRideActivity.fromPersona(RidePersona.BIKE_DRIVE))
         assertEquals("live ride", LiveRideCopy.liveNoun(LiveRideActivity.CYCLE, en))
         assertEquals("Join and ride", LiveRideCopy.joinAction(LiveRideActivity.BIKE, en))
-        assertEquals("riding", LiveRideCopy.activeVerb(LiveRideActivity.BIKE, en))
+        assertEquals("%1\$d riding", LiveRideCopy.activeSegmentTemplate(LiveRideActivity.BIKE, en))
 
         assertEquals(LiveRideActivity.CAR, LiveRideActivity.fromPersona(RidePersona.CAR_DRIVE))
         assertEquals("live drive", LiveRideCopy.liveNoun(LiveRideActivity.CAR, en))
         assertEquals("Join and drive", LiveRideCopy.joinAction(LiveRideActivity.CAR, en))
-        assertEquals("driving", LiveRideCopy.activeVerb(LiveRideActivity.CAR, en))
+        assertEquals("%1\$d driving", LiveRideCopy.activeSegmentTemplate(LiveRideActivity.CAR, en))
     }
 
     @Test
-    fun `formatCounts formats activity-aware counts and hides unknown nulls`() {
+    fun `formatCounts formats activity-aware counts across locales and hides unknown nulls`() {
         val en = getAppStrings("en")
+        val ja = getAppStrings("ja")
+        val zh = getAppStrings("zh")
 
         assertEquals(
             "2 walking · 3 watching",
             LiveRideCopy.formatCounts(LiveRideActivity.WALK, riders = 2, watchers = 3, strings = en, locale = Locale.US),
+        )
+        assertEquals(
+            "2人が歩行中 · 3人が観戦中",
+            LiveRideCopy.formatCounts(LiveRideActivity.WALK, riders = 2, watchers = 3, strings = ja, locale = Locale.JAPAN),
+        )
+        assertEquals(
+            "2 人步行中 · 3 人观看",
+            LiveRideCopy.formatCounts(LiveRideActivity.WALK, riders = 2, watchers = 3, strings = zh, locale = Locale.SIMPLIFIED_CHINESE),
         )
         assertEquals(
             "1 riding · 0 watching",

@@ -1159,10 +1159,10 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveRideJoinRun: String = s("liveRideJoinRun", "Join and run")
     val liveRideJoinRide: String = s("liveRideJoinRide", "Join and ride")
     val liveRideJoinDrive: String = s("liveRideJoinDrive", "Join and drive")
-    val liveRideVerbWalking: String = s("liveRideVerbWalking", "walking")
-    val liveRideVerbRunning: String = s("liveRideVerbRunning", "running")
-    val liveRideVerbRiding: String = s("liveRideVerbRiding", "riding")
-    val liveRideVerbDriving: String = s("liveRideVerbDriving", "driving")
+    val liveRideWalkingSegment: String = s("liveRideWalkingSegment", "%1\$d walking")
+    val liveRideRunningSegment: String = s("liveRideRunningSegment", "%1\$d running")
+    val liveRideRidingSegment: String = s("liveRideRidingSegment", "%1\$d riding")
+    val liveRideDrivingSegment: String = s("liveRideDrivingSegment", "%1\$d driving")
     val liveRideWatchingSegment: String = s("liveRideWatchingSegment", "%1\$d watching")
     val liveRideWatchAction: String = s("liveRideWatchAction", "Watch")
     val liveRideJoinConsent: String = s("liveRideJoinConsent", "Joining starts your own recording and shares your live position with riders in this session.")
@@ -1175,6 +1175,9 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveRideSignInToJoin: String = s("liveRideSignInToJoin", "Sign in to join")
     val liveRideInviteCardTitle: String = s("liveRideInviteCardTitle", "%1\$s started a %2\$s")
     val liveRideWatchOnlyBadge: String = s("liveRideWatchOnlyBadge", "Watch only")
+    val liveRideWatchOnlyNotice: String = s("liveRideWatchOnlyNotice", "Watch-only link created — riders can't join this session.")
+    val liveRideStartFailed: String = s("liveRideStartFailed", "Couldn't start live ride. Try again.")
+    val liveRideJoinFailed: String = s("liveRideJoinFailed", "Couldn't join this live ride. Try again.")
 
     fun personaLabel(persona: RidePersona): String = when (persona) {
         RidePersona.AUTO -> personaAuto
@@ -2171,10 +2174,10 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinRun" to "Unirse y correr",
             "liveRideJoinRide" to "Unirse y rodar",
             "liveRideJoinDrive" to "Unirse y conducir",
-            "liveRideVerbWalking" to "caminando",
-            "liveRideVerbRunning" to "corriendo",
-            "liveRideVerbRiding" to "rodando",
-            "liveRideVerbDriving" to "conduciendo",
+            "liveRideWalkingSegment" to "%1\$d caminando",
+            "liveRideRunningSegment" to "%1\$d corriendo",
+            "liveRideRidingSegment" to "%1\$d rodando",
+            "liveRideDrivingSegment" to "%1\$d conduciendo",
             "liveRideWatchingSegment" to "%1\$d mirando",
             "liveRideWatchAction" to "Mirar",
             "liveRideJoinConsent" to "Al unirte se inicia tu propia grabación y se comparte tu posición en vivo con quienes participan en esta sesión.",
@@ -2187,6 +2190,9 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "Inicia sesión para unirte",
             "liveRideInviteCardTitle" to "%1\$s inició una %2\$s",
             "liveRideWatchOnlyBadge" to "Solo mirar",
+            "liveRideWatchOnlyNotice" to "Se creó un enlace de solo lectura; otros no pueden unirse a esta sesión.",
+            "liveRideStartFailed" to "No se pudo iniciar la ruta en vivo. Inténtalo de nuevo.",
+            "liveRideJoinFailed" to "No se pudo unir a esta ruta en vivo. Inténtalo de nuevo.",
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
@@ -3140,10 +3146,10 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinRun" to "Rejoindre et courir",
             "liveRideJoinRide" to "Rejoindre et rouler",
             "liveRideJoinDrive" to "Rejoindre et conduire",
-            "liveRideVerbWalking" to "marchent",
-            "liveRideVerbRunning" to "courent",
-            "liveRideVerbRiding" to "roulent",
-            "liveRideVerbDriving" to "conduisent",
+            "liveRideWalkingSegment" to "%1\$d marchent",
+            "liveRideRunningSegment" to "%1\$d courent",
+            "liveRideRidingSegment" to "%1\$d roulent",
+            "liveRideDrivingSegment" to "%1\$d conduisent",
             "liveRideWatchingSegment" to "%1\$d spectateurs",
             "liveRideWatchAction" to "Regarder",
             "liveRideJoinConsent" to "Rejoindre lance votre propre enregistrement et partage votre position en direct avec les participants.",
@@ -3156,6 +3162,9 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "Connectez-vous pour rejoindre",
             "liveRideInviteCardTitle" to "%1\$s a lancé une %2\$s",
             "liveRideWatchOnlyBadge" to "Observation seule",
+            "liveRideWatchOnlyNotice" to "Lien d'observation seule créé : personne ne peut rejoindre cette session.",
+            "liveRideStartFailed" to "Impossible de démarrer la sortie en direct. Réessayez.",
+            "liveRideJoinFailed" to "Impossible de rejoindre cette sortie en direct. Réessayez.",
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
@@ -4109,10 +4118,10 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinRun" to "Beitreten und laufen",
             "liveRideJoinRide" to "Beitreten und fahren",
             "liveRideJoinDrive" to "Beitreten und mitfahren",
-            "liveRideVerbWalking" to "gehen",
-            "liveRideVerbRunning" to "laufen",
-            "liveRideVerbRiding" to "fahren",
-            "liveRideVerbDriving" to "unterwegs",
+            "liveRideWalkingSegment" to "%1\$d gehen",
+            "liveRideRunningSegment" to "%1\$d laufen",
+            "liveRideRidingSegment" to "%1\$d fahren",
+            "liveRideDrivingSegment" to "%1\$d unterwegs",
             "liveRideWatchingSegment" to "%1\$d schauen zu",
             "liveRideWatchAction" to "Zusehen",
             "liveRideJoinConsent" to "Beim Beitreten startet deine eigene Aufzeichnung und dein Live-Standort wird mit den Teilnehmenden geteilt.",
@@ -4125,6 +4134,9 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "Zum Beitreten anmelden",
             "liveRideInviteCardTitle" to "%1\$s hat eine %2\$s gestartet",
             "liveRideWatchOnlyBadge" to "Nur ansehen",
+            "liveRideWatchOnlyNotice" to "Nur-Ansehen-Link erstellt — Mitfahren ist in dieser Sitzung nicht möglich.",
+            "liveRideStartFailed" to "Live-Fahrt konnte nicht gestartet werden. Erneut versuchen.",
+            "liveRideJoinFailed" to "Beitritt zu dieser Live-Fahrt fehlgeschlagen. Erneut versuchen.",
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
@@ -5078,10 +5090,10 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinRun" to "जुड़ें और दौड़ें",
             "liveRideJoinRide" to "जुड़ें और सवारी करें",
             "liveRideJoinDrive" to "जुड़ें और ड्राइव करें",
-            "liveRideVerbWalking" to "चल रहे हैं",
-            "liveRideVerbRunning" to "दौड़ रहे हैं",
-            "liveRideVerbRiding" to "सवारी कर रहे हैं",
-            "liveRideVerbDriving" to "ड्राइव कर रहे हैं",
+            "liveRideWalkingSegment" to "%1\$d चल रहे हैं",
+            "liveRideRunningSegment" to "%1\$d दौड़ रहे हैं",
+            "liveRideRidingSegment" to "%1\$d सवारी कर रहे हैं",
+            "liveRideDrivingSegment" to "%1\$d ड्राइव कर रहे हैं",
             "liveRideWatchingSegment" to "%1\$d देख रहे हैं",
             "liveRideWatchAction" to "देखें",
             "liveRideJoinConsent" to "जुड़ने पर आपकी अपनी रिकॉर्डिंग शुरू होगी और इस सत्र के राइडर्स के साथ आपकी लाइव लोकेशन साझा होगी।",
@@ -5094,6 +5106,9 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "जुड़ने के लिए साइन इन करें",
             "liveRideInviteCardTitle" to "%1\$s ने %2\$s शुरू की",
             "liveRideWatchOnlyBadge" to "केवल देखें",
+            "liveRideWatchOnlyNotice" to "केवल देखने का लिंक बना — राइडर्स इस सत्र में जुड़ नहीं सकते।",
+            "liveRideStartFailed" to "लाइव राइड शुरू नहीं हो सकी। फिर से कोशिश करें।",
+            "liveRideJoinFailed" to "इस लाइव राइड में जुड़ नहीं सके। फिर से कोशिश करें।",
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
@@ -6047,10 +6062,10 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinRun" to "参加して走る",
             "liveRideJoinRide" to "参加して走る",
             "liveRideJoinDrive" to "参加して運転する",
-            "liveRideVerbWalking" to "歩行中",
-            "liveRideVerbRunning" to "走行中",
-            "liveRideVerbRiding" to "ライド中",
-            "liveRideVerbDriving" to "運転中",
+            "liveRideWalkingSegment" to "%1\$d人が歩行中",
+            "liveRideRunningSegment" to "%1\$d人が走行中",
+            "liveRideRidingSegment" to "%1\$d人がライド中",
+            "liveRideDrivingSegment" to "%1\$d人が運転中",
             "liveRideWatchingSegment" to "%1\$d人が観戦中",
             "liveRideWatchAction" to "見る",
             "liveRideJoinConsent" to "参加すると自分の記録が始まり、このセッションの参加者と現在地が共有されます。",
@@ -6063,6 +6078,9 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "参加するにはサインイン",
             "liveRideInviteCardTitle" to "%1\$sが%2\$sを開始しました",
             "liveRideWatchOnlyBadge" to "観戦のみ",
+            "liveRideWatchOnlyNotice" to "観戦専用リンクを作成しました。このセッションには参加できません。",
+            "liveRideStartFailed" to "ライブライドを開始できませんでした。もう一度お試しください。",
+            "liveRideJoinFailed" to "このライブライドに参加できませんでした。もう一度お試しください。",
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
@@ -7016,10 +7034,10 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinRun" to "加入并跑步",
             "liveRideJoinRide" to "加入并骑行",
             "liveRideJoinDrive" to "加入并驾车",
-            "liveRideVerbWalking" to "步行中",
-            "liveRideVerbRunning" to "跑步中",
-            "liveRideVerbRiding" to "骑行中",
-            "liveRideVerbDriving" to "驾车中",
+            "liveRideWalkingSegment" to "%1\$d 人步行中",
+            "liveRideRunningSegment" to "%1\$d 人跑步中",
+            "liveRideRidingSegment" to "%1\$d 人骑行中",
+            "liveRideDrivingSegment" to "%1\$d 人驾车中",
             "liveRideWatchingSegment" to "%1\$d 人观看",
             "liveRideWatchAction" to "观看",
             "liveRideJoinConsent" to "加入后将开始你自己的记录，并与本次同行骑友实时共享位置。",
@@ -7032,4 +7050,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "登录后即可加入",
             "liveRideInviteCardTitle" to "%1\$s 发起了%2\$s",
             "liveRideWatchOnlyBadge" to "仅观看",
+            "liveRideWatchOnlyNotice" to "已创建仅观看链接——其他骑行者无法加入此行程。",
+            "liveRideStartFailed" to "无法开始实时骑行，请重试。",
+            "liveRideJoinFailed" to "无法加入此实时骑行，请重试。",
         ))
