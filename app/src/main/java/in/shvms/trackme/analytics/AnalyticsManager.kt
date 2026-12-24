@@ -1512,6 +1512,7 @@ enum class ActivityStartMethod(val analyticsValue: String) {
     // TASK-357: one-tap start surfaces outside the app.
     SHORTCUT("shortcut"),
     TILE("tile"),
+    LIVE_INVITE("live_invite"),
 }
 
 /**

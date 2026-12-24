@@ -540,7 +540,7 @@ fun ActiveRideHudPanel(
                         color = if (liveButtonActive) CyanBright else MaterialTheme.colorScheme.surfaceContainerHighest,
                         contentColor = if (liveButtonActive) Color.Black else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .alpha(if (isTouchLocked) 0.4f else 1f)
                             .semantics {
                                 contentDescription = strings.liveRideTitle
@@ -585,7 +585,7 @@ fun ActiveRideHudPanel(
                     color = if (isTouchLocked) TrackMeOrange else MaterialTheme.colorScheme.surfaceContainerHighest,
                     contentColor = if (isTouchLocked) Color.Black else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .semantics {
                             contentDescription = if (isTouchLocked) {
                                 strings.hudTouchLockedPill

@@ -5,6 +5,11 @@ import `in`.shvms.trackme.domain.live.LiveRideActivity
 import `in`.shvms.trackme.domain.live.LiveRideDeepLink
 import `in`.shvms.trackme.domain.live.LiveRideLeaveReason
 import `in`.shvms.trackme.domain.live.LiveRideStartSource
+import `in`.shvms.trackme.ui.localization.getAppStrings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,6 +77,91 @@ class LiveRideManagerTest {
 
         override suspend fun leaveJoinedSession(): Result<Unit> {
             leaveJoinedCalls++
+            return Result.success(Unit)
+        }
+    }
+
+    private class RelayBackedFakeBackend(
+        private val liveShareState: MutableStateFlow<LiveShareState>,
+        private val groupState: MutableStateFlow<GroupSessionState>,
+        private val groupEndNotice: MutableStateFlow<GroupEndNotice?>,
+        private val nowMillis: () -> Long,
+    ) : LiveRideBackend {
+        override val tracksLocalRelays: Boolean = true
+
+        override suspend fun startHostSession(
+            activity: LiveRideActivity,
+            durationMinutes: Int,
+            username: String?,
+            photoUrl: String?,
+            watcherUids: List<String>,
+            sharedWatcherNames: List<String>,
+            notifyWatchersOnEnd: Boolean,
+            isLiveSharePrimary: Boolean,
+        ): Result<LiveRideBackend.StartedLiveRide> {
+            val expiresAt = nowMillis() + durationMinutes * 60_000L
+            liveShareState.value = LiveShareState(
+                status = LiveShareStatus.ACTIVE,
+                sessionId = "sess_relay_1",
+                shareLink = "https://trackme.shvms.in/live/sess_relay_1",
+            )
+            groupState.value = GroupSessionState(
+                status = GroupSessionStatus.LIVE,
+                groupId = "grp_relay_1",
+                isLeader = true,
+                expiresAtMillis = expiresAt,
+                roster = listOf(GroupWire.RosterEntry("host", "Alex", "AL", null)),
+            )
+            groupEndNotice.value = null
+            return Result.success(
+                LiveRideBackend.StartedLiveRide(
+                    sessionId = "sess_relay_1",
+                    groupId = "grp_relay_1",
+                    shareLink = "https://trackme.shvms.in/live/sess_relay_1#AbCdEfGhIjKlMnOpQrStUv",
+                    joinCode = "ABCDEF",
+                    expiresAtMillis = expiresAt,
+                    notifiedWatchersCount = 0,
+                    sharedWatcherNames = emptyList(),
+                ),
+            )
+        }
+
+        override suspend fun joinSession(
+            invite: LiveRideDeepLink,
+            displayName: String?,
+            photoUrl: String?,
+        ): Result<LiveRideBackend.JoinedLiveRide> {
+            val expiresAt = nowMillis() + 240 * 60_000L
+            groupState.value = GroupSessionState(
+                status = GroupSessionStatus.LIVE,
+                groupId = "grp_relay_join",
+                isLeader = false,
+                expiresAtMillis = expiresAt,
+                roster = listOf(
+                    GroupWire.RosterEntry("host", "Alex", "AL", null),
+                    GroupWire.RosterEntry("me", "Sam", "SA", null),
+                ),
+            )
+            groupEndNotice.value = null
+            return Result.success(
+                LiveRideBackend.JoinedLiveRide(
+                    sessionId = invite.sessionId,
+                    groupId = "grp_relay_join",
+                    shareLink = "https://trackme.shvms.in/live/${invite.sessionId}#${invite.inviteToken}",
+                    joinCode = invite.joinCode,
+                    expiresAtMillis = expiresAt,
+                ),
+            )
+        }
+
+        override suspend fun stopHostSession(reason: String, stopKind: LiveShareStopKind): Result<Unit> {
+            liveShareState.value = LiveShareState(status = LiveShareStatus.IDLE)
+            groupState.value = GroupSessionState(status = GroupSessionStatus.ENDED)
+            return Result.success(Unit)
+        }
+
+        override suspend fun leaveJoinedSession(): Result<Unit> {
+            groupState.value = GroupSessionState(status = GroupSessionStatus.ENDED)
             return Result.success(Unit)
         }
     }
@@ -175,5 +265,128 @@ class LiveRideManagerTest {
         """.trimIndent()
         val snap2 = LiveSessionViewerRepository.parseSnapshot("s_2", payloadWithoutLiveRide)
         assertNull(snap2?.liveRide)
+    }
+
+    @Test
+    fun `host ends group so joiner state goes idle with host_ended`() = runBlocking {
+        var now = 1_000_000L
+        val liveShareState = MutableStateFlow(LiveShareState())
+        val groupState = MutableStateFlow(GroupSessionState())
+        val groupEndNotice = MutableStateFlow<GroupEndNotice?>(null)
+        val reportedLeaves = mutableListOf<Triple<LiveRideLeaveReason, Int?, Int?>>()
+        val context = RuntimeEnvironment.getApplication()
+        val manager = LiveRideManager(
+            liveShareManager = LiveShareManager("https://example.invalid", tokenProvider = { "token" }),
+            groupSessionManager = GroupSessionManager(GroupSessionStore(context)),
+            backend = RelayBackedFakeBackend(liveShareState, groupState, groupEndNotice) { now },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            liveShareStateFlow = liveShareState,
+            groupStateFlow = groupState,
+            groupEndNoticeFlow = groupEndNotice,
+            clockMillis = { now },
+            leaveReporter = { reason, riders, watchers ->
+                reportedLeaves += Triple(reason, riders, watchers)
+            },
+        )
+
+        val joinRes = manager.joinFromInvite(
+            invite = LiveRideDeepLink(sessionId = "sess_host_3", inviteToken = "AbCdEfGhIjKlMnOpQrStUv"),
+            activity = LiveRideActivity.WALK,
+            displayName = "Sam",
+            photoUrl = null,
+            watchersCount = 2,
+        )
+        assertTrue(joinRes.isSuccess)
+        assertTrue(manager.state.value.isActive)
+        assertEquals(2, manager.state.value.ridersCount)
+
+        // Relay ends the group because the host stopped.
+        groupEndNotice.value = GroupEndNotice(GroupEndReason.ENDED, rideStillRecording = true)
+        groupState.value = groupState.value.copy(status = GroupSessionStatus.ENDED, positions = emptyList())
+
+        assertFalse(manager.state.value.isActive)
+        assertEquals(LiveRideStatus.IDLE, manager.state.value.status)
+        assertEquals(LiveRideRole.NONE, manager.state.value.role)
+        assertEquals(listOf(Triple(LiveRideLeaveReason.HOST_ENDED, 2, 2)), reportedLeaves)
+    }
+
+    @Test
+    fun `expiry moves both host and joiner sessions to idle with expired reason`() = runBlocking {
+        var now = 2_000_000L
+        val liveShareState = MutableStateFlow(LiveShareState())
+        val groupState = MutableStateFlow(GroupSessionState())
+        val groupEndNotice = MutableStateFlow<GroupEndNotice?>(null)
+        val reportedLeaves = mutableListOf<LiveRideLeaveReason>()
+        val context = RuntimeEnvironment.getApplication()
+        val manager = LiveRideManager(
+            liveShareManager = LiveShareManager("https://example.invalid", tokenProvider = { "token" }),
+            groupSessionManager = GroupSessionManager(GroupSessionStore(context)),
+            backend = RelayBackedFakeBackend(liveShareState, groupState, groupEndNotice) { now },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            liveShareStateFlow = liveShareState,
+            groupStateFlow = groupState,
+            groupEndNoticeFlow = groupEndNotice,
+            clockMillis = { now },
+            leaveReporter = { reason, _, _ -> reportedLeaves += reason },
+        )
+
+        // 1. Host hits the 240-minute expiry on the relay.
+        assertTrue(
+            manager.startAsHost(
+                activity = LiveRideActivity.CYCLE,
+                durationMinutes = 240,
+                source = LiveRideStartSource.START_SHEET,
+                username = "Alex",
+                photoUrl = null,
+            ).isSuccess,
+        )
+        assertTrue(manager.state.value.isActive)
+
+        now += 240 * 60_000L + 1_000L
+        liveShareState.value = liveShareState.value.copy(status = LiveShareStatus.EXPIRED)
+        groupEndNotice.value = GroupEndNotice(GroupEndReason.EXPIRED, rideStillRecording = true)
+        groupState.value = groupState.value.copy(status = GroupSessionStatus.ENDED)
+
+        assertFalse(manager.state.value.isActive)
+        assertEquals(LiveRideStatus.IDLE, manager.state.value.status)
+
+        // 2. Joined rider also moves to IDLE with EXPIRED when group expires.
+        assertTrue(
+            manager.joinFromInvite(
+                invite = LiveRideDeepLink(sessionId = "sess_host_4", inviteToken = "AbCdEfGhIjKlMnOpQrStUv"),
+                activity = LiveRideActivity.RUN,
+                displayName = "Sam",
+                photoUrl = null,
+            ).isSuccess,
+        )
+        assertTrue(manager.state.value.isActive)
+
+        groupEndNotice.value = GroupEndNotice(GroupEndReason.EXPIRED, rideStillRecording = true)
+        groupState.value = groupState.value.copy(status = GroupSessionStatus.ENDED)
+
+        assertFalse(manager.state.value.isActive)
+        assertEquals(LiveRideStatus.IDLE, manager.state.value.status)
+        assertEquals(listOf(LiveRideLeaveReason.EXPIRED, LiveRideLeaveReason.EXPIRED), reportedLeaves)
+    }
+
+    @Test
+    fun `formatLiveRideErrorMessage maps auth rate limit and unknown errors to localized strings`() {
+        val en = getAppStrings("en")
+        assertEquals(
+            en.liveShareAuthExpired,
+            formatLiveRideErrorMessage(LiveShareHttpException(401), en.liveRideStartFailed, en),
+        )
+        assertEquals(
+            en.liveShareAuthRequired,
+            formatLiveRideErrorMessage(GroupSignedOutException(), en.liveRideJoinFailed, en),
+        )
+        assertEquals(
+            en.groupJoinRateLimited,
+            formatLiveRideErrorMessage(GroupHttpException(429, "JOIN_RATE_LIMITED"), en.liveRideJoinFailed, en),
+        )
+        assertEquals(
+            en.liveRideJoinFailed,
+            formatLiveRideErrorMessage(IllegalStateException("raw server details"), en.liveRideJoinFailed, en),
+        )
     }
 }

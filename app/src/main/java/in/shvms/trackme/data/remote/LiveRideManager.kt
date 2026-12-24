@@ -54,6 +54,12 @@ data class LiveRideState(
  * relays) until Codex's paired TASK-467 backend contract lands on `feat/1.9.8`.
  */
 interface LiveRideBackend {
+    /**
+     * True when this backend delegates to [LiveShareManager] and [GroupSessionManager] so
+     * [LiveRideManager] should end the active session when those relays stop or expire.
+     */
+    val tracksLocalRelays: Boolean get() = false
+
     suspend fun startHostSession(
         activity: LiveRideActivity,
         durationMinutes: Int,
@@ -98,6 +104,8 @@ class LegacyCoupledLiveRideBackend(
     private val liveShareManager: LiveShareManager,
     private val groupSessionManager: GroupSessionManager,
 ) : LiveRideBackend {
+    override val tracksLocalRelays: Boolean = true
+
     override suspend fun startHostSession(
         activity: LiveRideActivity,
         durationMinutes: Int,
@@ -225,6 +233,13 @@ class LiveRideManager(
     private val groupSessionManager: GroupSessionManager,
     private val backend: LiveRideBackend = LegacyCoupledLiveRideBackend(liveShareManager, groupSessionManager),
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val liveShareStateFlow: StateFlow<LiveShareState> = liveShareManager.state,
+    private val groupStateFlow: StateFlow<GroupSessionState> = groupSessionManager.state,
+    private val groupEndNoticeFlow: StateFlow<GroupEndNotice?> = groupSessionManager.endNotice,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val leaveReporter: (LiveRideLeaveReason, Int?, Int?) -> Unit = { reason, riders, watchers ->
+        AnalyticsManager.trackLiveRideLeft(reason, riders, watchers)
+    },
 ) {
     private val localState = MutableStateFlow(LiveRideState())
     private val _state = MutableStateFlow(LiveRideState())
@@ -234,30 +249,75 @@ class LiveRideManager(
         scope.launch {
             combine(
                 localState,
-                liveShareManager.state,
-                groupSessionManager.state,
-            ) { local, liveShare, group ->
-                mergeState(local, liveShare, group)
-            }.collect { merged ->
+                liveShareStateFlow,
+                groupStateFlow,
+                groupEndNoticeFlow,
+            ) { local, liveShare, group, endNotice ->
+                RelaySnapshot(local, liveShare, group, endNotice)
+            }.collect { snap ->
+                val merged = mergeState(snap.local, snap.liveShare, snap.group, snap.endNotice)
+                if (backend.tracksLocalRelays &&
+                    snap.local.role != LiveRideRole.NONE &&
+                    snap.local.status == LiveRideStatus.ACTIVE &&
+                    merged.status == LiveRideStatus.IDLE
+                ) {
+                    if (localState.compareAndSet(snap.local, LiveRideState())) {
+                        val reason = resolveRelayLeaveReason(snap.local, snap.liveShare, snap.endNotice)
+                        leaveReporter(reason, snap.local.ridersCount, snap.local.watchersCount)
+                    }
+                }
                 _state.value = merged
             }
         }
     }
 
+    private data class RelaySnapshot(
+        val local: LiveRideState,
+        val liveShare: LiveShareState,
+        val group: GroupSessionState,
+        val endNotice: GroupEndNotice?,
+    )
+
     private fun updateLocalState(next: LiveRideState) {
         localState.value = next
-        _state.value = mergeState(next, liveShareManager.state.value, groupSessionManager.state.value)
+        _state.value = mergeState(
+            next,
+            liveShareStateFlow.value,
+            groupStateFlow.value,
+            groupEndNoticeFlow.value,
+        )
+    }
+
+    private fun resolveRelayLeaveReason(
+        local: LiveRideState,
+        liveShare: LiveShareState,
+        endNotice: GroupEndNotice?,
+    ): LiveRideLeaveReason = when {
+        endNotice?.reason == GroupEndReason.EXPIRED -> LiveRideLeaveReason.EXPIRED
+        liveShare.status == LiveShareStatus.EXPIRED -> LiveRideLeaveReason.EXPIRED
+        local.expiresAtMillis in 1..clockMillis() -> LiveRideLeaveReason.EXPIRED
+        endNotice?.reason == GroupEndReason.REMOVED -> LiveRideLeaveReason.REMOVED
+        else -> LiveRideLeaveReason.HOST_ENDED
     }
 
     private fun mergeState(
         local: LiveRideState,
         liveShare: LiveShareState,
         group: GroupSessionState,
+        endNotice: GroupEndNotice?,
     ): LiveRideState {
         if (local.status == LiveRideStatus.STARTING) return local
+        val now = clockMillis()
+        val hostExpired = local.role == LiveRideRole.HOST && (
+            liveShare.status == LiveShareStatus.EXPIRED ||
+                (local.groupId != null && group.status == GroupSessionStatus.ENDED && endNotice?.reason == GroupEndReason.EXPIRED) ||
+                (local.expiresAtMillis in 1..now)
+            )
         val hasActiveHost = local.role == LiveRideRole.HOST &&
+            !hostExpired &&
             (liveShare.status == LiveShareStatus.ACTIVE || group.isActive)
-        val hasActiveJoin = local.role == LiveRideRole.JOINED_RIDER && group.isActive
+        val joinExpired = local.role == LiveRideRole.JOINED_RIDER && (local.expiresAtMillis in 1..now)
+        val hasActiveJoin = local.role == LiveRideRole.JOINED_RIDER && !joinExpired && group.isActive
 
         return when {
             hasActiveHost -> local.copy(
@@ -273,11 +333,17 @@ class LiveRideManager(
                 ridersCount = group.roster.size.coerceAtLeast(1),
                 expiresAtMillis = group.expiresAtMillis.takeIf { it > 0L } ?: local.expiresAtMillis,
             )
-            local.role != LiveRideRole.NONE && local.status == LiveRideStatus.ACTIVE -> {
-                // Keep active if backed by a test/custom backend where local relays aren't driven.
+            !backend.tracksLocalRelays && local.role != LiveRideRole.NONE && local.status == LiveRideStatus.ACTIVE -> {
+                // Custom/test backend that does not drive local relay flows.
                 local
             }
-            group.isActive -> {
+            backend.tracksLocalRelays && local.role != LiveRideRole.NONE && local.status == LiveRideStatus.ACTIVE -> {
+                // Local relays ended, expired, or removed this active session.
+                LiveRideState()
+            }
+            group.isActive &&
+                liveShare.status != LiveShareStatus.EXPIRED &&
+                !(group.expiresAtMillis in 1..now) -> {
                 // Restored group session after process death or legacy active group.
                 LiveRideState(
                     status = LiveRideStatus.ACTIVE,
@@ -381,7 +447,7 @@ class LiveRideManager(
                     activity = activity,
                     shareLink = joined.shareLink,
                     joinCode = joined.joinCode,
-                    ridersCount = groupSessionManager.state.value.roster.size.coerceAtLeast(1),
+                    ridersCount = groupStateFlow.value.roster.size.coerceAtLeast(1),
                     watchersCount = watchersCount,
                     expiresAtMillis = joined.expiresAtMillis,
                 )
@@ -420,11 +486,31 @@ class LiveRideManager(
             LiveRideRole.JOINED_RIDER -> backend.leaveJoinedSession()
             LiveRideRole.NONE -> Result.success(Unit)
         }
-        AnalyticsManager.trackLiveRideLeft(
-            reason = reason,
-            ridersCount = riders,
-            watchersCount = watchers,
-        )
+        leaveReporter(reason, riders, watchers)
         return result
     }
+}
+
+internal fun formatLiveRideErrorMessage(
+    error: Throwable?,
+    fallback: String,
+    strings: `in`.shvms.trackme.ui.localization.AppStrings,
+): String = when {
+    LiveShareManager.isAuthenticationError(error) -> strings.liveShareAuthExpired
+    error is GroupSignedOutException -> strings.liveShareAuthRequired
+    LiveShareManager.isRateLimitError(error) -> {
+        val retrySec = (error as? LiveShareHttpException)?.retryAfterSeconds
+        if (retrySec != null && retrySec >= 3600) {
+            strings.liveShareRateLimitDaily
+        } else {
+            strings.liveShareRateLimitShort
+        }
+    }
+    error is GroupHttpException -> error.formatLocalizedMessage(strings)
+        ?: when (error.code) {
+            "GROUP_NOT_FOUND", "ENDED" -> strings.groupEnded
+            "EXPIRED" -> strings.groupExpired
+            else -> fallback
+        }
+    else -> fallback
 }
