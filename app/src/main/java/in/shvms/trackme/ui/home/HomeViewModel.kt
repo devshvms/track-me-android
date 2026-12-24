@@ -49,6 +49,23 @@ internal object LiveRideMetricFormatter {
         mps = speedMps.toDouble(),
         imperial = false,
     )
+
+    fun averageSpeedMps(distanceMeters: Float, durationMillis: Long): Float {
+        if (durationMillis <= 0L || !distanceMeters.isFinite() || distanceMeters <= 0f) return 0f
+        return distanceMeters / (durationMillis / 1000f)
+    }
+
+    fun averageSpeedText(distanceMeters: Float, durationMillis: Long, imperial: Boolean): String =
+        speed(averageSpeedMps(distanceMeters, durationMillis), imperial)
+
+    fun averagePaceText(distanceMeters: Float, durationMillis: Long): String =
+        pace(averageSpeedMps(distanceMeters, durationMillis))
+
+    fun gpsAccuracyLabel(accuracyMeters: Float?, imperial: Boolean): String {
+        if (accuracyMeters == null || !accuracyMeters.isFinite() || accuracyMeters < 0f) return "GPS"
+        val rounded = `in`.shvms.trackme.domain.UnitFormatter.elevation(accuracyMeters.toDouble(), imperial)
+        return "GPS ±$rounded"
+    }
 }
 
 data class HomeUiState(
@@ -64,9 +81,15 @@ data class HomeUiState(
     val speedMetersPerSecond: Float = 0f,
     val durationMillis: Long = 0L,
     val speedText: String = "0.0 km/h",
+    val avgSpeedText: String = "0.0 km/h",
     /** Meaningful only for personas where `usesPace` holds — walk and run. See [formatPace]. */
     val paceText: String = "--:-- /km",
+    val avgPaceText: String = "--:-- /km",
     val timeSinceLastGps: Long = 0L,
+    val gpsAccuracyMeters: Float? = null,
+    val rideStartTimeMillis: Long? = null,
+    val autoPauseEnabled: Boolean = true,
+    val imperialUnits: Boolean = false,
     val liveShareState: LiveShareState = LiveShareState(),
     val isAutoPaused: Boolean = false,
     val inferredActivityType: `in`.shvms.trackme.domain.processor.InferredActivityType = `in`.shvms.trackme.domain.processor.InferredActivityType.RUN_OR_TREK,
@@ -199,6 +222,9 @@ class HomeViewModel(
         val inferredActivityType: `in`.shvms.trackme.domain.processor.InferredActivityType,
         val selectedPersona: `in`.shvms.trackme.domain.model.RidePersona,
         val isCurrentRideAutoStarted: Boolean,
+        val gpsAccuracyMeters: Float?,
+        val rideStartTimeMillis: Long?,
+        val autoPauseEnabled: Boolean,
     )
 
     private val trackingStatsGroup3 = combine(
@@ -206,8 +232,21 @@ class HomeViewModel(
         trackingManager.inferredActivityType,
         trackingManager.selectedPersona,
         trackingManager.isCurrentRideAutoStarted,
-    ) { isAutoPaused, inferredActivityType, selectedPersona, isAutoStarted ->
-        PersonaAutoStartTuple(isAutoPaused, inferredActivityType, selectedPersona, isAutoStarted)
+        combine(
+            trackingManager.gpsAccuracyMeters,
+            trackingManager.rideStartTimeMillis,
+            trackingManager.autoPauseEnabled,
+        ) { accuracy, startTime, autoPauseEnabled -> Triple(accuracy, startTime, autoPauseEnabled) },
+    ) { isAutoPaused, inferredActivityType, selectedPersona, isAutoStarted, meta ->
+        PersonaAutoStartTuple(
+            isAutoPaused = isAutoPaused,
+            inferredActivityType = inferredActivityType,
+            selectedPersona = selectedPersona,
+            isCurrentRideAutoStarted = isAutoStarted,
+            gpsAccuracyMeters = meta.first,
+            rideStartTimeMillis = meta.second,
+            autoPauseEnabled = meta.third,
+        )
     }
 
     private data class HandsFreePrefTuple(
@@ -244,8 +283,14 @@ class HomeViewModel(
             speedMetersPerSecond = g2.speedMps,
             durationMillis = g2.durationMillis,
             speedText = formatSpeed(g2.speedMps, imperial),
+            avgSpeedText = LiveRideMetricFormatter.averageSpeedText(g1.distanceMeters, g2.durationMillis, imperial),
             paceText = formatPace(g2.speedMps),
+            avgPaceText = LiveRideMetricFormatter.averagePaceText(g1.distanceMeters, g2.durationMillis),
             timeSinceLastGps = g2.timeSinceLastGps,
+            gpsAccuracyMeters = g3.gpsAccuracyMeters,
+            rideStartTimeMillis = g3.rideStartTimeMillis,
+            autoPauseEnabled = g3.autoPauseEnabled,
+            imperialUnits = imperial,
             isAutoPaused = g3.isAutoPaused,
             inferredActivityType = g3.inferredActivityType,
             selectedPersona = g3.selectedPersona,

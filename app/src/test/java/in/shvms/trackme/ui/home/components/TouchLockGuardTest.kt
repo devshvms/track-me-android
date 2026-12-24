@@ -3,6 +3,7 @@ package `in`.shvms.trackme.ui.home.components
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import `in`.shvms.trackme.testing.createRobolectricComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import `in`.shvms.trackme.domain.model.RidePersona
@@ -61,15 +62,15 @@ class TouchLockGuardTest {
             )
         }
 
-        // Initially unlocked: "Lock" pill is displayed
-        composeRule.onNodeWithText(strings.hudTouchLockPill).assertExists()
+        // Initially unlocked: Lock icon button is displayed
+        composeRule.onNodeWithContentDescription(strings.hudTouchLockPill).assertExists()
 
-        // Tap Lock pill
-        composeRule.onNodeWithText(strings.hudTouchLockPill).performClick()
+        // Tap Lock icon button
+        composeRule.onNodeWithContentDescription(strings.hudTouchLockPill).performClick()
         composeRule.waitForIdle()
 
-        // Now locked: "Locked" pill is displayed, and unlock hint overlay is displayed
-        composeRule.onNodeWithText(strings.hudTouchLockedPill).assertExists()
+        // Now locked: Locked state and unlock hint overlay are displayed
+        composeRule.onNodeWithContentDescription(strings.hudTouchLockedPill).assertExists()
         composeRule.onNodeWithText(strings.hudTouchUnlockHint).assertExists()
 
         // Verify that accidental single tap on the HUD area does not trigger pause or stop

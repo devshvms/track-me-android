@@ -57,6 +57,7 @@ import androidx.compose.animation.core.*
 import kotlinx.coroutines.launch
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import `in`.shvms.trackme.ui.home.components.ActiveRideHudPanel
+import `in`.shvms.trackme.ui.home.components.ActiveRideMapStatusColumn
 import `in`.shvms.trackme.ui.home.components.LiveShareBroadcastHudPanel
 import `in`.shvms.trackme.ui.home.components.LiveShareSetupSheet
 import `in`.shvms.trackme.ui.home.components.QuickActivityModeStrip
@@ -1828,6 +1829,7 @@ fun HomeScreen(
             // still in the group had no pill row at all before this, and §2.6 of 1.7.0 is explicit
             // that the person who got a flat tyre is the one the group most needs to see.
             var groupPresencePillShown by remember { mutableStateOf(false) }
+            var activeGroupPresencePill: GroupPresencePolicy.Pill? = null
             var pauseStartedElapsed by remember { mutableLongStateOf(0L) }
             var pauseCause by remember { mutableStateOf("") }
             if (groupSession.isActive && isInteractiveMap) {
@@ -1888,15 +1890,18 @@ fun HomeScreen(
                     }
                 }
 
-                GroupPresenceHost(
-                    pill = presencePill,
-                    strings = strings,
-                    onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
-                    onClearStatus = { app.groupSessionManager.clearStatus() },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = topPadding + 16.dp),
-                )
+                activeGroupPresencePill = presencePill
+                if (presentationMode != HomePresentationMode.ACTIVE_TRACKING_MAP) {
+                    GroupPresenceHost(
+                        pill = presencePill,
+                        strings = strings,
+                        onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
+                        onClearStatus = { app.groupSessionManager.clearStatus() },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topPadding + 16.dp),
+                    )
+                }
             }
 
             if (isInteractiveMap) {
@@ -2027,6 +2032,41 @@ fun HomeScreen(
                     elapsedDurationMillis = uiState.elapsedDurationMillis,
                     distanceMeters = uiState.distanceMeters
                 )
+                val showBroadcastHud = uiState.liveShareState.isLiveSharePrimary &&
+                    (uiState.liveShareState.status == LiveShareStatus.ACTIVE ||
+                        uiState.liveShareState.status == LiveShareStatus.STARTING) &&
+                    !showFullRideHudForPrimaryShare
+
+                if (!showBroadcastHud) {
+                    ActiveRideMapStatusColumn(
+                        trackingState = uiState.trackingState,
+                        gpsAccuracyMeters = uiState.gpsAccuracyMeters,
+                        imperialUnits = uiState.imperialUnits,
+                        timeSinceLastGps = uiState.timeSinceLastGps,
+                        isAutoPaused = uiState.isAutoPaused,
+                        autoPauseEnabled = uiState.autoPauseEnabled,
+                        autoTripChainingEnabled = uiState.autoTripChainingEnabled,
+                        isCurrentRideAutoStarted = uiState.isCurrentRideAutoStarted,
+                        isOffline = isOffline,
+                        groupPresencePillShown = groupPresencePillShown,
+                        pipEligible = PiPModePolicy.isEligible(uiState.trackingState.toPiPRideState(), pipDashboardEnabled),
+                        onEnterPiP = {
+                            (context.findActivity() as? `in`.shvms.trackme.MainActivity)?.enterPiPFromHud()
+                        },
+                        liveRideEnabled = rxLiveRide,
+                        liveRideState = liveRideState,
+                        liveShareState = uiState.liveShareState,
+                        showBackToBroadcastPill = uiState.liveShareState.isLiveSharePrimary &&
+                            uiState.liveShareState.status == LiveShareStatus.ACTIVE,
+                        onOpenLiveRideSheet = { showHomeSharing = true },
+                        onSendShare = { shareLiveShareLink() },
+                        onBackToBroadcastHud = { showFullRideHudForPrimaryShare = false },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = topPadding + 12.dp, start = 12.dp, end = 76.dp),
+                    )
+                }
+
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -2036,6 +2076,15 @@ fun HomeScreen(
                         .fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    activeGroupPresencePill?.let { presencePill ->
+                        GroupPresenceHost(
+                            pill = presencePill,
+                            strings = strings,
+                            onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
+                            onClearStatus = { app.groupSessionManager.clearStatus() },
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
                     AnimatedVisibility(visible = showRideStartUndo) {
                         OutlinedButton(
                             onClick = {
@@ -2072,11 +2121,6 @@ fun HomeScreen(
                             Text(strings.discardRide)
                         }
                     }
-
-                    val showBroadcastHud = uiState.liveShareState.isLiveSharePrimary &&
-                        (uiState.liveShareState.status == LiveShareStatus.ACTIVE ||
-                            uiState.liveShareState.status == LiveShareStatus.STARTING) &&
-                        !showFullRideHudForPrimaryShare
 
                     if (showBroadcastHud) {
                         LiveShareBroadcastHudPanel(
@@ -2118,7 +2162,10 @@ fun HomeScreen(
                             elapsedDurationText = uiState.elapsedDurationText,
                             elapsedDurationMillis = uiState.elapsedDurationMillis,
                             speedText = uiState.speedText,
+                            avgSpeedText = uiState.avgSpeedText,
                             paceText = uiState.paceText,
+                            avgPaceText = uiState.avgPaceText,
+                            rideStartTimeMillis = uiState.rideStartTimeMillis,
                             v1DistanceMeters = uiState.distanceMeters,
                             v1SpeedMetersPerSecond = uiState.speedMetersPerSecond,
                             selectedPersona = uiState.selectedPersona,

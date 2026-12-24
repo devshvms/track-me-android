@@ -1176,6 +1176,12 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveRideInviteCardTitle: String = s("liveRideInviteCardTitle", "%1\$s started a %2\$s")
     val liveRideWatchOnlyBadge: String = s("liveRideWatchOnlyBadge", "Watch only")
 
+    // TASK-469 / SCOPE_1.9.8 §15: Ride screen refresh
+    val hudHandsFreePill: String = s("hudHandsFreePill", "Hands-free")
+    val hudStartedAt: String = s("hudStartedAt", "Started %1\$s")
+    val hudSlideToFinish: String = s("hudSlideToFinish", "Slide to finish")
+    val hudResumeLabel: String = s("hudResumeLabel", "Resume")
+
     fun personaLabel(persona: RidePersona): String = when (persona) {
         RidePersona.AUTO -> personaAuto
         RidePersona.WALK -> personaWalk
@@ -2187,6 +2193,10 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "Inicia sesión para unirte",
             "liveRideInviteCardTitle" to "%1\$s inició una %2\$s",
             "liveRideWatchOnlyBadge" to "Solo mirar",
+            "hudHandsFreePill" to "Manos libres",
+            "hudStartedAt" to "Inicio %1\$s",
+            "hudSlideToFinish" to "Desliza para terminar",
+            "hudResumeLabel" to "Reanudar",
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
@@ -3156,6 +3166,10 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "Connectez-vous pour rejoindre",
             "liveRideInviteCardTitle" to "%1\$s a lancé une %2\$s",
             "liveRideWatchOnlyBadge" to "Observation seule",
+            "hudHandsFreePill" to "Mains libres",
+            "hudStartedAt" to "Début %1\$s",
+            "hudSlideToFinish" to "Glisser pour terminer",
+            "hudResumeLabel" to "Reprendre",
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
@@ -4125,6 +4139,10 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "Zum Beitreten anmelden",
             "liveRideInviteCardTitle" to "%1\$s hat eine %2\$s gestartet",
             "liveRideWatchOnlyBadge" to "Nur ansehen",
+            "hudHandsFreePill" to "Freihand",
+            "hudStartedAt" to "Gestartet %1\$s",
+            "hudSlideToFinish" to "Zum Beenden wischen",
+            "hudResumeLabel" to "Fortsetzen",
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
@@ -5094,6 +5112,10 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "जुड़ने के लिए साइन इन करें",
             "liveRideInviteCardTitle" to "%1\$s ने %2\$s शुरू की",
             "liveRideWatchOnlyBadge" to "केवल देखें",
+            "hudHandsFreePill" to "हैंड्स-फ़्री",
+            "hudStartedAt" to "शुरू %1\$s",
+            "hudSlideToFinish" to "समाप्त करने के लिए स्लाइड करें",
+            "hudResumeLabel" to "फिर शुरू करें",
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
@@ -6063,6 +6085,10 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "参加するにはサインイン",
             "liveRideInviteCardTitle" to "%1\$sが%2\$sを開始しました",
             "liveRideWatchOnlyBadge" to "観戦のみ",
+            "hudHandsFreePill" to "ハンズフリー",
+            "hudStartedAt" to "開始 %1\$s",
+            "hudSlideToFinish" to "スライドして終了",
+            "hudResumeLabel" to "再開",
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
@@ -7032,4 +7058,8 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideSignInToJoin" to "登录后即可加入",
             "liveRideInviteCardTitle" to "%1\$s 发起了%2\$s",
             "liveRideWatchOnlyBadge" to "仅观看",
+            "hudHandsFreePill" to "免提",
+            "hudStartedAt" to "开始 %1\$s",
+            "hudSlideToFinish" to "滑动结束",
+            "hudResumeLabel" to "恢复",
         ))
