@@ -130,6 +130,18 @@ object Week1FunnelTelemetry {
         }
     }
 
+    /**
+     * The wait clock for a ride restored after process death, rebuilt from the ride's own start
+     * time. A new ride starts the clock and stamps `startTime` together, so the wait before the
+     * restart still counts toward `ride_first_fix` / `ride_no_fix`. A wall clock set backwards
+     * counts as no time elapsed rather than a negative wait.
+     */
+    fun restoredWaitBaselineElapsedMs(
+        nowElapsedMs: Long,
+        nowWallMs: Long,
+        rideStartWallMs: Long,
+    ): Long = nowElapsedMs - (nowWallMs - rideStartWallMs).coerceAtLeast(0L)
+
     fun onboardingStepViewedProperties(step: String, stepIndex: Int): Map<String, Any> = mapOf(
         "step" to step,
         "step_index" to stepIndex,

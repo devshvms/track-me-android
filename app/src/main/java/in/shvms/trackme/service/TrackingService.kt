@@ -2230,7 +2230,11 @@ class TrackingService : Service() {
 
         val points = rideDao.getPointsForRideSync(ride.id)
         hasEmittedRideFixOutcome = points.isNotEmpty()
-        rideStartTapElapsedMs = SystemClock.elapsedRealtime()
+        rideStartTapElapsedMs = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.restoredWaitBaselineElapsedMs(
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            nowWallMs = System.currentTimeMillis(),
+            rideStartWallMs = ride.startTime,
+        )
         isCurrentRideFirstRide = !rideDao.hasCompletedRealRide()
         trackingManager.reset()
         updateState(TrackingState.TRACKING)

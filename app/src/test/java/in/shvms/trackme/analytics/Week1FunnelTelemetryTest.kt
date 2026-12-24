@@ -126,6 +126,32 @@ class Week1FunnelTelemetryTest {
     }
 
     @Test
+    fun `a restored ride keeps the wait from before the restart`() {
+        // Started 70 s ago by the wall clock; the service restarts with no fix yet.
+        val now = 5_000_000L
+        val baseline = Week1FunnelTelemetry.restoredWaitBaselineElapsedMs(
+            nowElapsedMs = now,
+            nowWallMs = 1_700_000_070_000L,
+            rideStartWallMs = 1_700_000_000_000L,
+        )
+        assertEquals(70_000L, now - baseline)
+        assertEquals(
+            Week1FunnelTelemetry.WaitBucket.GT_60S,
+            Week1FunnelTelemetry.WaitBucket.fromMillis(now - baseline),
+        )
+    }
+
+    @Test
+    fun `a wall clock set backwards restores with no elapsed wait`() {
+        val baseline = Week1FunnelTelemetry.restoredWaitBaselineElapsedMs(
+            nowElapsedMs = 5_000_000L,
+            nowWallMs = 1_700_000_000_000L,
+            rideStartWallMs = 1_700_000_030_000L,
+        )
+        assertEquals(5_000_000L, baseline)
+    }
+
+    @Test
     fun `onboarding step viewed fires once per step and only sends allowed keys`() {
         AnalyticsManager.trackOnboardingStepViewed("welcome", 0)
         AnalyticsManager.trackOnboardingStepViewed("welcome", 0)
