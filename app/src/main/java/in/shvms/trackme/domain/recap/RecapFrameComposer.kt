@@ -1,13 +1,17 @@
 package `in`.shvms.trackme.domain.recap
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
+import java.io.ByteArrayOutputStream
 import `in`.shvms.trackme.domain.model.RidePersona
 import kotlin.math.hypot
 import kotlin.math.max
@@ -16,9 +20,19 @@ import kotlin.math.min
 /**
  * A map snapshot taken at one camera keyframe, with every route that shows in it already projected
  * into the snapshot's pixels (x0, y0, x1, y1, …) by the map SDK's own projection, so a tilted
- * camera needs no maths here.
+ * camera needs no maths here. [image] may decode on each call: the composer keeps the few it needs.
  */
-class RecapKeyframe(val bitmap: Bitmap, val routes: Map<Int, FloatArray>)
+class RecapKeyframe(val width: Int, val height: Int, val routes: Map<Int, FloatArray>, val image: () -> Bitmap) {
+    companion object {
+        fun of(bitmap: Bitmap, routes: Map<Int, FloatArray>) = RecapKeyframe(bitmap.width, bitmap.height, routes) { bitmap }
+
+        /** A 1080×1920 snapshot is 8 MB decoded and ~0.4 MB as JPEG; a year has up to ~20 of them. */
+        fun compressed(bitmap: Bitmap, routes: Map<Int, FloatArray>, quality: Int = 90): RecapKeyframe {
+            val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+            return RecapKeyframe(bitmap.width, bitmap.height, routes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+        }
+    }
+}
 
 class RecapKeyframes(
     val wide: RecapKeyframe,
@@ -70,6 +84,11 @@ class RecapFrameComposer(
     private val matrix = Matrix()
     private val point = FloatArray(2)
     private val cumulative = HashMap<FloatArray, FloatArray>()
+    private val decoded = object : LinkedHashMap<RecapKeyframe, Bitmap>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RecapKeyframe, Bitmap>) = size > MAX_DECODED
+    }
+    private val scrimPaint = Paint()
+    private var scrimHeight = -1f
     private val totalKm = plan.trips.sumOf { trips[it.tripIndex].km } +
         plan.countedOnly.sumOf { trips.getOrNull(it)?.km ?: 0.0 }
 
@@ -105,7 +124,7 @@ class RecapFrameComposer(
             val kf = keyframes.overviews[overview.afterTripIndex] ?: keyframes.final
             val prev = keyframes.perTrip[overview.afterTripIndex]
             val p = ((t - overview.start) / (overview.end - overview.start)).toFloat()
-            if (prev != null && p < 0.3f) drawKeyframe(canvas, prev, zoom = 0.95f - 0.2f * p, alpha = 1f, w, h)
+            if (prev != null && p < 0.3f) drawKeyframe(canvas, prev, zoom = 1f, alpha = 1f, w, h)
             drawKeyframe(canvas, kf, zoom = 1.04f - 0.04f * p, alpha = min(1f, p / 0.3f), w, h)
             drawRoutes(canvas, kf, upToTrip = overview.afterTripIndex, w, h, zoom = 1.04f - 0.04f * p)
             return
@@ -117,8 +136,8 @@ class RecapFrameComposer(
             t < shot.drawStart -> {
                 val p = ((t - shot.flyStart) / (shot.drawStart - shot.flyStart)).toFloat()
                 val from = previousFrame(shotIndex)
-                drawKeyframe(canvas, from, zoom = 0.95f + 0.35f * p, alpha = 1f, w, h)
-                drawKeyframe(canvas, kf, zoom = 0.85f + 0.15f * p, alpha = p, w, h)
+                drawKeyframe(canvas, from, zoom = 1f + 0.35f * p, alpha = 1f, w, h)
+                drawKeyframe(canvas, kf, zoom = 1.15f - 0.15f * p, alpha = p, w, h)
             }
             t < shot.drawEnd -> {
                 val f = ((t - shot.drawStart) / (shot.drawEnd - shot.drawStart)).toFloat()
@@ -127,7 +146,7 @@ class RecapFrameComposer(
             }
             else -> {
                 val p = ((t - shot.drawEnd) / (shot.holdEnd - shot.drawEnd)).toFloat()
-                val zoom = 1f - 0.05f * p
+                val zoom = 1f + 0.05f * p
                 drawKeyframe(canvas, kf, zoom, alpha = 1f, w, h)
                 drawRoute(canvas, kf, shot.tripIndex, 1f, w, h, zoom, head = false)
                 routeEnd(kf, shot.tripIndex, w, h, zoom)?.let { (x, y) ->
@@ -140,8 +159,8 @@ class RecapFrameComposer(
 
     private fun drawOutro(canvas: Canvas, t: Double, w: Float, h: Float) {
         val p = ((t - plan.outroStart) / RecapTimeline.OUTRO_SECONDS).toFloat()
-        drawKeyframe(canvas, keyframes.final, zoom = 1f - 0.06f * p, alpha = 1f, w, h)
-        drawRoutes(canvas, keyframes.final, upToTrip = Int.MAX_VALUE, w, h, zoom = 1f - 0.06f * p)
+        drawKeyframe(canvas, keyframes.final, zoom = 1.06f - 0.06f * p, alpha = 1f, w, h)
+        drawRoutes(canvas, keyframes.final, upToTrip = Int.MAX_VALUE, w, h, zoom = 1.06f - 0.06f * p)
         val a = min(1f, p / 0.3f)
         fillPaint.color = Color.argb((170 * a).toInt(), 8, 14, 22)
         val card = RectF(w * 0.08f, h * 0.62f, w * 0.92f, h * 0.9f)
@@ -159,6 +178,12 @@ class RecapFrameComposer(
 
     private fun drawChrome(canvas: Canvas, t: Double, w: Float, h: Float) {
         val m = w * 0.05f
+        if (scrimHeight != h) {
+            scrimHeight = h
+            scrimPaint.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Color.argb(150, 0, 0, 0), Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(90, 0, 0, 0)),
+                floatArrayOf(0f, 0.16f, 0.93f, 1f), Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, w, h, scrimPaint)
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.typeface = Typeface.DEFAULT_BOLD
         textPaint.textSize = w * 0.03f
@@ -203,10 +228,10 @@ class RecapFrameComposer(
         return if (t >= plan.outroStart) totalKm else km
     }
 
-    private fun coverMatrix(bitmap: Bitmap, zoom: Float, w: Float, h: Float): Matrix {
-        val s = max(w / bitmap.width, h / bitmap.height) * zoom
+    private fun coverMatrix(kf: RecapKeyframe, zoom: Float, w: Float, h: Float): Matrix {
+        val s = max(w / kf.width, h / kf.height) * zoom
         matrix.reset()
-        matrix.postTranslate(-bitmap.width / 2f, -bitmap.height / 2f)
+        matrix.postTranslate(-kf.width / 2f, -kf.height / 2f)
         matrix.postScale(s, s)
         matrix.postTranslate(w / 2f, h / 2f)
         return matrix
@@ -215,7 +240,8 @@ class RecapFrameComposer(
     private fun drawKeyframe(canvas: Canvas, kf: RecapKeyframe, zoom: Float, alpha: Float, w: Float, h: Float) {
         if (alpha <= 0f) return
         bitmapPaint.alpha = (255 * alpha.coerceIn(0f, 1f)).toInt()
-        canvas.drawBitmap(kf.bitmap, coverMatrix(kf.bitmap, zoom, w, h), bitmapPaint)
+        val bitmap = decoded.getOrPut(kf) { kf.image() }
+        canvas.drawBitmap(bitmap, coverMatrix(kf, zoom, w, h), bitmapPaint)
     }
 
     private fun drawRoutes(canvas: Canvas, kf: RecapKeyframe, upToTrip: Int, w: Float, h: Float, zoom: Float) {
@@ -230,7 +256,7 @@ class RecapFrameComposer(
         if (pts.size < 4) return
         val cum = cumulative.getOrPut(pts) { cumulativeLengths(pts) }
         val target = cum.last() * fraction.coerceIn(0f, 1f)
-        val m = coverMatrix(kf.bitmap, zoom, w, h)
+        val m = coverMatrix(kf, zoom, w, h)
         path.rewind()
         var headX = 0f
         var headY = 0f
@@ -269,7 +295,7 @@ class RecapFrameComposer(
         val pts = kf.routes[trip] ?: return null
         if (pts.size < 2) return null
         point[0] = pts[pts.size - 2]; point[1] = pts[pts.size - 1]
-        coverMatrix(kf.bitmap, zoom, w, h).mapPoints(point)
+        coverMatrix(kf, zoom, w, h).mapPoints(point)
         return point[0] to point[1]
     }
 
@@ -296,6 +322,9 @@ class RecapFrameComposer(
     }
 
     companion object {
+        /** Any frame shows at most two keyframes (a cross-zoom), plus one about to come in. */
+        internal const val MAX_DECODED = 3
+
         internal fun cumulativeLengths(pts: FloatArray): FloatArray {
             val n = pts.size / 2
             val out = FloatArray(n)

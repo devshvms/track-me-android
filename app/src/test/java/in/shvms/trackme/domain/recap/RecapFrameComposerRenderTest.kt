@@ -1,0 +1,102 @@
+package `in`.shvms.trackme.domain.recap
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import `in`.shvms.trackme.domain.model.RidePersona
+import kotlin.math.ceil
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class RecapFrameComposerRenderTest {
+
+    private val kms = listOf(4.6, 141.0, 36.2, 54.0, 3.0, 324.0, 159.0)
+
+    private fun solid(color: Int) = Bitmap.createBitmap(54, 96, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+
+    private fun route() = floatArrayOf(10f, 80f, 20f, 60f, 40f, 30f, 44f, 12f)
+
+    private class Counting(val bitmap: Bitmap) { var decodes = 0 }
+
+    private fun keyframe(c: Counting, trips: List<Int>) =
+        RecapKeyframe(c.bitmap.width, c.bitmap.height, trips.associateWith { route() }) { c.decodes++; c.bitmap }
+
+    private fun composer(plan: RecapTimeline.Plan, frames: RecapKeyframes) = RecapFrameComposer(
+        plan,
+        kms.map { RecapTrip(it, RidePersona.CAR_DRIVE, "Somewhere", "Sat 5 Dec · Drive") },
+        frames,
+        RecapText("DECEMBER 2026", listOf("hook one", "hook two"), "km", listOf("7 trips"), "Google"),
+    )
+
+    private fun plan() = RecapTimeline.plan(kms.mapIndexed { i, km -> RecapTimeline.TripInput(km, kms.sortedDescending().indexOf(km)) })
+
+    @Test
+    fun `a full export decodes each keyframe only a few times, holding at most three`() {
+        val plan = plan()
+        val wide = Counting(solid(Color.GRAY))
+        val final = Counting(solid(Color.DKGRAY))
+        val perTrip = plan.trips.associate { it.tripIndex to Counting(solid(Color.rgb(it.tripIndex * 30, 90, 120))) }
+        val overviews = plan.overviews.associate { it.afterTripIndex to Counting(solid(Color.BLUE)) }
+        val c = composer(
+            plan,
+            RecapKeyframes(
+                keyframe(wide, kms.indices.toList()),
+                perTrip.mapValues { (i, k) -> keyframe(k, listOf(i)) },
+                overviews.mapValues { (i, k) -> keyframe(k, (0..i).toList()) },
+                keyframe(final, kms.indices.toList()),
+            ),
+        )
+        val out = Bitmap.createBitmap(108, 192, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val frames = ceil(plan.durationSeconds * 30).toInt()
+        for (f in 0 until frames) c.draw(canvas, f / 30.0)
+
+        val all = listOf(wide, final) + perTrip.values + overviews.values
+        assertTrue("every keyframe is shown", all.all { it.decodes >= 1 })
+        // Frames run in time order and each keyframe is used over one stretch, so a keyframe
+        // comes back at most once more (the fly-in reuses the shot before it).
+        assertTrue("decodes per keyframe: ${all.map { it.decodes }}", all.all { it.decodes <= 3 })
+        assertEquals(3, RecapFrameComposer.MAX_DECODED)
+    }
+
+    @Test
+    fun `compressed keyframes keep their size and decode to the same picture`() {
+        val src = solid(Color.rgb(40, 160, 220))
+        val kf = RecapKeyframe.compressed(src, mapOf(0 to route()))
+        val decoded = kf.image()
+        assertEquals(54, kf.width)
+        assertEquals(96, kf.height)
+        assertEquals(54, decoded.width)
+        val px = decoded.getPixel(27, 48)
+        assertTrue("JPEG colour stays close: ${Integer.toHexString(px)}",
+            Math.abs(Color.red(px) - 40) < 8 && Math.abs(Color.green(px) - 160) < 8 && Math.abs(Color.blue(px) - 220) < 8)
+    }
+
+    @Test
+    fun `the map always covers the frame, so no black edges show`() {
+        val plan = plan()
+        val k = Counting(solid(Color.WHITE))
+        val kf = keyframe(k, kms.indices.toList())
+        val c = composer(plan, RecapKeyframes(kf, plan.trips.associate { it.tripIndex to kf }, plan.overviews.associate { it.afterTripIndex to kf }, kf))
+        val out = Bitmap.createBitmap(108, 192, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val frames = ceil(plan.durationSeconds * 30).toInt()
+        for (f in 0 until frames step 7) {
+            c.draw(canvas, f / 30.0)
+            // Mid-left and mid-right edge pixels sit outside the HUD, routes and pills.
+            for (x in intArrayOf(0, 107)) {
+                val px = out.getPixel(x, 120)
+                assertTrue("frame $f x=$x is ${Integer.toHexString(px)}", Color.red(px) > 200 && Color.green(px) > 200)
+            }
+        }
+    }
+}
