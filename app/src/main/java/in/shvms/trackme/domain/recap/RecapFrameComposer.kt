@@ -21,8 +21,16 @@ import kotlin.math.min
  * A map snapshot taken at one camera keyframe, with every route that shows in it already projected
  * into the snapshot's pixels (x0, y0, x1, y1, …) by the map SDK's own projection, so a tilted
  * camera needs no maths here. [image] may decode on each call: the composer keeps the few it needs.
+ *
+ * Routes and image may also arrive late (both providers may block until the snapshot exists), so
+ * the export can start while later snapshots are still being taken. Width and height are known
+ * up front: they are the snapshot map's size.
  */
-class RecapKeyframe(val width: Int, val height: Int, val routes: Map<Int, FloatArray>, val image: () -> Bitmap) {
+class RecapKeyframe(val width: Int, val height: Int, routes: () -> Map<Int, FloatArray>, val image: () -> Bitmap) {
+    constructor(width: Int, height: Int, routes: Map<Int, FloatArray>, image: () -> Bitmap) : this(width, height, { routes }, image)
+
+    val routes: Map<Int, FloatArray> by lazy(routes)
+
     companion object {
         fun of(bitmap: Bitmap, routes: Map<Int, FloatArray>) = RecapKeyframe(bitmap.width, bitmap.height, routes) { bitmap }
 

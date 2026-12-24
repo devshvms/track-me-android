@@ -69,6 +69,26 @@ class RecapFrameComposerRenderTest {
     }
 
     @Test
+    fun `late keyframes are not touched until the export reaches them`() {
+        val plan = plan()
+        var lastRoutesAsked = -1
+        var lastImageAsked = -1
+        val ready = Counting(solid(Color.GRAY))
+        val perTrip = plan.trips.associate { s ->
+            s.tripIndex to RecapKeyframe(54, 96, { lastRoutesAsked = maxOf(lastRoutesAsked, s.tripIndex); mapOf(s.tripIndex to route()) }) {
+                lastImageAsked = maxOf(lastImageAsked, s.tripIndex); ready.bitmap
+            }
+        }
+        val c = composer(plan, RecapKeyframes(keyframe(ready, emptyList()), perTrip, emptyMap(), keyframe(ready, emptyList())))
+        assertEquals("building the composer asks for nothing", -1, lastRoutesAsked)
+        val canvas = Canvas(Bitmap.createBitmap(108, 192, Bitmap.Config.ARGB_8888))
+        val third = plan.trips[2]
+        for (f in 0 until (third.drawStart * 30).toInt()) c.draw(canvas, f / 30.0)
+        assertTrue("trips after the third are not needed yet: routes=$lastRoutesAsked image=$lastImageAsked",
+            lastRoutesAsked <= third.tripIndex && lastImageAsked <= third.tripIndex)
+    }
+
+    @Test
     fun `compressed keyframes keep their size and decode to the same picture`() {
         val src = solid(Color.rgb(40, 160, 220))
         val kf = RecapKeyframe.compressed(src, mapOf(0 to route()))
