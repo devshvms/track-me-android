@@ -65,6 +65,7 @@ import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -386,6 +387,19 @@ internal object RecapVideoPipeline {
         mapView.onResume()
 
         try {
+            val laidOut = withTimeoutOrNull(2_000L) {
+                while (mapView.width <= 0 || mapView.height <= 0) {
+                    delay(16L)
+                }
+                true
+            } ?: false
+            if (!laidOut) {
+                mapView.measure(
+                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+                )
+                mapView.layout(0, 0, w, h)
+            }
             val map = withTimeoutOrNull(8_000L) {
                 suspendCancellableCoroutine<GoogleMap> { cont ->
                     mapView.getMapAsync { gm -> if (cont.isActive) cont.resume(gm) }
@@ -419,7 +433,14 @@ internal object RecapVideoPipeline {
                         )
                     )
                 } else {
-                    map.moveCamera(CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), (w * 0.12f).toInt()))
+                    map.moveCamera(
+                        CameraUpdateFactory.newLatLngBounds(
+                            boundsBuilder.build(),
+                            w,
+                            h,
+                            (w * 0.12f).toInt(),
+                        )
+                    )
                     map.moveCamera(
                         CameraUpdateFactory.newCameraPosition(
                             CameraPosition.Builder(map.cameraPosition).tilt(45f).bearing(0f).build()
@@ -456,15 +477,15 @@ internal object RecapVideoPipeline {
 
             val allIndices = items.indices.toList()
             val fallback = buildFallbackKeyframes(items, plan, w, h, cacheKey = cacheKey)
-            val wide = captureShot(allIndices) ?: fallback.wide
+            val wide = runCatching { captureShot(allIndices) }.getOrNull() ?: fallback.wide
             val perTrip = plan.trips.associate { s ->
-                s.tripIndex to (captureShot(listOf(s.tripIndex)) ?: fallback.perTrip.getValue(s.tripIndex))
+                s.tripIndex to (runCatching { captureShot(listOf(s.tripIndex)) }.getOrNull() ?: fallback.perTrip.getValue(s.tripIndex))
             }
             val overviews = plan.overviews.associate { o ->
                 val upTo = (0..minOf(o.afterTripIndex + 1, items.lastIndex)).toList()
-                o.afterTripIndex to (captureShot(upTo) ?: fallback.overviews.getValue(o.afterTripIndex))
+                o.afterTripIndex to (runCatching { captureShot(upTo) }.getOrNull() ?: fallback.overviews.getValue(o.afterTripIndex))
             }
-            val final = captureShot(allIndices) ?: wide
+            val final = runCatching { captureShot(allIndices) }.getOrNull() ?: wide
             RecapKeyframes(wide, perTrip, overviews, final, cacheKey)
         } finally {
             runCatching { mapView.onPause() }
