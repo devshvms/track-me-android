@@ -243,6 +243,9 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsState()
     val dashboardRoute by viewModel.dashboardRoute.collectAsState()
     val groupSession by app.groupSessionManager.state.collectAsState()
+    val featureFlags by app.featureFlagsManager.flags.collectAsState()
+    val rxLiveRide = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE] == true
+    val liveRideState by app.liveRideManager.state.collectAsState()
     val isOffline = rememberIsOffline()
     var explicitGroupMap by rememberSaveable { mutableStateOf(false) }
     val presentationMode = HomePresentationModePolicy.resolve(
@@ -440,6 +443,41 @@ fun HomeScreen(
             putExtra(Intent.EXTRA_TEXT, message)
         }
         context.startActivity(Intent.createChooser(sendIntent, strings.liveShareButton))
+    }
+
+    fun copyLiveRideLink(
+        showToast: Boolean = true,
+        state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
+    ) {
+        val shareLink = state.shareLink ?: return
+        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = android.content.ClipData.newPlainText("Live Ride Link", shareLink)
+        clipboard.setPrimaryClip(clip)
+        AnalyticsManager.trackLiveRideLinkShared(
+            target = `in`.shvms.trackme.domain.live.LiveRideLinkShareTarget.COPY,
+            ridersCount = state.ridersCount,
+            watchersCount = state.watchersCount,
+        )
+        if (showToast) messenger.show(strings.linkCopied)
+    }
+
+    fun shareLiveRideLink(
+        state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
+    ) {
+        val shareLink = state.shareLink ?: return
+        val noun = `in`.shvms.trackme.domain.live.LiveRideCopy.liveNoun(state.activity, strings)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, strings.liveRideTitle)
+            val message = String.format(Locale.getDefault(), strings.liveRideShareMessage, noun, shareLink)
+            putExtra(Intent.EXTRA_TEXT, message)
+        }
+        AnalyticsManager.trackLiveRideLinkShared(
+            target = `in`.shvms.trackme.domain.live.LiveRideLinkShareTarget.SYSTEM_SHEET,
+            ridersCount = state.ridersCount,
+            watchersCount = state.watchersCount,
+        )
+        context.startActivity(Intent.createChooser(sendIntent, strings.liveRideTitle))
     }
 
     // §8's "clear notice", on Home as well as in the Community tab.
@@ -1192,6 +1230,7 @@ fun HomeScreen(
             val method = when (req.source) {
                 QuickStartRequest.Source.SHORTCUT -> ActivityStartMethod.SHORTCUT
                 QuickStartRequest.Source.TILE -> ActivityStartMethod.TILE
+                QuickStartRequest.Source.LIVE_INVITE -> ActivityStartMethod.LIVE_INVITE
             }
             beginDashboardStart(req.persona, method)
         }
@@ -1332,7 +1371,121 @@ fun HomeScreen(
     var isCreatingWatcherInvite by remember { mutableStateOf(false) }
 
     if (showHomeSharing) {
-        LiveShareSetupSheet(
+        if (rxLiveRide) {
+            val activePersona = if (uiState.trackingState == TrackingState.IDLE) {
+                uiState.selectedDashboardPersona
+            } else {
+                uiState.selectedPersona
+            }
+            val liveRideActivity = `in`.shvms.trackme.domain.live.LiveRideActivity.fromPersona(activePersona)
+            `in`.shvms.trackme.ui.live.LiveRideShareSheet(
+                liveRideState = liveRideState,
+                activity = liveRideActivity,
+                isAuthenticated = uiState.isAuthenticated,
+                isRecordingActive = uiState.trackingState != TrackingState.IDLE,
+                trustedWatchers = uiState.trustedWatchers,
+                onDismiss = { showHomeSharing = false },
+                onStartLiveRide = { durationMinutes, notifyWatchersOnEnd ->
+                    if (!uiState.isAuthenticated) {
+                        messenger.show(strings.liveShareAuthRequired, duration = SnackbarDuration.Long)
+                    } else if (!hasLocationPermission) {
+                        pendingStartPersona = activePersona
+                        if (hasCoarseLocationPermission()) {
+                            showPreciseLocationDialog = true
+                        }
+                    } else {
+                        if (uiState.trackingState == TrackingState.IDLE) {
+                            beginDashboardStart(activePersona, ActivityStartMethod.PRIMARY)
+                        }
+                        val autoWatchers = uiState.trustedWatchers.filter { it.autoNotify }.take(5)
+                        val source = if (uiState.trackingState == TrackingState.IDLE) {
+                            `in`.shvms.trackme.domain.live.LiveRideStartSource.START_SHEET
+                        } else {
+                            `in`.shvms.trackme.domain.live.LiveRideStartSource.RIDE_SCREEN
+                        }
+                        val currentUser = app.authManager.currentUser.value
+                        coroutineScope.launch {
+                            val result = app.liveRideManager.startAsHost(
+                                activity = liveRideActivity,
+                                durationMinutes = durationMinutes,
+                                source = source,
+                                username = currentUser?.displayName,
+                                photoUrl = currentUser?.photoUrl?.toString(),
+                                watcherUids = autoWatchers.map { it.uid },
+                                sharedWatcherNames = autoWatchers.map { it.displayName },
+                                notifyWatchersOnEnd = notifyWatchersOnEnd,
+                                isLiveSharePrimary = false,
+                            )
+                            result.onSuccess { started ->
+                                copyLiveRideLink(showToast = false, state = started)
+                                if (autoWatchers.isEmpty()) {
+                                    shareLiveRideLink(state = started)
+                                }
+                                if (started.groupId == null) {
+                                    messenger.show(strings.liveRideWatchOnlyNotice, duration = SnackbarDuration.Long)
+                                }
+                            }.onFailure { err ->
+                                messenger.show(
+                                    `in`.shvms.trackme.data.remote.formatLiveRideErrorMessage(
+                                        error = err,
+                                        fallback = strings.liveRideStartFailed,
+                                        strings = strings,
+                                    ),
+                                    duration = SnackbarDuration.Long,
+                                )
+                            }
+                        }
+                    }
+                },
+                onStartRideWithoutLive = if (uiState.trackingState == TrackingState.IDLE) {
+                    { beginDashboardStart(activePersona, ActivityStartMethod.PRIMARY) }
+                } else null,
+                onStopOrLeave = {
+                    coroutineScope.launch {
+                        app.liveRideManager.stopOrLeave(
+                            reason = `in`.shvms.trackme.domain.live.LiveRideLeaveReason.RIDER_STOPPED,
+                        )
+                    }
+                },
+                onShareLink = { shareLiveRideLink() },
+                onCopyLink = { copyLiveRideLink() },
+                onInviteWatcher = {
+                    if (!uiState.isAuthenticated) {
+                        messenger.show(strings.liveShareAuthRequired, duration = SnackbarDuration.Long)
+                    } else if (!isCreatingWatcherInvite) {
+                        isCreatingWatcherInvite = true
+                        coroutineScope.launch {
+                            try {
+                                val result = viewModel.createWatcherInviteLink()
+                                val inviteUrl = result.getOrNull()
+                                if (inviteUrl != null) {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, strings.trustedWatchersTitle)
+                                        val message = String.format(Locale.getDefault(), strings.trustedWatcherInviteShareMessage, inviteUrl)
+                                        putExtra(Intent.EXTRA_TEXT, message)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, strings.trustedWatchersAddCta))
+                                } else {
+                                    val err = result.exceptionOrNull()
+                                    val msg = if (`in`.shvms.trackme.data.remote.LiveShareManager.isAuthenticationError(err)) {
+                                        strings.liveShareAuthRequired
+                                    } else {
+                                        err?.message?.takeIf { it.isNotBlank() } ?: strings.unknown
+                                    }
+                                    messenger.show(msg, duration = SnackbarDuration.Long)
+                                }
+                            } finally {
+                                isCreatingWatcherInvite = false
+                            }
+                        }
+                    }
+                },
+                onToggleWatcherAutoNotify = viewModel::toggleWatcherAutoNotify,
+                onRemoveWatcher = viewModel::removeTrustedWatcher,
+            )
+        } else {
+            LiveShareSetupSheet(
             liveShareState = uiState.liveShareState,
             isAuthenticated = uiState.isAuthenticated,
             groupActive = groupSession.isActive,
@@ -1381,9 +1534,10 @@ fun HomeScreen(
                     }
                 }
             },
-            onToggleWatcherAutoNotify = viewModel::toggleWatcherAutoNotify,
-            onRemoveWatcher = viewModel::removeTrustedWatcher,
-        )
+                onToggleWatcherAutoNotify = viewModel::toggleWatcherAutoNotify,
+                onRemoveWatcher = viewModel::removeTrustedWatcher,
+            )
+        }
     }
 
     Scaffold(
@@ -1750,7 +1904,7 @@ fun HomeScreen(
                 GroupPresenceHost(
                     pill = presencePill,
                     strings = strings,
-                    onOpenCommunity = onOpenCommunity,
+                    onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
                     onClearStatus = { app.groupSessionManager.clearStatus() },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -1847,17 +2001,19 @@ fun HomeScreen(
                 // moment a group went live the other two controls jumped down under the user's
                 // thumb. Placed last, its appearance moves nothing. It renders only while a group
                 // is active — GroupMapButton returns early otherwise.
-                GroupMapButton(
-                    session = groupSession,
-                    // The badge counts EVERYONE in the group, you included. It was showing
-                    // others-only, so a group of two read "1" — which looks like a bug rather than
-                    // a definition. The accessibility sentence still says "visible to N people",
-                    // where N deliberately excludes you, because audience and headcount are
-                    // genuinely different numbers.
-                    memberCount = groupSession.roster.size.coerceAtLeast(0),
-                    audienceCount = (groupSession.roster.size - 1).coerceAtLeast(0),
-                    onClick = onOpenCommunity,
-                )
+                if (!rxLiveRide) {
+                    GroupMapButton(
+                        session = groupSession,
+                        // The badge counts EVERYONE in the group, you included. It was showing
+                        // others-only, so a group of two read "1" — which looks like a bug rather than
+                        // a definition. The accessibility sentence still says "visible to N people",
+                        // where N deliberately excludes you, because audience and headcount are
+                        // genuinely different numbers.
+                        memberCount = groupSession.roster.size.coerceAtLeast(0),
+                        audienceCount = (groupSession.roster.size - 1).coerceAtLeast(0),
+                        onClick = onOpenCommunity,
+                    )
+                }
 
                 // No compass control here.
                 //
@@ -2043,6 +2199,9 @@ fun HomeScreen(
                             showBackToBroadcastPill = uiState.liveShareState.isLiveSharePrimary &&
                                 uiState.liveShareState.status == LiveShareStatus.ACTIVE,
                             onBackToBroadcastHud = { showFullRideHudForPrimaryShare = false },
+                            liveRideEnabled = rxLiveRide,
+                            liveRideState = liveRideState,
+                            onOpenLiveRideSheet = { showHomeSharing = true },
                         )
                     }
                 }
@@ -2119,20 +2278,26 @@ fun HomeScreen(
                     onDismissPermissionNotice = app::dismissLocationPermissionRevokedNoticeForSession,
                     scrollToTopRequest = scrollToTopRequest,
                     onOpenLiveSharing = {
-                        when (
-                            resolveHomeLiveSharingTapAction(
-                                liveSharingActive = uiState.liveShareState.status == LiveShareStatus.ACTIVE,
-                                groupActive = groupSession.isActive,
-                                isAuthenticated = uiState.isAuthenticated,
-                            )
-                        ) {
-                            HomeLiveSharingTapAction.SHOW_GROUP_ACTIVE_BLOCKED ->
-                                messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
-                            HomeLiveSharingTapAction.OPEN_SETUP_SHEET ->
-                                showHomeSharing = true
+                        if (rxLiveRide) {
+                            showHomeSharing = true
+                        } else {
+                            when (
+                                resolveHomeLiveSharingTapAction(
+                                    liveSharingActive = uiState.liveShareState.status == LiveShareStatus.ACTIVE,
+                                    groupActive = groupSession.isActive,
+                                    isAuthenticated = uiState.isAuthenticated,
+                                )
+                            ) {
+                                HomeLiveSharingTapAction.SHOW_GROUP_ACTIVE_BLOCKED ->
+                                    messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
+                                HomeLiveSharingTapAction.OPEN_SETUP_SHEET ->
+                                    showHomeSharing = true
+                            }
                         }
                     },
                     liveSharingActive = uiState.liveShareState.status == LiveShareStatus.ACTIVE,
+                    rxLiveRide = rxLiveRide,
+                    liveRideState = liveRideState,
                     watcherInboxInvite = uiState.watcherInboxInvite,
                     onWatchLiveInvite = { invite ->
                         AnalyticsManager.trackWatcherPushOpened()
@@ -2307,6 +2472,20 @@ fun HomeScreen(
                                     modeStripExpanded = false
                                 },
                             )
+                            if (rxLiveRide) {
+                                Spacer(Modifier.height(6.dp))
+                                AssistChip(
+                                    onClick = { showHomeSharing = true },
+                                    label = { Text(strings.liveRideShareLiveSwitch) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = androidx.compose.material.icons.Icons.Default.Sensors,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
