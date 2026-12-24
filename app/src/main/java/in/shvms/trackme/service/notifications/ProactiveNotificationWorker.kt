@@ -19,12 +19,18 @@ import `in`.shvms.trackme.R
 import `in`.shvms.trackme.TrackMeApp
 import `in`.shvms.trackme.data.local.ProactiveLedger
 import `in`.shvms.trackme.analytics.AnalyticsManager
+import `in`.shvms.trackme.data.remote.FeatureFlag
 import `in`.shvms.trackme.domain.UnitFormatter
 import `in`.shvms.trackme.domain.notifications.NotificationBudget
 import `in`.shvms.trackme.domain.notifications.WeeklyRecapNotice
+import `in`.shvms.trackme.domain.recap.RecapPeriod
+import `in`.shvms.trackme.domain.recap.RecapReminderSchedule
+import `in`.shvms.trackme.domain.recap.RecapWindow
+import `in`.shvms.trackme.domain.recap.RecapWindowSelector
 import `in`.shvms.trackme.ui.localization.getAppStrings
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
 
 /**
  * SCOPE_1.8.7 §6.1.2 scenario 8 — the weekly recap, delivered to people who do not open the app.
@@ -73,7 +79,7 @@ class ProactiveNotificationWorker(
      * only reason two sources can share one weekly allowance without one of them silently winning
      * every time.
      */
-    private fun deliverProactive(app: TrackMeApp) {
+    private suspend fun deliverProactive(app: TrackMeApp) {
         val ledger = ProactiveLedger(applicationContext)
         val now = System.currentTimeMillis()
         val recap = app.rideStatsStore.pendingWeeklyRecap()
@@ -146,7 +152,82 @@ class ProactiveNotificationWorker(
                 recap?.let { deliverWeeklyRecap(app, ledger, now, it) }
             NotificationBudget.ProactiveKind.FIRST_TRIP_NUDGE ->
                 deliverFirstTripNudge(app, ledger, now)
-            null -> Unit
+            null -> {
+                maybeDeliverRecapVideoReminder(app, ledger, now)
+            }
+        }
+    }
+
+    private suspend fun maybeDeliverRecapVideoReminder(
+        app: TrackMeApp,
+        ledger: ProactiveLedger,
+        now: Long,
+    ) {
+        if (!app.featureFlagsManager.isEnabled(FeatureFlag.RX_RECAP)) return
+        if (!app.recapPreferencesStore.remindersEnabled.value) return
+        if (!NotificationBudget.allows(NotificationBudget.Klass.PROACTIVE, now, ledger.lastProactiveSentAtMillis)) return
+
+        val summaries = app.database.rideDao().getAllCompletedRideSummaries().first()
+            .filter { !it.isSample && !it.pendingDelete && (it.endTime ?: 0L) > 0L && (it.distance ?: 0.0) > 0.0 }
+        if (summaries.isEmpty()) return
+
+        var dueStats: Pair<Int, Double>? = null
+        val due = RecapReminderSchedule.duePeriod(
+            nowMillis = now,
+            remindersEnabled = true,
+            lastNotifiedKey = { period -> app.recapPreferencesStore.lastNotifiedKey(period) },
+            isPeriodEligible = { window ->
+                val matching = summaries.filter { it.startTime in window.startMillis..window.endMillis }
+                val totalKm = matching.sumOf { (it.distance ?: 0.0) / 1000.0 }
+                val ok = RecapWindowSelector.isEligible(matching.size, totalKm)
+                if (ok) dueStats = matching.size to totalKm
+                ok
+            },
+        ) ?: return
+        val (tripCount, totalKm) = dueStats ?: return
+
+        val strings = getAppStrings(app.preferencesManager.appLanguage.value)
+        val imperial = app.preferencesManager.unitSystem.value == "imperial"
+        val periodLabel = when (due.period) {
+            RecapPeriod.WEEK -> strings.recapPeriodWeek
+            RecapPeriod.MONTH -> strings.recapPeriodMonth
+            RecapPeriod.YEAR -> String.format(Locale.getDefault(), strings.recapPeriodYear, due.year)
+        }
+        val title = String.format(Locale.getDefault(), strings.recapNotifTitle, periodLabel)
+        val body = String.format(
+            Locale.getDefault(),
+            strings.recapNotifBody,
+            tripCount,
+            UnitFormatter.rideDistance(totalKm * 1000.0, imperial),
+        )
+        NotificationChannels.ensure(applicationContext, strings)
+        val openIntent = Intent(applicationContext, MainActivity::class.java)
+            .setAction(MainActivity.ACTION_OPEN_RECAP_VIDEO)
+            .putExtra(MainActivity.EXTRA_RECAP_PERIOD, due.period.key)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = PendingIntent.getActivity(
+            applicationContext,
+            RECAP_VIDEO_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(applicationContext, NotificationChannels.PROGRESS)
+            .setSmallIcon(R.drawable.ic_trackme_logo_transparent)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
+        runCatching {
+            applicationContext.getSystemService(NotificationManager::class.java)
+                ?.notify(RECAP_VIDEO_NOTIFICATION_ID, notification)
+        }.onSuccess {
+            ledger.recordProactiveSent(now)
+            app.recapPreferencesStore.recordNotified(due.period, due.periodKey)
+            AnalyticsManager.trackRecapVideoReady(due.period.key)
         }
     }
 
@@ -335,6 +416,7 @@ class ProactiveNotificationWorker(
         private const val RETURN_NOTIFICATION_ID = 4304
         private const val RETURN_SETTINGS_REQUEST_CODE = 4305
         private const val FIRST_TRIP_NUDGE_NOTIFICATION_ID = 4309
+        private const val RECAP_VIDEO_NOTIFICATION_ID = 4310
         const val WORK_NAME = "TrackMeProactiveNotifications"
 
         /**

@@ -159,6 +159,10 @@ fun MainNavigation() {
     LaunchedEffect(pendingInvite) {
         if (pendingInvite != null) navigateToTab("community")
     }
+    val pendingRecapPeriod by app.pendingRecapPeriod.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingRecapPeriod) {
+        if (pendingRecapPeriod != null) navigateToTab("history")
+    }
 
     val activeViewingLiveSessionId by app.activeViewingLiveSessionId.collectAsStateWithLifecycle()
     val pendingWatcherInvite by app.pendingWatcherInvite.collectAsStateWithLifecycle()

@@ -178,6 +178,23 @@ class TrackMeApp : Application() {
     lateinit var featureFlagsManager: `in`.shvms.trackme.data.remote.FeatureFlagsManager
         private set
 
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap v1 preferences (dedicated prefs file, never touches trackme_prefs). */
+    lateinit var recapPreferencesStore: `in`.shvms.trackme.data.local.RecapPreferencesStore
+        private set
+
+    private val _pendingRecapPeriod = MutableStateFlow<`in`.shvms.trackme.domain.recap.RecapPeriod?>(null)
+    val pendingRecapPeriod = _pendingRecapPeriod.asStateFlow()
+
+    fun requestOpenRecapVideo(period: `in`.shvms.trackme.domain.recap.RecapPeriod) {
+        _pendingRecapPeriod.value = period
+    }
+
+    fun consumePendingRecapPeriod(): `in`.shvms.trackme.domain.recap.RecapPeriod? {
+        val value = _pendingRecapPeriod.value
+        _pendingRecapPeriod.value = null
+        return value
+    }
+
     /** TASK-422 Slice 2b: keeps stored Run/Walk awards in step with the history ("Wait" gate). */
     internal lateinit var achievementSync: `in`.shvms.trackme.domain.achievements.AchievementSync
         private set
@@ -275,6 +292,7 @@ class TrackMeApp : Application() {
         preferencesManager.migrateHandsFreePrefsIfNeeded()
         featureFlagsManager = `in`.shvms.trackme.data.remote.FeatureFlagsManager(this)
         featureFlagsManager.startRemoteSync()
+        recapPreferencesStore = `in`.shvms.trackme.data.local.RecapPreferencesStore(this)
         ageSignalManager = `in`.shvms.trackme.data.AgeSignalManager(this)
         rideStatsStore = `in`.shvms.trackme.data.local.RideStatsStore(this)
         pendingRevealStore = `in`.shvms.trackme.data.local.PendingRevealStore(this)

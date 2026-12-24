@@ -1002,6 +1002,59 @@ object AnalyticsManager {
         )
     }
 
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap video ready for a period (enums only; no places/km/coords). */
+    fun trackRecapVideoReady(period: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "recap_ready",
+            properties = mapOf("period" to period)
+        )
+    }
+
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap video preview opened (source: history|world_hub|notification). */
+    fun trackRecapVideoOpened(period: String, source: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "recap_opened",
+            properties = mapOf(
+                "period" to period,
+                "source" to source
+            )
+        )
+    }
+
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap video export finished (result: success|cancelled|failed). */
+    fun trackRecapVideoExported(period: String, durationSeconds: Double, result: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "recap_exported",
+            properties = mapOf(
+                "period" to period,
+                "duration_bucket" to recapDurationBucket(durationSeconds),
+                "result" to result
+            )
+        )
+    }
+
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap video saved or shared (target: instagram|whatsapp|other|saved). */
+    fun trackRecapVideoShared(period: String, target: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "recap_shared",
+            properties = mapOf(
+                "period" to period,
+                "target" to target
+            )
+        )
+    }
+
+    private fun recapDurationBucket(durationSeconds: Double): String = when {
+        durationSeconds < 15.0 -> "lt15"
+        durationSeconds < 30.0 -> "15_30"
+        durationSeconds < 45.0 -> "30_45"
+        else -> "45_50"
+    }
+
     /** B3 — active-week streak advanced. `froze` reserved for the freeze/tolerance path. */
     fun trackWeeklyStreakUpdated(streakWeeks: Int, froze: Boolean) {
         if (!_isTelemetryEnabled.value) return

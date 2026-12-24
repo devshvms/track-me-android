@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -55,6 +56,17 @@ data class RecapTrip(
     val persona: RidePersona,
     val destination: String,
     val hudLine: String,
+    val gapSegments: Set<Int> = emptySet(),
+    val isRouteCard: Boolean = false,
+    val cardShape: FloatArray? = null,
+    val cardGapSegments: Set<Int> = emptySet(),
+    val countryFlag: String = "",
+    val countryName: String = "",
+)
+
+data class RecapComposerOptions(
+    val showPlaceNames: Boolean = true,
+    val showCountryLabel: Boolean = true,
 )
 
 data class RecapText(
@@ -77,6 +89,7 @@ class RecapFrameComposer(
     private val trips: List<RecapTrip>,
     private val keyframes: RecapKeyframes,
     private val text: RecapText,
+    private val options: RecapComposerOptions = RecapComposerOptions(),
 ) {
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -86,7 +99,16 @@ class RecapFrameComposer(
     private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
+    private val gapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+    }
+    private var lastDashWidth = -1f
+    private val gapPath = Path()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        color = Color.rgb(20, 27, 36)
+    }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val path = Path()
     private val matrix = Matrix()
@@ -150,16 +172,28 @@ class RecapFrameComposer(
             t < shot.drawEnd -> {
                 val f = ((t - shot.drawStart) / (shot.drawEnd - shot.drawStart)).toFloat()
                 drawKeyframe(canvas, kf, zoom = 1f, alpha = 1f, w, h)
-                drawRoute(canvas, kf, shot.tripIndex, f, w, h, 1f, head = true)
+                val trip = trips[shot.tripIndex]
+                if (trip.isRouteCard && trip.cardShape != null) {
+                    drawRouteCard(canvas, trip, f, w, h)
+                } else {
+                    drawRoute(canvas, kf, shot.tripIndex, f, w, h, 1f, head = true)
+                }
             }
             else -> {
                 val p = ((t - shot.drawEnd) / (shot.holdEnd - shot.drawEnd)).toFloat()
                 val zoom = 1f + 0.05f * p
                 drawKeyframe(canvas, kf, zoom, alpha = 1f, w, h)
-                drawRoute(canvas, kf, shot.tripIndex, 1f, w, h, zoom, head = false)
-                routeEnd(kf, shot.tripIndex, w, h, zoom)?.let { (x, y) ->
-                    textPaint.textSize = w * 0.034f
-                    drawBubble(canvas, trips[shot.tripIndex].destination, x, y - w * 0.07f, false)
+                val trip = trips[shot.tripIndex]
+                if (trip.isRouteCard && trip.cardShape != null) {
+                    drawRouteCard(canvas, trip, 1f, w, h)
+                } else {
+                    drawRoute(canvas, kf, shot.tripIndex, 1f, w, h, zoom, head = false)
+                }
+                if (options.showPlaceNames && trip.destination.isNotBlank()) {
+                    routeEnd(kf, shot.tripIndex, w, h, zoom)?.let { (x, y) ->
+                        textPaint.textSize = w * 0.034f
+                        drawBubble(canvas, trip.destination, x, y - w * 0.07f, false)
+                    }
                 }
             }
         }
@@ -207,6 +241,20 @@ class RecapFrameComposer(
         textPaint.textSize = w * 0.03f
         textPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText(text.watermark, w - m, m + w * 0.03f, textPaint)
+        if (options.showCountryLabel && t >= RecapTimeline.INTRO_SECONDS * 0.85 && t < plan.outroStart) {
+            currentTrip(t)?.let { idx ->
+                val trip = trips[idx]
+                val label = listOf(trip.countryFlag, trip.countryName).filter { it.isNotBlank() }.joinToString(" ")
+                if (label.isNotBlank()) {
+                    textPaint.typeface = Typeface.DEFAULT_BOLD
+                    textPaint.textSize = w * 0.044f
+                    textPaint.textAlign = Paint.Align.CENTER
+                    textPaint.setShadowLayer(w * 0.01f, 0f, 2f, Color.argb(180, 0, 0, 0))
+                    canvas.drawText(label, w / 2f, h * 0.80f, textPaint)
+                    textPaint.clearShadowLayer()
+                }
+            }
+        }
         textPaint.typeface = Typeface.DEFAULT
         textPaint.textSize = w * 0.022f
         textPaint.textAlign = Paint.Align.LEFT
@@ -265,9 +313,13 @@ class RecapFrameComposer(
         val cum = cumulative.getOrPut(pts) { cumulativeLengths(pts) }
         val target = cum.last() * fraction.coerceIn(0f, 1f)
         val m = coverMatrix(kf, zoom, w, h)
+        val gaps = trips[trip].gapSegments
         path.rewind()
+        gapPath.rewind()
         var headX = 0f
         var headY = 0f
+        var prevX = 0f
+        var prevY = 0f
         for (i in 0 until pts.size / 2) {
             var x = pts[2 * i]
             var y = pts[2 * i + 1]
@@ -279,23 +331,123 @@ class RecapFrameComposer(
             }
             point[0] = x; point[1] = y
             m.mapPoints(point)
-            if (i == 0) path.moveTo(point[0], point[1]) else path.lineTo(point[0], point[1])
+            if (i == 0) {
+                path.moveTo(point[0], point[1])
+            } else if ((i - 1) in gaps) {
+                gapPath.moveTo(prevX, prevY)
+                gapPath.lineTo(point[0], point[1])
+                path.moveTo(point[0], point[1])
+            } else {
+                path.lineTo(point[0], point[1])
+            }
+            prevX = point[0]; prevY = point[1]
             headX = point[0]; headY = point[1]
             if (i > 0 && cum[i] > target) break
         }
         glowPaint.strokeWidth = w * 0.018f
         routePaint.strokeWidth = w * 0.009f
-        routePaint.color = personaColor(trips[trip].persona)
+        val color = personaColor(trips[trip].persona)
+        routePaint.color = color
         canvas.drawPath(path, glowPaint)
         canvas.drawPath(path, routePaint)
+        if (!gapPath.isEmpty) {
+            if (lastDashWidth != w) {
+                lastDashWidth = w
+                gapPaint.pathEffect = DashPathEffect(floatArrayOf(w * 0.016f, w * 0.014f), 0f)
+            }
+            gapPaint.strokeWidth = w * 0.005f
+            gapPaint.color = Color.argb(185, Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawPath(gapPath, gapPaint)
+        }
         if (head) {
+            val radius = w * 0.026f
             fillPaint.color = Color.WHITE
-            canvas.drawCircle(headX, headY, w * 0.026f, fillPaint)
-            fillPaint.color = personaColor(trips[trip].persona)
-            canvas.drawCircle(headX, headY, w * 0.02f, fillPaint)
+            canvas.drawCircle(headX, headY, radius, fillPaint)
+            fillPaint.color = color
+            canvas.drawCircle(headX, headY, w * 0.021f, fillPaint)
+            drawPersonaGlyph(canvas, trips[trip].persona, headX, headY, w * 0.014f)
             textPaint.textSize = w * 0.03f
             textPaint.typeface = Typeface.DEFAULT_BOLD
             canvas.drawText("+%.1f %s".format(trips[trip].km * fraction, text.kmUnit), headX + w * 0.04f, headY - w * 0.03f, textPaint)
+        }
+    }
+
+    /** Short trips (< 15 km) show a floating route card with the shape drawn with no map under it. */
+    private fun drawRouteCard(canvas: Canvas, trip: RecapTrip, fraction: Float, w: Float, h: Float) {
+        val shape = trip.cardShape ?: return
+        if (shape.size < 4) return
+        val cardW = w * 0.44f
+        val cardH = w * 0.46f
+        val left = (w - cardW) / 2f
+        val top = h * 0.34f
+        val cardRect = RectF(left, top, left + cardW, top + cardH)
+        fillPaint.color = Color.argb(228, 16, 20, 27)
+        canvas.drawRoundRect(cardRect, w * 0.035f, w * 0.035f, fillPaint)
+
+        val pad = w * 0.03f
+        val color = personaColor(trip.persona)
+        textPaint.textSize = w * 0.028f
+        textPaint.typeface = Typeface.DEFAULT_BOLD
+        textPaint.textAlign = Paint.Align.LEFT
+        val title = if (options.showPlaceNames && trip.destination.isNotBlank()) trip.destination else trip.hudLine
+        canvas.drawText(title, left + pad, top + pad + w * 0.026f, textPaint)
+
+        val shapeBox = RectF(left + pad, top + w * 0.08f, left + cardW - pad, top + cardH - w * 0.11f)
+        val cum = cumulative.getOrPut(shape) { cumulativeLengths(shape) }
+        val target = cum.last() * fraction.coerceIn(0f, 1f)
+        path.rewind()
+        for (i in 0 until shape.size / 2) {
+            var nx = shape[2 * i]
+            var ny = shape[2 * i + 1]
+            if (i > 0 && cum[i] > target) {
+                val seg = cum[i] - cum[i - 1]
+                val k = if (seg > 0f) (target - cum[i - 1]) / seg else 0f
+                nx = shape[2 * i - 2] + (nx - shape[2 * i - 2]) * k
+                ny = shape[2 * i - 1] + (ny - shape[2 * i - 1]) * k
+            }
+            val px = shapeBox.left + nx * shapeBox.width()
+            val py = shapeBox.top + ny * shapeBox.height()
+            if (i == 0 || (i - 1) in trip.cardGapSegments) path.moveTo(px, py) else path.lineTo(px, py)
+            if (i > 0 && cum[i] > target) break
+        }
+        glowPaint.strokeWidth = w * 0.015f
+        routePaint.strokeWidth = w * 0.008f
+        routePaint.color = color
+        canvas.drawPath(path, glowPaint)
+        canvas.drawPath(path, routePaint)
+
+        textPaint.textSize = w * 0.042f
+        textPaint.typeface = Typeface.DEFAULT_BOLD
+        canvas.drawText("+%.1f %s".format(trip.km * fraction, text.kmUnit), left + pad, top + cardH - pad, textPaint)
+    }
+
+    private fun drawPersonaGlyph(canvas: Canvas, persona: RidePersona, cx: Float, cy: Float, r: Float) {
+        iconPaint.color = Color.WHITE
+        iconPaint.strokeWidth = max(1.8f, r * 0.22f)
+        when (persona) {
+            RidePersona.WALK, RidePersona.RUN -> {
+                canvas.drawCircle(cx, cy - r * 0.55f, r * 0.22f, iconPaint)
+                canvas.drawLine(cx, cy - r * 0.3f, cx, cy + r * 0.25f, iconPaint)
+                canvas.drawLine(cx, cy + r * 0.25f, cx - r * 0.35f, cy + r * 0.7f, iconPaint)
+                canvas.drawLine(cx, cy + r * 0.25f, cx + r * 0.38f, cy + r * 0.68f, iconPaint)
+            }
+            RidePersona.CYCLING, RidePersona.BIKE_DRIVE -> {
+                canvas.drawCircle(cx - r * 0.45f, cy + r * 0.25f, r * 0.28f, iconPaint)
+                canvas.drawCircle(cx + r * 0.45f, cy + r * 0.25f, r * 0.28f, iconPaint)
+                canvas.drawLine(cx - r * 0.45f, cy + r * 0.25f, cx, cy - r * 0.3f, iconPaint)
+                canvas.drawLine(cx, cy - r * 0.3f, cx + r * 0.45f, cy + r * 0.25f, iconPaint)
+            }
+            RidePersona.CAR_DRIVE, RidePersona.AUTO -> {
+                canvas.drawRoundRect(
+                    RectF(cx - r * 0.65f, cy - r * 0.22f, cx + r * 0.65f, cy + r * 0.38f),
+                    r * 0.18f,
+                    r * 0.18f,
+                    iconPaint,
+                )
+                canvas.drawLine(cx - r * 0.42f, cy - r * 0.22f, cx - r * 0.22f, cy - r * 0.58f, iconPaint)
+                canvas.drawLine(cx - r * 0.22f, cy - r * 0.58f, cx + r * 0.22f, cy - r * 0.58f, iconPaint)
+                canvas.drawLine(cx + r * 0.22f, cy - r * 0.58f, cx + r * 0.42f, cy - r * 0.22f, iconPaint)
+            }
         }
     }
 

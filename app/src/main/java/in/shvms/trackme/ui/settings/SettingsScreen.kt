@@ -402,6 +402,20 @@ fun SettingsScreen(
         // setting the user cannot find is a setting they cannot revoke.
         ActivityReminderSection(strings)
 
+        val app = context.applicationContext as TrackMeApp
+        val featureFlags by app.featureFlagsManager.flags.collectAsState()
+        if (featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_RECAP] == true) {
+            val recapReminders by app.recapPreferencesStore.remindersEnabled.collectAsState()
+            SettingsGroup(title = strings.recapVideoTitle) {
+                SettingsSwitchRow(
+                    title = strings.recapRemindersTitle,
+                    supportingText = strings.recapRemindersDescription,
+                    checked = recapReminders,
+                    onCheckedChange = app.recapPreferencesStore::setRemindersEnabled,
+                )
+            }
+        }
+
         SettingsGroup(title = strings.privacyAndAnalytics) {
             SettingsSwitchRow(
                 title = strings.shareAnalyticsData,

@@ -119,4 +119,43 @@ class RecapFrameComposerRenderTest {
             }
         }
     }
+
+    @Test
+    fun `route cards, dashed gaps, and label toggles render cleanly across frames`() {
+        val trips = listOf(
+            RecapTrip(
+                km = 4.2,
+                persona = RidePersona.WALK,
+                destination = "Mussoorie",
+                hudLine = "Sun 6 Dec · Walk",
+                isRouteCard = true,
+                cardShape = floatArrayOf(0.1f, 0.8f, 0.5f, 0.4f, 0.9f, 0.2f),
+                countryFlag = "🇮🇳",
+                countryName = "India",
+            ),
+            RecapTrip(
+                km = 120.0,
+                persona = RidePersona.CAR_DRIVE,
+                destination = "Rishikesh",
+                hudLine = "Mon 7 Dec · Drive",
+                gapSegments = setOf(1),
+                countryFlag = "🇮🇳",
+                countryName = "India",
+            ),
+        )
+        val plan = RecapTimeline.plan(listOf(RecapTimeline.TripInput(4.2, 1), RecapTimeline.TripInput(120.0, 0)))
+        val kf = keyframe(Counting(solid(Color.DKGRAY)), listOf(0, 1))
+        val composer = RecapFrameComposer(
+            plan,
+            trips,
+            RecapKeyframes(kf, mapOf(0 to kf, 1 to kf), emptyMap(), kf),
+            RecapText("DECEMBER 2026", listOf("hook one", "hook two"), "km", listOf("2 trips"), "Google"),
+            RecapComposerOptions(showPlaceNames = false, showCountryLabel = true),
+        )
+        val canvas = Canvas(Bitmap.createBitmap(108, 192, Bitmap.Config.ARGB_8888))
+        val frames = ceil(plan.durationSeconds * 30).toInt()
+        for (f in 0 until frames step 5) {
+            composer.draw(canvas, f / 30.0)
+        }
+    }
 }
