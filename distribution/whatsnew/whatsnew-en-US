@@ -1,6 +1,6 @@
-TrackMe 1.9.6
-• Explore any trip: map and chart side by side, scrub to any moment, and see every pause.
-• Runs & walks: km markers on your route, first 5 km and 10 km milestones and personal bests.
-• New share cards: postcard, training receipt or photo stickers. Place stays off unless you add it.
-• Hands-free: rides still end on their own; start the next one with one tap from the notification.
-• Fixed a crash that could interrupt recording when Live Share ended.
+TrackMe 1.9.7
+• Badges you earn on a ride now get their celebration when the ride ends.
+• Ride Details: rides without altitude data show "—" for elevation gain instead of 0 m.
+• Share cards: the preview now matches the image you save.
+• Home: cards no longer cover the map's attribution or the TrackMe mark.
+• Smaller fixes and polish.
