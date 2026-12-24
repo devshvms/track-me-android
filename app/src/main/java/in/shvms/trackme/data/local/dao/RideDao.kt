@@ -267,4 +267,8 @@ interface RideDao {
 
     @Query("DELETE FROM rides")
     suspend fun deleteAllRides(): Int
+
+    /** TASK-445: whether at least one completed non-sample local ride exists on this install. */
+    @Query("SELECT EXISTS(SELECT 1 FROM rides WHERE isSample = 0 AND pendingDelete = 0 AND endTime IS NOT NULL)")
+    suspend fun hasCompletedRealRide(): Boolean
 }

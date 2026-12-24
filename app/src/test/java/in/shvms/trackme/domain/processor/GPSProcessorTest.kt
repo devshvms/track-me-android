@@ -255,5 +255,6 @@ class GPSProcessorTest {
         override suspend fun markAllAsUnsynced(): Int = 0
         override suspend fun deleteAllPoints(): Int = 0
         override suspend fun deleteAllRides(): Int = 0
+        override suspend fun hasCompletedRealRide(): Boolean = false
     }
 }
