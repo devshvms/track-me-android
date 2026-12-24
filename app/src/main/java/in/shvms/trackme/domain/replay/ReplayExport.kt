@@ -9,10 +9,6 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.media.MediaCodec
-import android.media.MediaCodecInfo
-import android.media.MediaFormat
-import android.media.MediaMuxer
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
@@ -518,84 +514,31 @@ class MediaCodecReplayExporter(
             durationMillis = ((rideWithPoints.ride.endTime ?: rideWithPoints.ride.startTime) - rideWithPoints.ride.startTime).coerceAtLeast(0L),
             averageSpeedMetersPerSecond = rideWithPoints.ride.postRideCalculation?.avgSpeed?.toDouble() ?: 0.0
         )
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, config.width, config.height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, config.fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-        }
-        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        var inputSurface: android.view.Surface? = null
-        var muxerStarted = false
-        var trackIndex = -1
-        try {
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            inputSurface = codec.createInputSurface()
-            codec.start()
-
-            fun drain(endOfStream: Boolean) {
-                if (endOfStream) codec.signalEndOfInputStream()
-                val info = MediaCodec.BufferInfo()
-                while (true) {
-                    when (val index = codec.dequeueOutputBuffer(info, 10_000)) {
-                        MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) return
-                        MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            check(!muxerStarted) { "Encoder format changed twice" }
-                            trackIndex = muxer.addTrack(codec.outputFormat)
-                            muxer.start()
-                            muxerStarted = true
-                        }
-                        // INFO_OUTPUT_BUFFERS_CHANGED was handled here explicitly. It is deprecated
-                        // and, since API 21, never returned — the ByteBuffer array it announced was
-                        // replaced by getOutputBuffer(index), which is what this drain already
-                        // uses. minSdk is 24, so the case is unreachable. If some device returned
-                        // it anyway the `else` below ignores any negative index and re-polls, which
-                        // is exactly what the branch did.
-                        else -> if (index >= 0) {
-                            if (info.size > 0 && muxerStarted) {
-                                codec.getOutputBuffer(index)?.let { buffer ->
-                                    buffer.position(info.offset)
-                                    buffer.limit(info.offset + info.size)
-                                    muxer.writeSampleData(trackIndex, buffer, info)
-                                }
-                            }
-                            codec.releaseOutputBuffer(index, false)
-                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
-                        }
-                    }
-                }
-            }
-
-            repeat(frameCount) { frame ->
-                coroutineContext.ensureActive()
-                val progress = progressForFrame(points, frame, frameCount)
-                val canvas = inputSurface!!.lockCanvas(null)
-                try {
-                    renderer.renderFrame(
-                        canvas = canvas,
-                        points = points,
-                        progress = progress,
-                        persona = config.persona,
-                        stats = replayStatsAtProgress(points, progress, stats),
-                        deepLink = config.deepLink,
-                        mapSnapshot = mapSnapshot,
-                        routeProjection = routeProjection,
-                        overlay = config.overlay
-                    )
-                } finally {
-                    inputSurface.unlockCanvasAndPost(canvas)
-                }
-                drain(false)
-                onProgress((frame + 1).toFloat() / frameCount)
-            }
-            drain(true)
-        } finally {
-            inputSurface?.release()
-            runCatching { codec.stop() }
-            codec.release()
-            if (muxerStarted) runCatching { muxer.stop() }
-            muxer.release()
+        // Same settings the replay has always used: 8 Mbps, one I-frame a second, a software
+        // Canvas, and the Surface's own timestamps. The encoder core is shared with the recap
+        // video (TASK-464), which asks for explicit timestamps instead.
+        val spec = VideoEncoderSpec(
+            width = config.width,
+            height = config.height,
+            fps = config.fps,
+            bitRate = 8_000_000,
+            iFrameIntervalSeconds = 1,
+            explicitTimestamps = false,
+            hardwareCanvas = false,
+        )
+        encodeSurfaceVideo(output, spec, frameCount, onProgress) { canvas, frame ->
+            val progress = progressForFrame(points, frame, frameCount)
+            renderer.renderFrame(
+                canvas = canvas,
+                points = points,
+                progress = progress,
+                persona = config.persona,
+                stats = replayStatsAtProgress(points, progress, stats),
+                deepLink = config.deepLink,
+                mapSnapshot = mapSnapshot,
+                routeProjection = routeProjection,
+                overlay = config.overlay
+            )
         }
     }
 
