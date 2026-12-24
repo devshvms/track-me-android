@@ -32,7 +32,7 @@ class SurfaceVideoEncoderTest {
     }
 
     @Test
-    fun `the replay keeps surface timestamps and the software canvas by default`() {
+    fun `VideoEncoderSpec defaults to surface timestamps and software canvas`() {
         val spec = VideoEncoderSpec(width = 1080, height = 1920, fps = 30, bitRate = 8_000_000)
         assertFalse(spec.explicitTimestamps)
         assertFalse(spec.hardwareCanvas)

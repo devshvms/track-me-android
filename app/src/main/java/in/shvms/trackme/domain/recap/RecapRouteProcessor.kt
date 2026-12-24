@@ -45,44 +45,35 @@ internal object RecapRouteProcessor {
     private const val DOUGLAS_PEUCKER_FRACTION = 0.003
     private const val MIN_DP_EPSILON_DEGREES = 0.00003
 
+    private fun hiddenRoute() = ProcessedRecapRoute(
+        coordinates = emptyList(),
+        gapSegmentIndices = emptySet(),
+        normalizedCardShape = null,
+        cardGapSegments = emptySet(),
+        anchorLat = null,
+        anchorLng = null,
+        destinationLat = null,
+        destinationLng = null,
+    )
+
     fun process(
         rawPoints: List<GPSPointEntity>,
         persona: RidePersona,
         trimMeters: Double = RECAP_PRIVACY_TRIM_METERS,
     ): ProcessedRecapRoute {
         if (rawPoints.isEmpty()) {
-            return ProcessedRecapRoute(emptyList(), emptySet(), null, emptySet(), null, null, null, null)
+            return hiddenRoute()
         }
         val sorted = rawPoints.sortedBy { it.timestamp }
-        val fallbackAnchor = sorted.firstOrNull()?.let { it.presentationLatitude to it.presentationLongitude }
-        val fallbackDest = sorted.lastOrNull()?.let { it.presentationLatitude to it.presentationLongitude }
 
         val trimmed = trimGpsPointsWithOutcome(sorted, trimMeters)
         if (trimmed.hiddenTooShortToTrim || trimmed.points.size < 2) {
-            return ProcessedRecapRoute(
-                coordinates = emptyList(),
-                gapSegmentIndices = emptySet(),
-                normalizedCardShape = null,
-                cardGapSegments = emptySet(),
-                anchorLat = fallbackAnchor?.first,
-                anchorLng = fallbackAnchor?.second,
-                destinationLat = fallbackDest?.first,
-                destinationLng = fallbackDest?.second,
-            )
+            return hiddenRoute()
         }
 
         val runs = RideGaps.recordedRuns(trimmed.points, persona)
         if (runs.isEmpty()) {
-            return ProcessedRecapRoute(
-                coordinates = emptyList(),
-                gapSegmentIndices = emptySet(),
-                normalizedCardShape = null,
-                cardGapSegments = emptySet(),
-                anchorLat = fallbackAnchor?.first,
-                anchorLng = fallbackAnchor?.second,
-                destinationLat = fallbackDest?.first,
-                destinationLng = fallbackDest?.second,
-            )
+            return hiddenRoute()
         }
 
         val allTrimmedCoords = trimmed.points.map { RouteCoordinate(it.presentationLatitude, it.presentationLongitude) }
@@ -100,16 +91,7 @@ internal object RecapRouteProcessor {
         }
 
         if (cleanedRuns.isEmpty()) {
-            return ProcessedRecapRoute(
-                coordinates = emptyList(),
-                gapSegmentIndices = emptySet(),
-                normalizedCardShape = null,
-                cardGapSegments = emptySet(),
-                anchorLat = fallbackAnchor?.first,
-                anchorLng = fallbackAnchor?.second,
-                destinationLat = fallbackDest?.first,
-                destinationLng = fallbackDest?.second,
-            )
+            return hiddenRoute()
         }
 
         val flattened = ArrayList<RouteCoordinate>()
@@ -119,6 +101,9 @@ internal object RecapRouteProcessor {
                 gaps.add(flattened.size - 1)
             }
             flattened.addAll(runCoords)
+        }
+        if (flattened.size < 2) {
+            return hiddenRoute()
         }
 
         val cardShape = buildNormalizedCardShape(flattened)

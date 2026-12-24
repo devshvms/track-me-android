@@ -36,6 +36,7 @@ import `in`.shvms.trackme.domain.processor.RouteCoordinate
 import `in`.shvms.trackme.domain.recap.ProcessedRecapRoute
 import `in`.shvms.trackme.domain.recap.RecapFrameComposer
 import `in`.shvms.trackme.domain.recap.RecapKeyframe
+import `in`.shvms.trackme.domain.recap.RecapKeyframeCacheKey
 import `in`.shvms.trackme.domain.recap.RecapKeyframes
 import `in`.shvms.trackme.domain.recap.RecapPeriod
 import `in`.shvms.trackme.domain.recap.RecapPlaceResolver
@@ -48,6 +49,7 @@ import `in`.shvms.trackme.domain.recap.RecapTripCandidate
 import `in`.shvms.trackme.domain.recap.RecapTripSelector
 import `in`.shvms.trackme.domain.recap.RecapWindow
 import `in`.shvms.trackme.domain.recap.RecapWindowSelector
+import `in`.shvms.trackme.domain.recap.ResolvedRecapPlace
 import `in`.shvms.trackme.domain.replay.VideoEncoderSpec
 import `in`.shvms.trackme.domain.replay.encodeSurfaceVideo
 import `in`.shvms.trackme.ui.localization.AppStrings
@@ -144,7 +146,15 @@ internal object RecapVideoPipeline {
             val c = chosen.candidate
             val points = rideDao.getPointsForRideSync(c.rideId)
             val processed = RecapRouteProcessor.process(points, c.persona)
-            val resolved = placeResolver.resolve(processed.destinationLat, processed.destinationLng, languageCode)
+            val resolved = if (
+                processed.coordinates.isNotEmpty() &&
+                processed.destinationLat != null &&
+                processed.destinationLng != null
+            ) {
+                placeResolver.resolve(processed.destinationLat, processed.destinationLng, languageCode)
+            } else {
+                ResolvedRecapPlace(city = null, countryCode = null, countryName = null)
+            }
             val shortDate = dateFmt.format(Date(c.startTimeMillis))
             val destLabel = resolved.city ?: shortDate
             val flag = RecapPlaceResolver.flagEmojiForCountryCode(resolved.countryCode)
@@ -169,8 +179,8 @@ internal object RecapVideoPipeline {
             window = selection.window,
             selection = selection,
             items = items,
-            totalCities = cities.coerceAtLeast(if (items.isNotEmpty()) 1 else 0),
-            totalCountries = countries.coerceAtLeast(if (items.any { it.countryCode != null }) 1 else 0),
+            totalCities = cities,
+            totalCountries = countries,
         )
     }
 
@@ -229,11 +239,9 @@ internal object RecapVideoPipeline {
         }
         val totalTrips = activeItems.size + prepared.selection.omittedCount
         val cities = activeItems.mapNotNull { it.destinationLabel.takeIf { l -> l != it.dateLabel } }.toSet().size
-            .coerceAtLeast(if (activeItems.isNotEmpty()) 1 else 0)
         val countries = activeItems.mapNotNull { it.countryCode }.toSet().size
-            .coerceAtLeast(if (activeItems.any { it.countryCode != null }) 1 else 0)
         val outro = buildList {
-            add(String.format(locale, strings.recapOutroStats, totalTrips, cities, countries))
+            add(formatOutroStats(strings, locale, totalTrips, cities, countries))
             val totalOmitted = prepared.selection.omittedCount + plan.countedOnly.size
             if (totalOmitted > 0) {
                 add(String.format(locale, strings.recapOutroMoreTrips, totalOmitted))
@@ -257,12 +265,63 @@ internal object RecapVideoPipeline {
         )
     }
 
+    fun formatOutroStats(
+        strings: AppStrings,
+        locale: Locale,
+        trips: Int,
+        cities: Int,
+        countries: Int,
+    ): String {
+        if (cities > 0 && countries > 0) {
+            return String.format(locale, strings.recapOutroStats, trips, cities, countries)
+        }
+        return buildList {
+            add(String.format(locale, strings.recapOutroTripsCount, trips))
+            if (cities > 0) add(String.format(locale, strings.recapOutroCitiesCount, cities))
+            if (countries > 0) add(String.format(locale, strings.recapOutroCountriesCount, countries))
+        }.joinToString(" · ")
+    }
+
+    internal fun keyframeCacheKey(
+        period: RecapPeriod,
+        items: List<RecapItemUi>,
+    ): RecapKeyframeCacheKey = RecapKeyframeCacheKey(
+        period = period,
+        rideIds = items.map { it.rideId },
+    )
+
+    internal fun matchingKeyframesOrNull(
+        keyframes: RecapKeyframes?,
+        expectedKey: RecapKeyframeCacheKey,
+    ): RecapKeyframes? = keyframes?.takeIf { it.cacheKey == expectedKey }
+
+    internal suspend fun resolveExportKeyframes(
+        period: RecapPeriod,
+        items: List<RecapItemUi>,
+        plan: RecapTimeline.Plan,
+        existingKeyframes: RecapKeyframes?,
+        capture: suspend () -> RecapKeyframes?,
+    ): RecapKeyframes {
+        val expectedKey = keyframeCacheKey(period, items)
+        matchingKeyframesOrNull(existingKeyframes, expectedKey)?.let { return it }
+        val captured = capture()
+        matchingKeyframesOrNull(captured, expectedKey)?.let { return it }
+        return buildFallbackKeyframes(items, plan, cacheKey = expectedKey)
+    }
+
+    /** Only privacy-trimmed route coordinates may target map snapshots; hidden trips never target the map. */
+    internal fun mapTargetLatLngs(
+        items: List<RecapItemUi>,
+        indices: List<Int>,
+    ): List<RouteCoordinate> = indices.flatMap { items[it].route.coordinates }
+
     /** Instant offline-safe fallback keyframes so preview renders cleanly before/without map tiles. */
     fun buildFallbackKeyframes(
         items: List<RecapItemUi>,
         plan: RecapTimeline.Plan,
         width: Int = SNAPSHOT_WIDTH,
         height: Int = SNAPSHOT_HEIGHT,
+        cacheKey: RecapKeyframeCacheKey? = null,
     ): RecapKeyframes {
         val bgBitmap = Bitmap.createBitmap(36, 64, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.rgb(16, 24, 34))
@@ -293,7 +352,7 @@ internal object RecapVideoPipeline {
             o.afterTripIndex to RecapKeyframe(width, height, projectSubset(upTo)) { bgBitmap }
         }
         val final = RecapKeyframe(width, height, projectSubset(allIdx)) { bgBitmap }
-        return RecapKeyframes(wide, perTrip, overviews, final)
+        return RecapKeyframes(wide, perTrip, overviews, final, cacheKey)
     }
 
     /**
@@ -302,9 +361,14 @@ internal object RecapVideoPipeline {
      */
     suspend fun captureMapKeyframes(
         activity: Activity,
+        period: RecapPeriod,
         items: List<RecapItemUi>,
         plan: RecapTimeline.Plan,
     ): RecapKeyframes? = withContext(Dispatchers.Main) {
+        val cacheKey = keyframeCacheKey(period, items)
+        if (mapTargetLatLngs(items, items.indices.toList()).isEmpty()) {
+            return@withContext buildFallbackKeyframes(items, plan, cacheKey = cacheKey)
+        }
         val rootView = activity.window?.decorView as? ViewGroup ?: return@withContext null
         val mapView = MapView(activity, GoogleMapOptions().mapType(GoogleMap.MAP_TYPE_NORMAL))
         val w = SNAPSHOT_WIDTH
@@ -338,17 +402,9 @@ internal object RecapVideoPipeline {
                 }
             }
 
-            fun latLngsFor(idx: Int): List<LatLng> {
-                val coords = items[idx].route.coordinates
-                if (coords.isNotEmpty()) return coords.map { LatLng(it.latitude, it.longitude) }
-                val lat = items[idx].route.destinationLat ?: return emptyList()
-                val lng = items[idx].route.destinationLng ?: return emptyList()
-                return listOf(LatLng(lat, lng))
-            }
-
             suspend fun captureShot(indices: List<Int>): RecapKeyframe? {
                 ensureActive()
-                val allPts = indices.flatMap(::latLngsFor)
+                val allPts = mapTargetLatLngs(items, indices).map { LatLng(it.latitude, it.longitude) }
                 if (allPts.isEmpty()) return null
                 val boundsBuilder = LatLngBounds.builder()
                 allPts.forEach(boundsBuilder::include)
@@ -399,7 +455,7 @@ internal object RecapVideoPipeline {
             }
 
             val allIndices = items.indices.toList()
-            val fallback = buildFallbackKeyframes(items, plan, w, h)
+            val fallback = buildFallbackKeyframes(items, plan, w, h, cacheKey = cacheKey)
             val wide = captureShot(allIndices) ?: fallback.wide
             val perTrip = plan.trips.associate { s ->
                 s.tripIndex to (captureShot(listOf(s.tripIndex)) ?: fallback.perTrip.getValue(s.tripIndex))
@@ -409,7 +465,7 @@ internal object RecapVideoPipeline {
                 o.afterTripIndex to (captureShot(upTo) ?: fallback.overviews.getValue(o.afterTripIndex))
             }
             val final = captureShot(allIndices) ?: wide
-            RecapKeyframes(wide, perTrip, overviews, final)
+            RecapKeyframes(wide, perTrip, overviews, final, cacheKey)
         } finally {
             runCatching { mapView.onPause() }
             runCatching { mapView.onStop() }
@@ -420,6 +476,7 @@ internal object RecapVideoPipeline {
 
     suspend fun exportMp4(
         context: Context,
+        period: RecapPeriod,
         items: List<RecapItemUi>,
         plan: RecapTimeline.Plan,
         trips: List<RecapTrip>,
@@ -429,9 +486,9 @@ internal object RecapVideoPipeline {
         onProgress: (Float) -> Unit,
     ): File {
         val activity = context.findHostActivity()
-        val keyframes = existingKeyframes
-            ?: (activity?.let { captureMapKeyframes(it, items, plan) })
-            ?: buildFallbackKeyframes(items, plan)
+        val keyframes = resolveExportKeyframes(period, items, plan, existingKeyframes) {
+            activity?.let { captureMapKeyframes(it, period, items, plan) }
+        }
 
         val dir = File(context.cacheDir, AppConfig.EXPORT_DIR_NAME).apply { mkdirs() }
         val outFile = File(dir, "TrackMe_Recap_${UUID.randomUUID()}.mp4")

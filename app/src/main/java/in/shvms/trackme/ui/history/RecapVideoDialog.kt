@@ -77,8 +77,12 @@ import `in`.shvms.trackme.domain.recap.RecapFrameComposer
 import `in`.shvms.trackme.domain.recap.RecapKeyframes
 import `in`.shvms.trackme.domain.recap.RecapPeriod
 import `in`.shvms.trackme.domain.recap.RecapPlaceResolver
+import `in`.shvms.trackme.domain.recap.RecapText
+import `in`.shvms.trackme.domain.recap.RecapTimeline
+import `in`.shvms.trackme.domain.recap.RecapTrip
 import `in`.shvms.trackme.ui.components.rememberMessenger
 import `in`.shvms.trackme.ui.history.RecapVideoPipeline.findHostActivity
+import `in`.shvms.trackme.ui.localization.AppStrings
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import java.io.File
 import java.util.Calendar
@@ -87,7 +91,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecapVideoDialog(
     initialPeriod: RecapPeriod = RecapPeriod.MONTH,
@@ -98,13 +101,125 @@ fun RecapVideoDialog(
     val app = context.applicationContext as TrackMeApp
     val strings = LocalAppStrings.current
     val messenger = rememberMessenger()
-    val scope = rememberCoroutineScope()
     val language by app.preferencesManager.appLanguage.collectAsState()
     val unitSystem by app.preferencesManager.unitSystem.collectAsState()
     val imperial = unitSystem == "imperial"
     val reduceMotion = remember(context) {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
+    val placeResolver = remember(context) { RecapPlaceResolver(context) }
+
+    var pendingShareAfterSaf by remember { mutableStateOf<File?>(null) }
+    var safTargetPeriod by remember { mutableStateOf(initialPeriod) }
+    val safLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("video/mp4")
+    ) { uri ->
+        val file = pendingShareAfterSaf
+        pendingShareAfterSaf = null
+        if (uri != null && file != null) {
+            val ok = RecapVideoPipeline.saveVideoToDocument(context, file, uri, safTargetPeriod)
+            if (ok) messenger.show(strings.recapSavedToMovies) else messenger.show(strings.recapExportFailed)
+        }
+        file?.delete()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingShareAfterSaf?.delete()
+        }
+    }
+
+    RecapVideoDialogContent(
+        initialPeriod = initialPeriod,
+        strings = strings,
+        language = language,
+        imperial = imperial,
+        reduceMotion = reduceMotion,
+        loadPeriod = { period, lang ->
+            RecapVideoPipeline.loadPeriod(
+                rideDao = app.database.rideDao(),
+                placeResolver = placeResolver,
+                period = period,
+                nowMillis = System.currentTimeMillis(),
+                strings = strings,
+                languageCode = lang,
+            )
+        },
+        onPeriodLoaded = { period, loaded ->
+            if (loaded.selection.isEligible) {
+                AnalyticsManager.trackRecapVideoOpened(period.key, source)
+                val readyKey = loaded.window.periodKey
+                if (app.recapPreferencesStore.lastReadyKey(period) != readyKey) {
+                    app.recapPreferencesStore.recordReady(period, readyKey)
+                    AnalyticsManager.trackRecapVideoReady(period.key)
+                }
+            }
+        },
+        captureKeyframes = { period, items, plan ->
+            val activity = context.findHostActivity() ?: return@RecapVideoDialogContent null
+            RecapVideoPipeline.captureMapKeyframes(activity, period, items, plan)
+        },
+        exportVideo = { period, items, plan, trips, text, options, existingKeyframes, onProgress ->
+            RecapVideoPipeline.exportMp4(
+                context = context,
+                period = period,
+                items = items,
+                plan = plan,
+                trips = trips,
+                text = text,
+                options = options,
+                existingKeyframes = existingKeyframes,
+                onProgress = onProgress,
+            )
+        },
+        onExportSuccess = { period, file, shareInsteadOfSave ->
+            if (shareInsteadOfSave) {
+                RecapVideoPipeline.shareVideo(context, file, period, strings.appName)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val ok = RecapVideoPipeline.saveVideoToMovies(context, file, period)
+                file.delete()
+                if (ok) messenger.show(strings.recapSavedToMovies) else messenger.show(strings.recapExportFailed)
+            } else {
+                safTargetPeriod = period
+                pendingShareAfterSaf = file
+                safLauncher.launch("TrackMe_Recap_${period.key}.mp4")
+            }
+        },
+        onExportOutcome = { period, elapsedSec, result ->
+            AnalyticsManager.trackRecapVideoExported(period.key, elapsedSec, result)
+        },
+        onShowError = { msg -> messenger.show(msg) },
+        onDismiss = onDismiss,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RecapVideoDialogContent(
+    initialPeriod: RecapPeriod = RecapPeriod.MONTH,
+    strings: AppStrings,
+    language: String,
+    imperial: Boolean,
+    reduceMotion: Boolean,
+    loadPeriod: suspend (RecapPeriod, String) -> RecapPreparedPeriod?,
+    onPeriodLoaded: (RecapPeriod, RecapPreparedPeriod) -> Unit = { _, _ -> },
+    captureKeyframes: suspend (RecapPeriod, List<RecapItemUi>, RecapTimeline.Plan) -> RecapKeyframes?,
+    exportVideo: suspend (
+        period: RecapPeriod,
+        items: List<RecapItemUi>,
+        plan: RecapTimeline.Plan,
+        trips: List<RecapTrip>,
+        text: RecapText,
+        options: RecapFrameComposerOptionsWrapper,
+        existingKeyframes: RecapKeyframes?,
+        onProgress: (Float) -> Unit,
+    ) -> File,
+    onExportSuccess: (RecapPeriod, File, Boolean) -> Unit,
+    onExportOutcome: (RecapPeriod, Double, String) -> Unit = { _, _, _ -> },
+    onShowError: (String) -> Unit = {},
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
 
     var selectedPeriod by remember { mutableStateOf(initialPeriod) }
     var prepared by remember { mutableStateOf<RecapPreparedPeriod?>(null) }
@@ -118,44 +233,17 @@ fun RecapVideoDialog(
     var exporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableFloatStateOf(0f) }
     var exportJob by remember { mutableStateOf<Job?>(null) }
-    var pendingShareAfterSaf by remember { mutableStateOf<File?>(null) }
-
-    val placeResolver = remember(context) { RecapPlaceResolver(context) }
-
-    val safLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("video/mp4")
-    ) { uri ->
-        val file = pendingShareAfterSaf
-        pendingShareAfterSaf = null
-        if (uri != null && file != null) {
-            val ok = RecapVideoPipeline.saveVideoToDocument(context, file, uri, selectedPeriod)
-            if (ok) messenger.show(strings.recapSavedToMovies) else messenger.show(strings.recapExportFailed)
-        }
-        file?.delete()
-    }
 
     LaunchedEffect(selectedPeriod, language) {
         loading = true
         mapKeyframes = null
         playbackTime = 0.0
-        val loaded = RecapVideoPipeline.loadPeriod(
-            rideDao = app.database.rideDao(),
-            placeResolver = placeResolver,
-            period = selectedPeriod,
-            nowMillis = System.currentTimeMillis(),
-            strings = strings,
-            languageCode = language,
-        )
+        val loaded = loadPeriod(selectedPeriod, language)
         prepared = loaded
         includedIds = loaded?.items?.map { it.rideId }.orEmpty().toSet()
         loading = false
-        if (loaded != null && loaded.selection.isEligible) {
-            AnalyticsManager.trackRecapVideoOpened(selectedPeriod.key, source)
-            val readyKey = loaded.window.periodKey
-            if (app.recapPreferencesStore.lastReadyKey(selectedPeriod) != readyKey) {
-                app.recapPreferencesStore.recordReady(selectedPeriod, readyKey)
-                AnalyticsManager.trackRecapVideoReady(selectedPeriod.key)
-            }
+        if (loaded != null) {
+            onPeriodLoaded(selectedPeriod, loaded)
         }
     }
 
@@ -168,18 +256,30 @@ fun RecapVideoDialog(
         prepared?.items?.filter { it.rideId in includedIds }.orEmpty()
     }
 
-    // Capture 720x1280 map keyframes in the background once trips are known so preview matches export.
-    LaunchedEffect(planAndTrips, selectedPeriod) {
-        val (plan, _) = planAndTrips ?: return@LaunchedEffect
-        val activity = context.findHostActivity() ?: return@LaunchedEffect
-        val captured = RecapVideoPipeline.captureMapKeyframes(activity, activeItems, plan)
-        if (captured != null) mapKeyframes = captured
+    val expectedKeyframeKey = remember(selectedPeriod, activeItems) {
+        RecapVideoPipeline.keyframeCacheKey(selectedPeriod, activeItems)
     }
 
-    val composer = remember(prepared, planAndTrips, mapKeyframes, showPlaceNames, showCountryLabel, language, imperial) {
+    val validKeyframes = remember(mapKeyframes, expectedKeyframeKey) {
+        RecapVideoPipeline.matchingKeyframesOrNull(mapKeyframes, expectedKeyframeKey)
+    }
+
+    // Capture 720x1280 map keyframes in the background once trips are known so preview matches export.
+    LaunchedEffect(expectedKeyframeKey, planAndTrips) {
+        if (mapKeyframes?.cacheKey != expectedKeyframeKey) {
+            mapKeyframes = null
+        }
+        val (plan, _) = planAndTrips ?: return@LaunchedEffect
+        val captured = captureKeyframes(selectedPeriod, activeItems, plan)
+        if (captured != null && captured.cacheKey == expectedKeyframeKey) {
+            mapKeyframes = captured
+        }
+    }
+
+    val composer = remember(prepared, planAndTrips, validKeyframes, expectedKeyframeKey, showPlaceNames, showCountryLabel, language, imperial) {
         val p = prepared ?: return@remember null
         val (plan, trips) = planAndTrips ?: return@remember null
-        val kf = mapKeyframes ?: RecapVideoPipeline.buildFallbackKeyframes(activeItems, plan)
+        val kf = validKeyframes ?: RecapVideoPipeline.buildFallbackKeyframes(activeItems, plan, cacheKey = expectedKeyframeKey)
         val text = RecapVideoPipeline.buildRecapText(p, activeItems, plan, strings, imperial, language)
         val opts = RecapFrameComposerOptionsWrapper(showPlaceNames, showCountryLabel).toComposerOptions()
         RecapFrameComposer(plan, trips, kf, text, opts)
@@ -201,7 +301,6 @@ fun RecapVideoDialog(
     DisposableEffect(Unit) {
         onDispose {
             exportJob?.cancel()
-            pendingShareAfterSaf?.delete()
         }
     }
 
@@ -223,44 +322,38 @@ fun RecapVideoDialog(
             exportJob?.cancel()
             return
         }
+        val exportPeriod = selectedPeriod
+        val exportItems = activeItems
+        val exportKey = RecapVideoPipeline.keyframeCacheKey(exportPeriod, exportItems)
+        val exportExistingKeyframes = RecapVideoPipeline.matchingKeyframesOrNull(mapKeyframes, exportKey)
         exporting = true
         exportProgress = 0f
-        val text = RecapVideoPipeline.buildRecapText(p, activeItems, plan, strings, imperial, language)
+        val text = RecapVideoPipeline.buildRecapText(p, exportItems, plan, strings, imperial, language)
         val startedAt = SystemClock.elapsedRealtime()
         exportJob = scope.launch {
             var file: File? = null
             try {
-                file = RecapVideoPipeline.exportMp4(
-                    context = context,
-                    items = activeItems,
-                    plan = plan,
-                    trips = trips,
-                    text = text,
-                    options = RecapFrameComposerOptionsWrapper(showPlaceNames, showCountryLabel),
-                    existingKeyframes = mapKeyframes,
-                    onProgress = { exportProgress = it },
-                )
+                file = exportVideo(
+                    exportPeriod,
+                    exportItems,
+                    plan,
+                    trips,
+                    text,
+                    RecapFrameComposerOptionsWrapper(showPlaceNames, showCountryLabel),
+                    exportExistingKeyframes,
+                ) { exportProgress = it }
                 val elapsedSec = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
-                AnalyticsManager.trackRecapVideoExported(selectedPeriod.key, elapsedSec, "success")
-                if (shareInsteadOfSave) {
-                    RecapVideoPipeline.shareVideo(context, file, selectedPeriod, strings.appName)
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val ok = RecapVideoPipeline.saveVideoToMovies(context, file, selectedPeriod)
-                    file.delete()
-                    if (ok) messenger.show(strings.recapSavedToMovies) else messenger.show(strings.recapExportFailed)
-                } else {
-                    pendingShareAfterSaf = file
-                    safLauncher.launch("TrackMe_Recap_${selectedPeriod.key}.mp4")
-                }
+                onExportOutcome(exportPeriod, elapsedSec, "success")
+                onExportSuccess(exportPeriod, file, shareInsteadOfSave)
             } catch (_: CancellationException) {
                 file?.delete()
                 val elapsedSec = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
-                AnalyticsManager.trackRecapVideoExported(selectedPeriod.key, elapsedSec, "cancelled")
+                onExportOutcome(exportPeriod, elapsedSec, "cancelled")
             } catch (_: Throwable) {
                 file?.delete()
                 val elapsedSec = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
-                AnalyticsManager.trackRecapVideoExported(selectedPeriod.key, elapsedSec, "failed")
-                messenger.show(strings.recapExportFailed)
+                onExportOutcome(exportPeriod, elapsedSec, "failed")
+                onShowError(strings.recapExportFailed)
             } finally {
                 exporting = false
                 exportJob = null
@@ -360,6 +453,9 @@ fun RecapVideoDialog(
                     )
 
                     if (reduceMotion) {
+                        val activeCities = activeItems.mapNotNull { it.destinationLabel.takeIf { l -> l != it.dateLabel } }.toSet().size
+                        val activeCountries = activeItems.mapNotNull { it.countryCode }.toSet().size
+                        val totalTrips = activeItems.size + p.selection.omittedCount
                         // §13: With Reduce Motion on, the preview shows a still summary card; exported video still animates.
                         Surface(
                             modifier = Modifier
@@ -379,12 +475,12 @@ fun RecapVideoDialog(
                                     color = Color.White,
                                 )
                                 Text(
-                                    text = String.format(
-                                        Locale.getDefault(),
-                                        strings.recapOutroStats,
-                                        p.selection.totalTripCount,
-                                        p.totalCities,
-                                        p.totalCountries,
+                                    text = RecapVideoPipeline.formatOutroStats(
+                                        strings = strings,
+                                        locale = Locale.getDefault(),
+                                        trips = totalTrips,
+                                        cities = activeCities,
+                                        countries = activeCountries,
                                     ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color.White.copy(alpha = 0.85f),
@@ -454,6 +550,7 @@ fun RecapVideoDialog(
                                     enabled = !exporting && (!checked || includedIds.size > 1),
                                     onClick = {
                                         includedIds = if (checked) includedIds - item.rideId else includedIds + item.rideId
+                                        mapKeyframes = null
                                         playbackTime = 0.0
                                     },
                                     label = {

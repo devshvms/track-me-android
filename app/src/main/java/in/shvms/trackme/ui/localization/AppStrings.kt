@@ -1059,6 +1059,9 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val recapHookLineOneYear: String = s("recapHookLineOneYear", "I thought I barely travelled in %1\$d")
     val recapHookLineTwo: String = s("recapHookLineTwo", "so TrackMe mapped every km")
     val recapOutroStats: String = s("recapOutroStats", "%1\$d trips · %2\$d cities · %3\$d countries")
+    val recapOutroTripsCount: String = s("recapOutroTripsCount", "%1\$d trips")
+    val recapOutroCitiesCount: String = s("recapOutroCitiesCount", "%1\$d cities")
+    val recapOutroCountriesCount: String = s("recapOutroCountriesCount", "%1\$d countries")
     val recapOutroMoreTrips: String = s("recapOutroMoreTrips", "+%1\$d more trips")
     val recapMappedWith: String = s("recapMappedWith", "Mapped with TrackMe · trackme.shvms.in")
     val recapEmptyGentle: String = s("recapEmptyGentle", "Record at least 2 trips and 5 km in this period to create a recap video.")
@@ -2167,6 +2170,9 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "recapHookLineOneYear" to "Pensé que casi no viajé en %1\$d",
             "recapHookLineTwo" to "así que TrackMe trazó cada km",
             "recapOutroStats" to "%1\$d viajes · %2\$d ciudades · %3\$d países",
+            "recapOutroTripsCount" to "%1\$d viajes",
+            "recapOutroCitiesCount" to "%1\$d ciudades",
+            "recapOutroCountriesCount" to "%1\$d países",
             "recapOutroMoreTrips" to "+%1\$d viajes más",
             "recapMappedWith" to "Mapeado con TrackMe · trackme.shvms.in",
             "recapEmptyGentle" to "Registra al menos 2 viajes y 5 km en este período para crear un video resumen.",
@@ -3135,6 +3141,9 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "recapHookLineOneYear" to "Je pensais avoir peu voyagé en %1\$d",
             "recapHookLineTwo" to "alors TrackMe a tracé chaque km",
             "recapOutroStats" to "%1\$d trajets · %2\$d villes · %3\$d pays",
+            "recapOutroTripsCount" to "%1\$d trajets",
+            "recapOutroCitiesCount" to "%1\$d villes",
+            "recapOutroCountriesCount" to "%1\$d pays",
             "recapOutroMoreTrips" to "+%1\$d autres trajets",
             "recapMappedWith" to "Cartographié avec TrackMe · trackme.shvms.in",
             "recapEmptyGentle" to "Enregistrez au moins 2 trajets et 5 km sur cette période pour créer une vidéo récap.",
@@ -4103,6 +4112,9 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "recapHookLineOneYear" to "Ich dachte, ich bin %1\$d kaum gereist",
             "recapHookLineTwo" to "also hat TrackMe jeden km kartiert",
             "recapOutroStats" to "%1\$d Touren · %2\$d Städte · %3\$d Länder",
+            "recapOutroTripsCount" to "%1\$d Touren",
+            "recapOutroCitiesCount" to "%1\$d Städte",
+            "recapOutroCountriesCount" to "%1\$d Länder",
             "recapOutroMoreTrips" to "+%1\$d weitere Touren",
             "recapMappedWith" to "Kartiert mit TrackMe · trackme.shvms.in",
             "recapEmptyGentle" to "Zeichne in diesem Zeitraum mindestens 2 Touren und 5 km auf, um ein Rückblick-Video zu erstellen.",
@@ -5071,6 +5083,9 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "recapHookLineOneYear" to "लगा %1\$d में ज़्यादा सफ़र नहीं हुआ",
             "recapHookLineTwo" to "तो TrackMe ने हर किलोमीटर मैप कर दिया",
             "recapOutroStats" to "%1\$d यात्राएँ · %2\$d शहर · %3\$d देश",
+            "recapOutroTripsCount" to "%1\$d यात्राएँ",
+            "recapOutroCitiesCount" to "%1\$d शहर",
+            "recapOutroCountriesCount" to "%1\$d देश",
             "recapOutroMoreTrips" to "+%1\$d और यात्राएँ",
             "recapMappedWith" to "TrackMe पर मैप किया · trackme.shvms.in",
             "recapEmptyGentle" to "रीकैप वीडियो बनाने के लिए इस अवधि में कम से कम 2 यात्राएँ और 5 किमी रिकॉर्ड करें।",
@@ -6039,6 +6054,9 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "recapHookLineOneYear" to "%1\$d年はあまり移動していないと思っていたら",
             "recapHookLineTwo" to "TrackMeがすべてのkmを記録していました",
             "recapOutroStats" to "%1\$d件のルート · %2\$d都市 · %3\$dか国",
+            "recapOutroTripsCount" to "%1\$d件のルート",
+            "recapOutroCitiesCount" to "%1\$d都市",
+            "recapOutroCountriesCount" to "%1\$dか国",
             "recapOutroMoreTrips" to "ほか%1\$d件のルート",
             "recapMappedWith" to "TrackMeで記録 · trackme.shvms.in",
             "recapEmptyGentle" to "リキャップ動画を作成するには、この期間に2回以上・合計5km以上の記録が必要です。",
@@ -7007,6 +7025,9 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "recapHookLineOneYear" to "我以为 %1\$d 年没怎么旅行",
             "recapHookLineTwo" to "结果 TrackMe 绘出了每一公里",
             "recapOutroStats" to "%1\$d 段行程 · %2\$d 座城市 · %3\$d 个国家",
+            "recapOutroTripsCount" to "%1\$d 段行程",
+            "recapOutroCitiesCount" to "%1\$d 座城市",
+            "recapOutroCountriesCount" to "%1\$d 个国家",
             "recapOutroMoreTrips" to "另有 %1\$d 段行程",
             "recapMappedWith" to "由 TrackMe 绘制 · trackme.shvms.in",
             "recapEmptyGentle" to "此期间至少记录 2 段行程且累计 5 公里即可生成回顾视频。",

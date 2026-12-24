@@ -22,7 +22,18 @@ class RecapRouteProcessorTest {
     )
 
     @Test
-    fun `short route under 600 m hides coordinates after 300 m endpoint trim`() {
+    fun `empty route returns null endpoints and empty geometry`() {
+        val processed = RecapRouteProcessor.process(emptyList(), RidePersona.WALK)
+        assertTrue(processed.coordinates.isEmpty())
+        assertNull(processed.normalizedCardShape)
+        assertNull(processed.anchorLat)
+        assertNull(processed.anchorLng)
+        assertNull(processed.destinationLat)
+        assertNull(processed.destinationLng)
+    }
+
+    @Test
+    fun `short route under 600 m hides coordinates and returns null endpoints after 300 m trim`() {
         val points = listOf(
             pt(0, 28.6000, 77.2000, 0),
             pt(1, 28.6010, 77.2000, 10),
@@ -31,6 +42,46 @@ class RecapRouteProcessorTest {
         val processed = RecapRouteProcessor.process(points, RidePersona.WALK)
         assertTrue(processed.coordinates.isEmpty())
         assertNull(processed.normalizedCardShape)
+        assertNull(processed.anchorLat)
+        assertNull(processed.anchorLng)
+        assertNull(processed.destinationLat)
+        assertNull(processed.destinationLng)
+    }
+
+    @Test
+    fun `route with no usable recorded runs after trim returns null endpoints`() {
+        // Each step is > 25 s and > walk maxPlausibleSpeedMps (500 m in 40 s = 12.5 m/s),
+        // so RideGaps splits every point into a 1-point run and no usable run remains.
+        val points = (0..5).map { i ->
+            pt(i, 28.6000 + i * 0.0045, 77.2000, i * 40L)
+        }
+        val processed = RecapRouteProcessor.process(points, RidePersona.WALK)
+        assertTrue(processed.coordinates.isEmpty())
+        assertNull(processed.normalizedCardShape)
+        assertNull(processed.anchorLat)
+        assertNull(processed.anchorLng)
+        assertNull(processed.destinationLat)
+        assertNull(processed.destinationLng)
+    }
+
+    @Test
+    fun `route whose trimmed runs collapse on spike removal returns null endpoints`() {
+        // Outer 400 m ends get trimmed; remaining 3 points [1, 2, 3] have two > maxSpeed spikes in <= 10 s,
+        // so dropSpikesAndJitter drops both 2 and 3, leaving < 2 points.
+        val points = listOf(
+            pt(0, 28.6000, 77.2000, 0),
+            pt(1, 28.6036, 77.2000, 120),
+            pt(2, 28.6500, 77.2000, 122),
+            pt(3, 28.6600, 77.2000, 124),
+            pt(4, 28.6636, 77.2000, 244),
+        )
+        val processed = RecapRouteProcessor.process(points, RidePersona.WALK)
+        assertTrue(processed.coordinates.isEmpty())
+        assertNull(processed.normalizedCardShape)
+        assertNull(processed.anchorLat)
+        assertNull(processed.anchorLng)
+        assertNull(processed.destinationLat)
+        assertNull(processed.destinationLng)
     }
 
     @Test

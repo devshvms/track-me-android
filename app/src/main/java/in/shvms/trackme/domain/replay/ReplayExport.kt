@@ -461,9 +461,33 @@ internal fun mapProjectionToFrame(
 }
 
 /** MediaCodec/MediaMuxer implementation for the offline Phase 1 MVP. */
-class MediaCodecReplayExporter(
-    private val renderer: ReplayFrameRenderer = CanvasReplayFrameRenderer()
+class MediaCodecReplayExporter private constructor(
+    private val renderer: ReplayFrameRenderer,
+    private val surfaceEncoder: suspend (
+        output: File,
+        spec: VideoEncoderSpec,
+        frameCount: Int,
+        onProgress: (Float) -> Unit,
+        drawFrame: (Canvas, Int) -> Unit,
+    ) -> Unit,
 ) : ReplayExporter {
+    constructor(
+        renderer: ReplayFrameRenderer = CanvasReplayFrameRenderer(),
+    ) : this(renderer, ::encodeSurfaceVideo)
+
+    internal companion object {
+        fun withEncoderForTest(
+            renderer: ReplayFrameRenderer = CanvasReplayFrameRenderer(),
+            surfaceEncoder: suspend (
+                output: File,
+                spec: VideoEncoderSpec,
+                frameCount: Int,
+                onProgress: (Float) -> Unit,
+                drawFrame: (Canvas, Int) -> Unit,
+            ) -> Unit,
+        ): MediaCodecReplayExporter = MediaCodecReplayExporter(renderer, surfaceEncoder)
+    }
+
     override suspend fun exportReplay(
         rideWithPoints: RideWithPoints,
         config: ReplayExportConfig,
@@ -514,19 +538,10 @@ class MediaCodecReplayExporter(
             durationMillis = ((rideWithPoints.ride.endTime ?: rideWithPoints.ride.startTime) - rideWithPoints.ride.startTime).coerceAtLeast(0L),
             averageSpeedMetersPerSecond = rideWithPoints.ride.postRideCalculation?.avgSpeed?.toDouble() ?: 0.0
         )
-        // Same settings the replay has always used: 8 Mbps, one I-frame a second, a software
-        // Canvas, and the Surface's own timestamps. The encoder core is shared with the recap
-        // video (TASK-464), which asks for explicit timestamps instead.
-        val spec = VideoEncoderSpec(
-            width = config.width,
-            height = config.height,
-            fps = config.fps,
-            bitRate = 8_000_000,
-            iFrameIntervalSeconds = 1,
-            explicitTimestamps = false,
-            hardwareCanvas = false,
-        )
-        encodeSurfaceVideo(output, spec, frameCount, onProgress) { canvas, frame ->
+        // 8 Mbps, one I-frame a second, software Canvas, and explicit n/fps timestamps (PR #86)
+        // routed through the shared SurfaceVideoEncoder so replay matches its planned length.
+        val spec = replayEncoderSpec(config)
+        surfaceEncoder(output, spec, frameCount, onProgress) { canvas, frame ->
             val progress = progressForFrame(points, frame, frameCount)
             renderer.renderFrame(
                 canvas = canvas,
@@ -556,6 +571,16 @@ class MediaCodecReplayExporter(
     }
 }
 
+internal fun replayEncoderSpec(config: ReplayExportConfig): VideoEncoderSpec = VideoEncoderSpec(
+    width = config.width,
+    height = config.height,
+    fps = config.fps,
+    bitRate = 8_000_000,
+    iFrameIntervalSeconds = 1,
+    explicitTimestamps = true,
+    hardwareCanvas = false,
+)
+
 /**
  * Computes the stats shown on the current replay frame.
  *
@@ -569,6 +594,10 @@ class MediaCodecReplayExporter(
  * moves the clock without moving the odometer. Rides with no stored calculation (legacy imports,
  * recovered orphans) fall back to route geometry rather than rendering zeroes.
  */
+/** When frame [frame] plays, in microseconds: exactly frame / fps seconds. */
+internal fun replayPresentationTimeUs(frame: Int, fps: Int): Long =
+    presentationTimeUsForFrame(frame, fps)
+
 internal fun replayStatsAtProgress(
     points: List<GPSPointEntity>,
     progress: Float,

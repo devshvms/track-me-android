@@ -43,11 +43,18 @@ class RecapKeyframe(val width: Int, val height: Int, routes: () -> Map<Int, Floa
     }
 }
 
+/** Identity key for cached map keyframes so period or ride-list changes never reuse stale shots. */
+data class RecapKeyframeCacheKey(
+    val period: RecapPeriod,
+    val rideIds: List<Long>,
+)
+
 class RecapKeyframes(
     val wide: RecapKeyframe,
     val perTrip: Map<Int, RecapKeyframe>,
     val overviews: Map<Int, RecapKeyframe>,
     val final: RecapKeyframe,
+    val cacheKey: RecapKeyframeCacheKey? = null,
 )
 
 /** One drawn trip. Text arrives localized and formatted; the composer never resolves strings. */
@@ -173,7 +180,8 @@ class RecapFrameComposer(
                 val f = ((t - shot.drawStart) / (shot.drawEnd - shot.drawStart)).toFloat()
                 drawKeyframe(canvas, kf, zoom = 1f, alpha = 1f, w, h)
                 val trip = trips[shot.tripIndex]
-                if (trip.isRouteCard && trip.cardShape != null) {
+                val hasDrawableRoute = !trip.isRouteCard && (kf.routes[shot.tripIndex]?.size ?: 0) >= 4
+                if (trip.isRouteCard || !hasDrawableRoute) {
                     drawRouteCard(canvas, trip, f, w, h)
                 } else {
                     drawRoute(canvas, kf, shot.tripIndex, f, w, h, 1f, head = true)
@@ -184,15 +192,16 @@ class RecapFrameComposer(
                 val zoom = 1f + 0.05f * p
                 drawKeyframe(canvas, kf, zoom, alpha = 1f, w, h)
                 val trip = trips[shot.tripIndex]
-                if (trip.isRouteCard && trip.cardShape != null) {
+                val hasDrawableRoute = !trip.isRouteCard && (kf.routes[shot.tripIndex]?.size ?: 0) >= 4
+                if (trip.isRouteCard || !hasDrawableRoute) {
                     drawRouteCard(canvas, trip, 1f, w, h)
                 } else {
                     drawRoute(canvas, kf, shot.tripIndex, 1f, w, h, zoom, head = false)
-                }
-                if (options.showPlaceNames && trip.destination.isNotBlank()) {
-                    routeEnd(kf, shot.tripIndex, w, h, zoom)?.let { (x, y) ->
-                        textPaint.textSize = w * 0.034f
-                        drawBubble(canvas, trip.destination, x, y - w * 0.07f, false)
+                    if (options.showPlaceNames && trip.destination.isNotBlank()) {
+                        routeEnd(kf, shot.tripIndex, w, h, zoom)?.let { (x, y) ->
+                            textPaint.textSize = w * 0.034f
+                            drawBubble(canvas, trip.destination, x, y - w * 0.07f, false)
+                        }
                     }
                 }
             }
@@ -372,14 +381,17 @@ class RecapFrameComposer(
         }
     }
 
-    /** Short trips (< 15 km) show a floating route card with the shape drawn with no map under it. */
+    /**
+     * Short trips (< 15 km) show a floating route card with the shape drawn with no map under it,
+     * or a date-only card when privacy trimming hides the route shape.
+     */
     private fun drawRouteCard(canvas: Canvas, trip: RecapTrip, fraction: Float, w: Float, h: Float) {
-        val shape = trip.cardShape ?: return
-        if (shape.size < 4) return
+        val shape = trip.cardShape
+        val hasShape = shape != null && shape.size >= 4
         val cardW = w * 0.44f
-        val cardH = w * 0.46f
+        val cardH = if (hasShape) w * 0.46f else w * 0.22f
         val left = (w - cardW) / 2f
-        val top = h * 0.34f
+        val top = if (hasShape) h * 0.34f else h * 0.41f
         val cardRect = RectF(left, top, left + cardW, top + cardH)
         fillPaint.color = Color.argb(228, 16, 20, 27)
         canvas.drawRoundRect(cardRect, w * 0.035f, w * 0.035f, fillPaint)
@@ -392,29 +404,32 @@ class RecapFrameComposer(
         val title = if (options.showPlaceNames && trip.destination.isNotBlank()) trip.destination else trip.hudLine
         canvas.drawText(title, left + pad, top + pad + w * 0.026f, textPaint)
 
-        val shapeBox = RectF(left + pad, top + w * 0.08f, left + cardW - pad, top + cardH - w * 0.11f)
-        val cum = cumulative.getOrPut(shape) { cumulativeLengths(shape) }
-        val target = cum.last() * fraction.coerceIn(0f, 1f)
-        path.rewind()
-        for (i in 0 until shape.size / 2) {
-            var nx = shape[2 * i]
-            var ny = shape[2 * i + 1]
-            if (i > 0 && cum[i] > target) {
-                val seg = cum[i] - cum[i - 1]
-                val k = if (seg > 0f) (target - cum[i - 1]) / seg else 0f
-                nx = shape[2 * i - 2] + (nx - shape[2 * i - 2]) * k
-                ny = shape[2 * i - 1] + (ny - shape[2 * i - 1]) * k
+        if (hasShape) {
+            val shapeArr = shape!!
+            val shapeBox = RectF(left + pad, top + w * 0.08f, left + cardW - pad, top + cardH - w * 0.11f)
+            val cum = cumulative.getOrPut(shapeArr) { cumulativeLengths(shapeArr) }
+            val target = cum.last() * fraction.coerceIn(0f, 1f)
+            path.rewind()
+            for (i in 0 until shapeArr.size / 2) {
+                var nx = shapeArr[2 * i]
+                var ny = shapeArr[2 * i + 1]
+                if (i > 0 && cum[i] > target) {
+                    val seg = cum[i] - cum[i - 1]
+                    val k = if (seg > 0f) (target - cum[i - 1]) / seg else 0f
+                    nx = shapeArr[2 * i - 2] + (nx - shapeArr[2 * i - 2]) * k
+                    ny = shapeArr[2 * i - 1] + (ny - shapeArr[2 * i - 1]) * k
+                }
+                val px = shapeBox.left + nx * shapeBox.width()
+                val py = shapeBox.top + ny * shapeBox.height()
+                if (i == 0 || (i - 1) in trip.cardGapSegments) path.moveTo(px, py) else path.lineTo(px, py)
+                if (i > 0 && cum[i] > target) break
             }
-            val px = shapeBox.left + nx * shapeBox.width()
-            val py = shapeBox.top + ny * shapeBox.height()
-            if (i == 0 || (i - 1) in trip.cardGapSegments) path.moveTo(px, py) else path.lineTo(px, py)
-            if (i > 0 && cum[i] > target) break
+            glowPaint.strokeWidth = w * 0.015f
+            routePaint.strokeWidth = w * 0.008f
+            routePaint.color = color
+            canvas.drawPath(path, glowPaint)
+            canvas.drawPath(path, routePaint)
         }
-        glowPaint.strokeWidth = w * 0.015f
-        routePaint.strokeWidth = w * 0.008f
-        routePaint.color = color
-        canvas.drawPath(path, glowPaint)
-        canvas.drawPath(path, routePaint)
 
         textPaint.textSize = w * 0.042f
         textPaint.typeface = Typeface.DEFAULT_BOLD

@@ -14,10 +14,9 @@ import kotlinx.coroutines.ensureActive
  * What the shared H.264 encoder is asked to produce.
  *
  * [explicitTimestamps] decides where each frame's presentation time comes from:
- * - `false`: the input Surface stamps every frame with the time it was posted. This is how the
- *   ride replay has always encoded, so its output is unchanged by the extraction (TASK-464).
- * - `true`: frame `n` is stamped `n / fps` seconds. A recap (SCOPE_1.9.8 §13) must last exactly its
- *   planned length however fast or slow the phone renders, so it uses this.
+ * - `false`: the input Surface stamps every frame with the time it was posted.
+ * - `true`: frame `n` is stamped `n / fps` seconds. Both the ride replay (PR #86) and the recap
+ *   video (SCOPE_1.9.8 §13) use this so videos play for their planned length whatever the render speed.
  */
 internal data class VideoEncoderSpec(
     val width: Int,
@@ -38,7 +37,7 @@ internal data class VideoEncoderSpec(
 /** Presentation time of frame [frame] at [fps], in microseconds. */
 internal fun presentationTimeUsForFrame(frame: Int, fps: Int): Long {
     require(frame >= 0) { "Frame index must not be negative" }
-    require(fps > 0) { "fps must be positive" }
+    require(fps in 1..60) { "fps must be between 1 and 60" }
     return frame * 1_000_000L / fps
 }
 
