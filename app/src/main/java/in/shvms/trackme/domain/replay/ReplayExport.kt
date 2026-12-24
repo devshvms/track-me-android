@@ -529,6 +529,7 @@ class MediaCodecReplayExporter(
         var inputSurface: android.view.Surface? = null
         var muxerStarted = false
         var trackIndex = -1
+        var samplesWritten = 0
         try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             inputSurface = codec.createInputSurface()
@@ -554,11 +555,20 @@ class MediaCodecReplayExporter(
                         // is exactly what the branch did.
                         else -> if (index >= 0) {
                             if (info.size > 0 && muxerStarted) {
+                                val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                                if (!isConfig) {
+                                    // A Surface input stamps each frame when unlockCanvasAndPost
+                                    // runs, so the length followed how fast the phone drew. Frame n
+                                    // plays at n / fps instead, as on iOS. The default AVC profile
+                                    // has no B-frames, so the n-th sample out is frame n.
+                                    info.presentationTimeUs = replayPresentationTimeUs(samplesWritten, config.fps)
+                                }
                                 codec.getOutputBuffer(index)?.let { buffer ->
                                     buffer.position(info.offset)
                                     buffer.limit(info.offset + info.size)
                                     muxer.writeSampleData(trackIndex, buffer, info)
                                 }
+                                if (!isConfig) samplesWritten++
                             }
                             codec.releaseOutputBuffer(index, false)
                             if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
@@ -626,6 +636,13 @@ class MediaCodecReplayExporter(
  * moves the clock without moving the odometer. Rides with no stored calculation (legacy imports,
  * recovered orphans) fall back to route geometry rather than rendering zeroes.
  */
+/** When frame [frame] plays, in microseconds: exactly frame / fps seconds. */
+internal fun replayPresentationTimeUs(frame: Int, fps: Int): Long {
+    require(frame >= 0) { "Frame must not be negative" }
+    require(fps in 1..60) { "Replay fps must be between 1 and 60" }
+    return frame * 1_000_000L / fps
+}
+
 internal fun replayStatsAtProgress(
     points: List<GPSPointEntity>,
     progress: Float,
