@@ -82,12 +82,14 @@ class MainActivity : AppCompatActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     app.preferencesManager.reconcileApplicationLocale()
-    handleGroupInvite(intent)
+    if (!handleLiveRideDeepLink(intent)) {
+      handleGroupInvite(intent)
+      handleLiveShareDeepLink(intent)
+    }
     handleQuickStart(intent)
     handleWeeklyRecap(intent)
     handleRecapVideoIntent(intent)
     handleFirstTripNudge(intent)
-    handleLiveShareDeepLink(intent)
 
     pipDashboardStateSource = PiPDashboardStateSource(
       trackingManager = app.trackingManager,
@@ -248,12 +250,60 @@ class MainActivity : AppCompatActivity() {
   override fun onNewIntent(intent: android.content.Intent) {
       super.onNewIntent(intent)
       setIntent(intent)
-      handleGroupInvite(intent)
+      if (!handleLiveRideDeepLink(intent)) {
+          handleGroupInvite(intent)
+          handleLiveShareDeepLink(intent)
+      }
       handleQuickStart(intent)
       handleWeeklyRecap(intent)
       handleRecapVideoIntent(intent)
       handleFirstTripNudge(intent)
-      handleLiveShareDeepLink(intent)
+  }
+
+  private fun handleLiveRideDeepLink(intent: android.content.Intent?): Boolean {
+      val app = applicationContext as? TrackMeApp ?: return false
+      if (!app.featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE)) {
+          return false
+      }
+      val data = intent?.data
+      val uriString = data?.toString()
+      if (!uriString.isNullOrBlank() &&
+          `in`.shvms.trackme.data.remote.TrustedWatchersRepository.parseWatcherInviteUri(uriString) != null
+      ) {
+          // Watcher add-links continue through handleLiveShareDeepLink unchanged.
+          return false
+      }
+      val parsed = `in`.shvms.trackme.domain.live.LiveRideLink.parse(
+          uriString = uriString,
+          fragment = data?.fragment,
+          queryCode = runCatching {
+              data?.getQueryParameter(`in`.shvms.trackme.domain.group.GroupInviteLink.QUERY_CODE)
+          }.getOrNull(),
+          extraToken = intent?.getStringExtra(`in`.shvms.trackme.domain.group.GroupInviteLink.EXTRA_TOKEN),
+          extraCode = intent?.getStringExtra(`in`.shvms.trackme.domain.group.GroupInviteLink.EXTRA_CODE),
+          extraSessionId = intent?.getStringExtra("sessionId"),
+          extraType = intent?.getStringExtra("type"),
+          extraShareUrl = intent?.getStringExtra("shareUrl"),
+      ) ?: return false
+
+      val pushType = intent?.getStringExtra("type")
+      if (pushType == "live_share_started" || pushType == "live_share_ended") {
+          AnalyticsManager.trackWatcherPushOpened()
+      }
+      AnalyticsManager.trackLiveRideOpened(
+          platform = `in`.shvms.trackme.domain.live.LiveRideOpenPlatform.APP,
+          hasInvite = parsed.canJoin,
+      )
+      app.setPendingLiveRideInvite(parsed)
+      intent?.removeExtra(`in`.shvms.trackme.domain.group.GroupInviteLink.EXTRA_TOKEN)
+      intent?.removeExtra(`in`.shvms.trackme.domain.group.GroupInviteLink.EXTRA_CODE)
+      intent?.removeExtra("type")
+      intent?.removeExtra("sessionId")
+      intent?.removeExtra("shareUrl")
+      if (data != null && (data.scheme == "trackme" || data.path?.startsWith("/g") == true || data.path?.startsWith("/live") == true)) {
+          intent?.data = null
+      }
+      return true
   }
 
   private fun handleLiveShareDeepLink(intent: android.content.Intent?) {

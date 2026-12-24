@@ -1178,6 +1178,40 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val obAnalyticsBody: String = s("obAnalyticsBody", "Helps us find bugs and see which features matter. Never your location, never personal details. Change it anytime in Settings.")
     val obFinishCta: String = s("obFinishCta", "Start my first ride")
 
+    // TASK-468 / SCOPE_1.9.8 §14: Live ride
+    val liveRideTitle: String = s("liveRideTitle", "Live ride")
+    val liveRideCardCta: String = s("liveRideCardCta", "Go live")
+    val liveRideManageCta: String = s("liveRideManageCta", "Manage live ride")
+    val liveRideSubtitle: String = s("liveRideSubtitle", "Share one link so people can watch or ride along.")
+    val liveRideShareLiveSwitch: String = s("liveRideShareLiveSwitch", "Share live")
+    val liveRideNounWalk: String = s("liveRideNounWalk", "live walk")
+    val liveRideNounRun: String = s("liveRideNounRun", "live run")
+    val liveRideNounRide: String = s("liveRideNounRide", "live ride")
+    val liveRideNounDrive: String = s("liveRideNounDrive", "live drive")
+    val liveRideJoinWalk: String = s("liveRideJoinWalk", "Join and walk")
+    val liveRideJoinRun: String = s("liveRideJoinRun", "Join and run")
+    val liveRideJoinRide: String = s("liveRideJoinRide", "Join and ride")
+    val liveRideJoinDrive: String = s("liveRideJoinDrive", "Join and drive")
+    val liveRideWalkingSegment: String = s("liveRideWalkingSegment", "%1\$d walking")
+    val liveRideRunningSegment: String = s("liveRideRunningSegment", "%1\$d running")
+    val liveRideRidingSegment: String = s("liveRideRidingSegment", "%1\$d riding")
+    val liveRideDrivingSegment: String = s("liveRideDrivingSegment", "%1\$d driving")
+    val liveRideWatchingSegment: String = s("liveRideWatchingSegment", "%1\$d watching")
+    val liveRideWatchAction: String = s("liveRideWatchAction", "Watch")
+    val liveRideJoinConsent: String = s("liveRideJoinConsent", "Joining starts your own recording and shares your live position with riders in this session.")
+    val liveRideHostLiveHeader: String = s("liveRideHostLiveHeader", "%1\$s's %2\$s")
+    val liveRideDurationLimitNote: String = s("liveRideDurationLimitNote", "Live ride links stay active for up to 4 hours.")
+    val liveRideStartAndShare: String = s("liveRideStartAndShare", "Start & share")
+    val liveRideStopSharing: String = s("liveRideStopSharing", "Stop live ride")
+    val liveRideLeaveSession: String = s("liveRideLeaveSession", "Leave live ride")
+    val liveRideShareMessage: String = s("liveRideShareMessage", "Join or watch my %1\$s on TrackMe: %2\$s")
+    val liveRideSignInToJoin: String = s("liveRideSignInToJoin", "Sign in to join")
+    val liveRideInviteCardTitle: String = s("liveRideInviteCardTitle", "%1\$s started a %2\$s")
+    val liveRideWatchOnlyBadge: String = s("liveRideWatchOnlyBadge", "Watch only")
+    val liveRideWatchOnlyNotice: String = s("liveRideWatchOnlyNotice", "Watch-only link created — riders can't join this session.")
+    val liveRideStartFailed: String = s("liveRideStartFailed", "Couldn't start live ride. Try again.")
+    val liveRideJoinFailed: String = s("liveRideJoinFailed", "Couldn't join this live ride. Try again.")
+
     fun personaLabel(persona: RidePersona): String = when (persona) {
         RidePersona.AUTO -> personaAuto
         RidePersona.WALK -> personaWalk
@@ -2191,6 +2225,38 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifBody" to "%1\$d viajes trazados · %2\$s. Toca para ver y compartir.",
             "recapPlayLabel" to "Reproducir",
             "recapPauseLabel" to "Pausar",
+            "liveRideTitle" to "Ruta en vivo",
+            "liveRideCardCta" to "Transmitir en vivo",
+            "liveRideManageCta" to "Gestionar ruta en vivo",
+            "liveRideSubtitle" to "Comparte un enlace para que puedan mirar o unirse a tu ruta.",
+            "liveRideShareLiveSwitch" to "Compartir en vivo",
+            "liveRideNounWalk" to "caminata en vivo",
+            "liveRideNounRun" to "carrera en vivo",
+            "liveRideNounRide" to "ruta en vivo",
+            "liveRideNounDrive" to "viaje en vivo",
+            "liveRideJoinWalk" to "Unirse y caminar",
+            "liveRideJoinRun" to "Unirse y correr",
+            "liveRideJoinRide" to "Unirse y rodar",
+            "liveRideJoinDrive" to "Unirse y conducir",
+            "liveRideWalkingSegment" to "%1\$d caminando",
+            "liveRideRunningSegment" to "%1\$d corriendo",
+            "liveRideRidingSegment" to "%1\$d rodando",
+            "liveRideDrivingSegment" to "%1\$d conduciendo",
+            "liveRideWatchingSegment" to "%1\$d mirando",
+            "liveRideWatchAction" to "Mirar",
+            "liveRideJoinConsent" to "Al unirte se inicia tu propia grabación y se comparte tu posición en vivo con quienes participan en esta sesión.",
+            "liveRideHostLiveHeader" to "%2\$s de %1\$s",
+            "liveRideDurationLimitNote" to "Los enlaces de ruta en vivo permanecen activos hasta 4 horas.",
+            "liveRideStartAndShare" to "Iniciar y compartir",
+            "liveRideStopSharing" to "Detener ruta en vivo",
+            "liveRideLeaveSession" to "Salir de la ruta en vivo",
+            "liveRideShareMessage" to "Mira o únete a mi %1\$s en TrackMe: %2\$s",
+            "liveRideSignInToJoin" to "Inicia sesión para unirte",
+            "liveRideInviteCardTitle" to "%1\$s inició una %2\$s",
+            "liveRideWatchOnlyBadge" to "Solo mirar",
+            "liveRideWatchOnlyNotice" to "Se creó un enlace de solo lectura; otros no pueden unirse a esta sesión.",
+            "liveRideStartFailed" to "No se pudo iniciar la ruta en vivo. Inténtalo de nuevo.",
+            "liveRideJoinFailed" to "No se pudo unir a esta ruta en vivo. Inténtalo de nuevo.",
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
@@ -3162,6 +3228,38 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifBody" to "%1\$d trajets tracés · %2\$s. Touchez pour voir et partager.",
             "recapPlayLabel" to "Lire",
             "recapPauseLabel" to "Mettre en pause",
+            "liveRideTitle" to "Sortie en direct",
+            "liveRideCardCta" to "Passer en direct",
+            "liveRideManageCta" to "Gérer le direct",
+            "liveRideSubtitle" to "Partagez un seul lien pour regarder ou vous joindre à la sortie.",
+            "liveRideShareLiveSwitch" to "Partager en direct",
+            "liveRideNounWalk" to "marche en direct",
+            "liveRideNounRun" to "course en direct",
+            "liveRideNounRide" to "sortie en direct",
+            "liveRideNounDrive" to "trajet en direct",
+            "liveRideJoinWalk" to "Rejoindre et marcher",
+            "liveRideJoinRun" to "Rejoindre et courir",
+            "liveRideJoinRide" to "Rejoindre et rouler",
+            "liveRideJoinDrive" to "Rejoindre et conduire",
+            "liveRideWalkingSegment" to "%1\$d marchent",
+            "liveRideRunningSegment" to "%1\$d courent",
+            "liveRideRidingSegment" to "%1\$d roulent",
+            "liveRideDrivingSegment" to "%1\$d conduisent",
+            "liveRideWatchingSegment" to "%1\$d spectateurs",
+            "liveRideWatchAction" to "Regarder",
+            "liveRideJoinConsent" to "Rejoindre lance votre propre enregistrement et partage votre position en direct avec les participants.",
+            "liveRideHostLiveHeader" to "%2\$s de %1\$s",
+            "liveRideDurationLimitNote" to "Les liens en direct restent actifs jusqu'à 4 heures.",
+            "liveRideStartAndShare" to "Démarrer et partager",
+            "liveRideStopSharing" to "Arrêter le direct",
+            "liveRideLeaveSession" to "Quitter la sortie en direct",
+            "liveRideShareMessage" to "Regardez ou rejoignez ma %1\$s sur TrackMe : %2\$s",
+            "liveRideSignInToJoin" to "Connectez-vous pour rejoindre",
+            "liveRideInviteCardTitle" to "%1\$s a lancé une %2\$s",
+            "liveRideWatchOnlyBadge" to "Observation seule",
+            "liveRideWatchOnlyNotice" to "Lien d'observation seule créé : personne ne peut rejoindre cette session.",
+            "liveRideStartFailed" to "Impossible de démarrer la sortie en direct. Réessayez.",
+            "liveRideJoinFailed" to "Impossible de rejoindre cette sortie en direct. Réessayez.",
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
@@ -4133,6 +4231,38 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifBody" to "%1\$d Touren kartiert · %2\$s. Tippen für Vorschau und Teilen.",
             "recapPlayLabel" to "Abspielen",
             "recapPauseLabel" to "Anhalten",
+            "liveRideTitle" to "Live-Fahrt",
+            "liveRideCardCta" to "Live gehen",
+            "liveRideManageCta" to "Live-Fahrt verwalten",
+            "liveRideSubtitle" to "Teile einen Link, damit andere zusehen oder mitfahren können.",
+            "liveRideShareLiveSwitch" to "Live teilen",
+            "liveRideNounWalk" to "Live-Spaziergang",
+            "liveRideNounRun" to "Live-Lauf",
+            "liveRideNounRide" to "Live-Fahrt",
+            "liveRideNounDrive" to "Live-Autofahrt",
+            "liveRideJoinWalk" to "Beitreten und gehen",
+            "liveRideJoinRun" to "Beitreten und laufen",
+            "liveRideJoinRide" to "Beitreten und fahren",
+            "liveRideJoinDrive" to "Beitreten und mitfahren",
+            "liveRideWalkingSegment" to "%1\$d gehen",
+            "liveRideRunningSegment" to "%1\$d laufen",
+            "liveRideRidingSegment" to "%1\$d fahren",
+            "liveRideDrivingSegment" to "%1\$d unterwegs",
+            "liveRideWatchingSegment" to "%1\$d schauen zu",
+            "liveRideWatchAction" to "Zusehen",
+            "liveRideJoinConsent" to "Beim Beitreten startet deine eigene Aufzeichnung und dein Live-Standort wird mit den Teilnehmenden geteilt.",
+            "liveRideHostLiveHeader" to "%1\$s: %2\$s",
+            "liveRideDurationLimitNote" to "Live-Fahrt-Links bleiben bis zu 4 Stunden aktiv.",
+            "liveRideStartAndShare" to "Starten & teilen",
+            "liveRideStopSharing" to "Live-Fahrt beenden",
+            "liveRideLeaveSession" to "Live-Fahrt verlassen",
+            "liveRideShareMessage" to "Sieh zu oder begleite meine %1\$s auf TrackMe: %2\$s",
+            "liveRideSignInToJoin" to "Zum Beitreten anmelden",
+            "liveRideInviteCardTitle" to "%1\$s hat eine %2\$s gestartet",
+            "liveRideWatchOnlyBadge" to "Nur ansehen",
+            "liveRideWatchOnlyNotice" to "Nur-Ansehen-Link erstellt — Mitfahren ist in dieser Sitzung nicht möglich.",
+            "liveRideStartFailed" to "Live-Fahrt konnte nicht gestartet werden. Erneut versuchen.",
+            "liveRideJoinFailed" to "Beitritt zu dieser Live-Fahrt fehlgeschlagen. Erneut versuchen.",
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
@@ -5104,6 +5234,38 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifBody" to "%1\$d यात्राएँ मैप हुईं · %2\$s। देखने और शेयर करने के लिए टैप करें।",
             "recapPlayLabel" to "चलाएँ",
             "recapPauseLabel" to "रोकें",
+            "liveRideTitle" to "लाइव राइड",
+            "liveRideCardCta" to "लाइव शुरू करें",
+            "liveRideManageCta" to "लाइव राइड प्रबंधित करें",
+            "liveRideSubtitle" to "एक लिंक साझा करें ताकि लोग देख सकें या साथ जुड़ सकें।",
+            "liveRideShareLiveSwitch" to "लाइव साझा करें",
+            "liveRideNounWalk" to "लाइव वॉक",
+            "liveRideNounRun" to "लाइव रन",
+            "liveRideNounRide" to "लाइव राइड",
+            "liveRideNounDrive" to "लाइव ड्राइव",
+            "liveRideJoinWalk" to "जुड़ें और पैदल चलें",
+            "liveRideJoinRun" to "जुड़ें और दौड़ें",
+            "liveRideJoinRide" to "जुड़ें और सवारी करें",
+            "liveRideJoinDrive" to "जुड़ें और ड्राइव करें",
+            "liveRideWalkingSegment" to "%1\$d चल रहे हैं",
+            "liveRideRunningSegment" to "%1\$d दौड़ रहे हैं",
+            "liveRideRidingSegment" to "%1\$d सवारी कर रहे हैं",
+            "liveRideDrivingSegment" to "%1\$d ड्राइव कर रहे हैं",
+            "liveRideWatchingSegment" to "%1\$d देख रहे हैं",
+            "liveRideWatchAction" to "देखें",
+            "liveRideJoinConsent" to "जुड़ने पर आपकी अपनी रिकॉर्डिंग शुरू होगी और इस सत्र के राइडर्स के साथ आपकी लाइव लोकेशन साझा होगी।",
+            "liveRideHostLiveHeader" to "%1\$s की %2\$s",
+            "liveRideDurationLimitNote" to "लाइव राइड लिंक अधिकतम 4 घंटे तक सक्रिय रहते हैं।",
+            "liveRideStartAndShare" to "शुरू करें और साझा करें",
+            "liveRideStopSharing" to "लाइव राइड बंद करें",
+            "liveRideLeaveSession" to "लाइव राइड छोड़ें",
+            "liveRideShareMessage" to "TrackMe पर मेरी %1\$s देखें या जुड़ें: %2\$s",
+            "liveRideSignInToJoin" to "जुड़ने के लिए साइन इन करें",
+            "liveRideInviteCardTitle" to "%1\$s ने %2\$s शुरू की",
+            "liveRideWatchOnlyBadge" to "केवल देखें",
+            "liveRideWatchOnlyNotice" to "केवल देखने का लिंक बना — राइडर्स इस सत्र में जुड़ नहीं सकते।",
+            "liveRideStartFailed" to "लाइव राइड शुरू नहीं हो सकी। फिर से कोशिश करें।",
+            "liveRideJoinFailed" to "इस लाइव राइड में जुड़ नहीं सके। फिर से कोशिश करें।",
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
@@ -6075,6 +6237,38 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifBody" to "%1\$d件のルート · %2\$s。タップしてプレビュー・共有。",
             "recapPlayLabel" to "再生",
             "recapPauseLabel" to "一時停止",
+            "liveRideTitle" to "ライブライド",
+            "liveRideCardCta" to "ライブ開始",
+            "liveRideManageCta" to "ライブライドを管理",
+            "liveRideSubtitle" to "1つのリンクを共有して、観戦や参加ができます。",
+            "liveRideShareLiveSwitch" to "ライブ共有",
+            "liveRideNounWalk" to "ライブウォーク",
+            "liveRideNounRun" to "ライブラン",
+            "liveRideNounRide" to "ライブライド",
+            "liveRideNounDrive" to "ライブドライブ",
+            "liveRideJoinWalk" to "参加して歩く",
+            "liveRideJoinRun" to "参加して走る",
+            "liveRideJoinRide" to "参加して走る",
+            "liveRideJoinDrive" to "参加して運転する",
+            "liveRideWalkingSegment" to "%1\$d人が歩行中",
+            "liveRideRunningSegment" to "%1\$d人が走行中",
+            "liveRideRidingSegment" to "%1\$d人がライド中",
+            "liveRideDrivingSegment" to "%1\$d人が運転中",
+            "liveRideWatchingSegment" to "%1\$d人が観戦中",
+            "liveRideWatchAction" to "見る",
+            "liveRideJoinConsent" to "参加すると自分の記録が始まり、このセッションの参加者と現在地が共有されます。",
+            "liveRideHostLiveHeader" to "%1\$sの%2\$s",
+            "liveRideDurationLimitNote" to "ライブライドのリンクは最大4時間有効です。",
+            "liveRideStartAndShare" to "開始して共有",
+            "liveRideStopSharing" to "ライブライドを終了",
+            "liveRideLeaveSession" to "ライブライドを退出",
+            "liveRideShareMessage" to "TrackMeで%1\$sを見る・参加する: %2\$s",
+            "liveRideSignInToJoin" to "参加するにはサインイン",
+            "liveRideInviteCardTitle" to "%1\$sが%2\$sを開始しました",
+            "liveRideWatchOnlyBadge" to "観戦のみ",
+            "liveRideWatchOnlyNotice" to "観戦専用リンクを作成しました。このセッションには参加できません。",
+            "liveRideStartFailed" to "ライブライドを開始できませんでした。もう一度お試しください。",
+            "liveRideJoinFailed" to "このライブライドに参加できませんでした。もう一度お試しください。",
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
@@ -7046,4 +7240,36 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifBody" to "已绘制 %1\$d 段行程 · %2\$s。点击预览和分享。",
             "recapPlayLabel" to "播放",
             "recapPauseLabel" to "暂停",
+            "liveRideTitle" to "实时骑行",
+            "liveRideCardCta" to "开启实时共享",
+            "liveRideManageCta" to "管理实时骑行",
+            "liveRideSubtitle" to "分享一个链接，让好友观看或加入同行。",
+            "liveRideShareLiveSwitch" to "实时分享",
+            "liveRideNounWalk" to "实时步行",
+            "liveRideNounRun" to "实时跑步",
+            "liveRideNounRide" to "实时骑行",
+            "liveRideNounDrive" to "实时驾车",
+            "liveRideJoinWalk" to "加入并步行",
+            "liveRideJoinRun" to "加入并跑步",
+            "liveRideJoinRide" to "加入并骑行",
+            "liveRideJoinDrive" to "加入并驾车",
+            "liveRideWalkingSegment" to "%1\$d 人步行中",
+            "liveRideRunningSegment" to "%1\$d 人跑步中",
+            "liveRideRidingSegment" to "%1\$d 人骑行中",
+            "liveRideDrivingSegment" to "%1\$d 人驾车中",
+            "liveRideWatchingSegment" to "%1\$d 人观看",
+            "liveRideWatchAction" to "观看",
+            "liveRideJoinConsent" to "加入后将开始你自己的记录，并与本次同行骑友实时共享位置。",
+            "liveRideHostLiveHeader" to "%1\$s 的%2\$s",
+            "liveRideDurationLimitNote" to "实时骑行链接最长有效 4 小时。",
+            "liveRideStartAndShare" to "开始并分享",
+            "liveRideStopSharing" to "结束实时骑行",
+            "liveRideLeaveSession" to "退出实时骑行",
+            "liveRideShareMessage" to "在 TrackMe 观看或加入我的%1\$s：%2\$s",
+            "liveRideSignInToJoin" to "登录后即可加入",
+            "liveRideInviteCardTitle" to "%1\$s 发起了%2\$s",
+            "liveRideWatchOnlyBadge" to "仅观看",
+            "liveRideWatchOnlyNotice" to "已创建仅观看链接——其他骑行者无法加入此行程。",
+            "liveRideStartFailed" to "无法开始实时骑行，请重试。",
+            "liveRideJoinFailed" to "无法加入此实时骑行，请重试。",
         ))

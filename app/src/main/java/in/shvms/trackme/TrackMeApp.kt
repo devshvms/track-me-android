@@ -57,6 +57,9 @@ class TrackMeApp : Application() {
 
         private set
 
+    lateinit var liveRideManager: `in`.shvms.trackme.data.remote.LiveRideManager
+        private set
+
     lateinit var authManager: AuthManager
         private set
 
@@ -331,10 +334,12 @@ class TrackMeApp : Application() {
         liveSessionViewerRepository = `in`.shvms.trackme.data.remote.LiveSessionViewerRepository()
         groupSessionStore = `in`.shvms.trackme.data.local.GroupSessionStore(this)
         groupSessionManager = `in`.shvms.trackme.data.remote.GroupSessionManager(groupSessionStore)
+        liveRideManager = `in`.shvms.trackme.data.remote.LiveRideManager(liveShareManager, groupSessionManager)
         // §6.1 B6: a session orphaned by an OS kill has to come back on its own, before any UI
         // exists to ask for it. restore() is a no-op when there is nothing to restore.
         groupSessionManager.restore()
         observeGroupPresence()
+        observeLiveRideTermination()
 
         // Wire up AuthManager state changes to ErrorLogger
         authManager.currentUser.onEach { user ->
@@ -685,6 +690,25 @@ class TrackMeApp : Application() {
     }
 
 
+    private fun observeLiveRideTermination() {
+        applicationScope.launch {
+            var previousState = trackingManager.trackingState.value
+            trackingManager.trackingState.collect { currentState ->
+                val wasActive = previousState != `in`.shvms.trackme.service.TrackingState.IDLE
+                val nowIdle = currentState == `in`.shvms.trackme.service.TrackingState.IDLE
+                previousState = currentState
+                if (wasActive && nowIdle &&
+                    featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE) &&
+                    liveRideManager.state.value.isActive
+                ) {
+                    liveRideManager.stopOrLeave(
+                        reason = `in`.shvms.trackme.domain.live.LiveRideLeaveReason.RIDER_STOPPED,
+                    )
+                }
+            }
+        }
+    }
+
     private val _pendingGroupInvite =
         MutableStateFlow<`in`.shvms.trackme.domain.group.GroupInviteLink.Invite?>(null)
 
@@ -821,6 +845,19 @@ class TrackMeApp : Application() {
 
     fun consumePendingWatcherInvite() {
         _pendingWatcherInvite.value = null
+    }
+
+    private val _pendingLiveRideInvite =
+        MutableStateFlow<`in`.shvms.trackme.domain.live.LiveRideDeepLink?>(null)
+    val pendingLiveRideInvite: StateFlow<`in`.shvms.trackme.domain.live.LiveRideDeepLink?> =
+        _pendingLiveRideInvite.asStateFlow()
+
+    fun setPendingLiveRideInvite(invite: `in`.shvms.trackme.domain.live.LiveRideDeepLink?) {
+        _pendingLiveRideInvite.value = invite
+    }
+
+    fun consumePendingLiveRideInvite() {
+        _pendingLiveRideInvite.value = null
     }
 
 }

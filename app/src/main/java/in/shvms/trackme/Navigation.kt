@@ -39,6 +39,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import `in`.shvms.trackme.domain.gamification.toGamificationFacts
+import kotlinx.coroutines.launch
 
 val LocalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState> {
     error("No SnackbarHostState provided")
@@ -49,9 +50,24 @@ fun MainNavigation() {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val strings = LocalAppStrings.current
-    val items = listOf(strings.navHome, strings.navHistory, strings.navCommunity, strings.navSettings)
-    val routes = listOf("home", "history", "community", "settings")
-    val icons = listOf(Icons.Default.Home, Icons.Default.History, Icons.Default.Group, Icons.Default.Settings)
+    val app = LocalContext.current.applicationContext as TrackMeApp
+    val featureFlags by app.featureFlagsManager.flags.collectAsStateWithLifecycle()
+    val rxLiveRide = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE] == true
+    val items = if (rxLiveRide) {
+        listOf(strings.navHome, strings.navHistory, strings.navSettings)
+    } else {
+        listOf(strings.navHome, strings.navHistory, strings.navCommunity, strings.navSettings)
+    }
+    val routes = if (rxLiveRide) {
+        listOf("home", "history", "settings")
+    } else {
+        listOf("home", "history", "community", "settings")
+    }
+    val icons = if (rxLiveRide) {
+        listOf(Icons.Default.Home, Icons.Default.History, Icons.Default.Settings)
+    } else {
+        listOf(Icons.Default.Home, Icons.Default.History, Icons.Default.Group, Icons.Default.Settings)
+    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
 
@@ -136,7 +152,6 @@ fun MainNavigation() {
     // activity — which would touch every existing destination — the invite is held on the
     // application and observed here, where the controller already lives. Same outcome, none of the
     // blast radius.
-    val app = LocalContext.current.applicationContext as TrackMeApp
     // §6.1.7: "a subtle unread badge". A dot on the tab that already leads there, not a count —
     // a number turns a feed of things the app happened to notice into a queue the reader owes
     // something to, which is the pressure the whole interruption budget exists to avoid.
@@ -156,15 +171,38 @@ fun MainNavigation() {
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
     val pendingInvite by app.pendingGroupInvite.collectAsState()
-    LaunchedEffect(pendingInvite) {
-        if (pendingInvite != null) navigateToTab("community")
+    LaunchedEffect(pendingInvite, rxLiveRide) {
+        val legacyInvite = pendingInvite ?: return@LaunchedEffect
+        if (rxLiveRide) {
+            app.consumePendingGroupInvite()
+            app.setPendingLiveRideInvite(
+                `in`.shvms.trackme.domain.live.LiveRideDeepLink(
+                    sessionId = null,
+                    inviteToken = legacyInvite.token,
+                    joinCode = legacyInvite.code,
+                    isLegacyGroupLink = true,
+                ),
+            )
+        } else {
+            navigateToTab("community")
+        }
+    }
+    LaunchedEffect(rxLiveRide, currentRoute) {
+        if (rxLiveRide && currentRoute == "community") {
+            navigateToTab("home")
+        }
     }
     val pendingRecapPeriod by app.pendingRecapPeriod.collectAsStateWithLifecycle()
     LaunchedEffect(pendingRecapPeriod) {
         if (pendingRecapPeriod != null) navigateToTab("history")
     }
 
+    val pendingLiveRideInvite by app.pendingLiveRideInvite.collectAsStateWithLifecycle()
     val activeViewingLiveSessionId by app.activeViewingLiveSessionId.collectAsStateWithLifecycle()
+    val groupSessionState by app.groupSessionManager.state.collectAsStateWithLifecycle()
+    val navCoroutineScope = rememberCoroutineScope()
+    var isJoiningLiveRide by remember { mutableStateOf(false) }
+    var liveRideJoinError by remember { mutableStateOf<String?>(null) }
     val pendingWatcherInvite by app.pendingWatcherInvite.collectAsStateWithLifecycle()
     val currentUser by app.authManager.currentUser.collectAsStateWithLifecycle()
     val unitSystem by app.preferencesManager.unitSystem.collectAsStateWithLifecycle()
@@ -384,6 +422,85 @@ fun MainNavigation() {
                 repository = app.liveSessionViewerRepository,
                 imperial = imperial,
                 onDismiss = { app.dismissLiveSessionViewer() },
+                liveRideEnabled = rxLiveRide,
+                groupSession = groupSessionState,
+            )
+        }
+        val liveRideInvite = pendingLiveRideInvite
+        if (rxLiveRide && liveRideInvite != null && currentRoute != "settings") {
+            val navContext = LocalContext.current
+            `in`.shvms.trackme.ui.live.LiveRideJoinSheet(
+                invite = liveRideInvite,
+                repository = app.liveSessionViewerRepository,
+                isAuthenticated = currentUser != null,
+                isJoining = isJoiningLiveRide,
+                errorMessage = liveRideJoinError,
+                onDismiss = {
+                    liveRideJoinError = null
+                    app.consumePendingLiveRideInvite()
+                },
+                onWatch = { sessionId ->
+                    liveRideJoinError = null
+                    app.consumePendingLiveRideInvite()
+                    app.openLiveSessionViewer(sessionId)
+                },
+                onJoin = { activity, watchersCount ->
+                    if (!isJoiningLiveRide) {
+                        isJoiningLiveRide = true
+                        liveRideJoinError = null
+                        navCoroutineScope.launch {
+                            val result = app.liveRideManager.joinFromInvite(
+                                invite = liveRideInvite,
+                                activity = activity,
+                                displayName = currentUser?.displayName,
+                                photoUrl = currentUser?.photoUrl?.toString(),
+                                watchersCount = watchersCount,
+                            )
+                            isJoiningLiveRide = false
+                            if (result.isSuccess) {
+                                app.consumePendingLiveRideInvite()
+                                val hasLocation = androidx.core.content.ContextCompat.checkSelfPermission(
+                                    navContext,
+                                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                if (hasLocation &&
+                                    app.trackingManager.trackingState.value == `in`.shvms.trackme.service.TrackingState.IDLE
+                                ) {
+                                    val persona = activity.toRidePersona()
+                                    app.trackingManager.setSelectedPersona(persona)
+                                    val startIntent = android.content.Intent(
+                                        navContext,
+                                        `in`.shvms.trackme.service.TrackingService::class.java,
+                                    ).apply {
+                                        action = `in`.shvms.trackme.service.TrackingService.ACTION_START_OR_RESUME_SERVICE
+                                    }
+                                    runCatching {
+                                        androidx.core.content.ContextCompat.startForegroundService(navContext, startIntent)
+                                    }
+                                } else if (!hasLocation) {
+                                    app.setPendingQuickStart(
+                                        `in`.shvms.trackme.domain.quickstart.QuickStartRequest(
+                                            persona = activity.toRidePersona(),
+                                            source = `in`.shvms.trackme.domain.quickstart.QuickStartRequest.Source.LIVE_INVITE,
+                                            createdAtMillis = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                }
+                                navigateToTab("home")
+                            } else {
+                                liveRideJoinError = `in`.shvms.trackme.data.remote.formatLiveRideErrorMessage(
+                                    error = result.exceptionOrNull(),
+                                    fallback = strings.liveRideJoinFailed,
+                                    strings = strings,
+                                )
+                            }
+                        }
+                    }
+                },
+                onSignIn = {
+                    liveRideJoinError = null
+                    navigateToTab("settings")
+                },
             )
         }
     }

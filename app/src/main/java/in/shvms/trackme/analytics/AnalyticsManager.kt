@@ -1474,6 +1474,83 @@ object AnalyticsManager {
     fun trackHandsFreeFalseStartAborted(elapsedSeconds: Int, distanceMeters: Int) {
         captureHandsFree(`in`.shvms.trackme.domain.tracking.HandsFreeTelemetryContract.falseStartAborted(elapsedSeconds, distanceMeters))
     }
+
+    // TASK-468 / SCOPE_1.9.8 §14: Live ride enum-only telemetry (no locations, no PII).
+    fun trackLiveRideStarted(source: `in`.shvms.trackme.domain.live.LiveRideStartSource) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_started",
+            properties = mapOf(
+                "platform" to "android",
+                "source" to source.wireValue,
+            ),
+        )
+    }
+
+    fun trackLiveRideLinkShared(
+        target: `in`.shvms.trackme.domain.live.LiveRideLinkShareTarget,
+        ridersCount: Int? = null,
+        watchersCount: Int? = null,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_link_shared",
+            properties = mapOf(
+                "platform" to "android",
+                "target" to target.wireValue,
+                "riders_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(ridersCount),
+                "watchers_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(watchersCount),
+            ),
+        )
+    }
+
+    fun trackLiveRideOpened(
+        platform: `in`.shvms.trackme.domain.live.LiveRideOpenPlatform = `in`.shvms.trackme.domain.live.LiveRideOpenPlatform.APP,
+        hasInvite: Boolean = false,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_opened",
+            properties = mapOf(
+                "platform" to platform.wireValue,
+                "has_invite" to hasInvite,
+            ),
+        )
+    }
+
+    fun trackLiveRideJoined(
+        activity: `in`.shvms.trackme.domain.live.LiveRideActivity,
+        ridersCount: Int? = null,
+        watchersCount: Int? = null,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_joined",
+            properties = mapOf(
+                "platform" to "android",
+                "activity" to activity.wireValue,
+                "riders_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(ridersCount),
+                "watchers_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(watchersCount),
+            ),
+        )
+    }
+
+    fun trackLiveRideLeft(
+        reason: `in`.shvms.trackme.domain.live.LiveRideLeaveReason,
+        ridersCount: Int? = null,
+        watchersCount: Int? = null,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_left",
+            properties = mapOf(
+                "platform" to "android",
+                "reason" to reason.wireValue,
+                "riders_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(ridersCount),
+                "watchers_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(watchersCount),
+            ),
+        )
+    }
 }
 
 enum class RideStartAbortMethod(val analyticsValue: String) {
@@ -1488,6 +1565,7 @@ enum class ActivityStartMethod(val analyticsValue: String) {
     // TASK-357: one-tap start surfaces outside the app.
     SHORTCUT("shortcut"),
     TILE("tile"),
+    LIVE_INVITE("live_invite"),
 }
 
 /**

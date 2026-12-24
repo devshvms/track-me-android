@@ -34,9 +34,9 @@ enum class FeatureFlag(val key: String, val bakedInDefault: Boolean) {
     RX_ROUTE_MARKERS("rx_route_markers", false),
     RX_HIDDEN_MAP_WORK("rx_hidden_map_work", false),
     RX_LIVE_CONTROLS_V2("rx_live_controls_v2", false),
-
     // SCOPE_1.9.8 §13 — Recap videos v1 (fail-closed)
     RX_RECAP("rx_recap", false),
+    RX_LIVE_RIDE("rx_live_ride", false),
 }
 
 /**
