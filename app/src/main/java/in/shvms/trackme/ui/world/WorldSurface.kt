@@ -1,0 +1,205 @@
+package `in`.shvms.trackme.ui.world
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.PowerManager
+import android.view.View
+import android.webkit.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import `in`.shvms.trackme.R
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+import java.util.Calendar
+import java.util.Locale
+
+private const val PAGE = "file:///android_asset/world/world.html"
+
+internal class WorldAssets(context: Context, language: String) {
+    private fun read(context: Context, name: String) = context.assets.open("world/$name.json")
+        .bufferedReader().use { JSONObject(it.readText()) }
+    val data = read(context, "checkpoints")
+    val trail = WorldTrail(data)
+    val lang = language.take(2).lowercase().takeIf { it in setOf("hi","de","fr","ja","es","zh") } ?: "en"
+    val strings = JSONObject().apply {
+        val source = read(context, "strings").getJSONObject("strings")
+        for (key in source.keys()) put(key, source.getJSONObject(key).getString(lang))
+    }
+    fun text(key: String, vararg args: Any): String = strings.getString(key).let {
+        if (args.isEmpty()) it else String.format(Locale.getDefault(), it, *args)
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun localPage(context: Context, bridge: WorldBridge, loaded: () -> Unit, failed: () -> Unit): WebView {
+    return WebView(context).apply {
+        // A wrap-content WebView can resolve the canvas's 100% height to zero.
+        val match = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        layoutParams = android.view.ViewGroup.LayoutParams(match, match)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        settings.apply {
+            allowFileAccess = false // android_asset remains available
+            allowContentAccess = false
+            blockNetworkLoads = true
+            javaScriptEnabled = true
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+            override fun onPageFinished(view: WebView, url: String) {
+                if (url == PAGE) loaded() else failed()
+            }
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                failed()
+            }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                failed()
+                return true
+            }
+        }
+        bridge.attach(this)
+        loadUrl(PAGE)
+    }
+}
+
+@Composable
+internal fun WorldSurface(
+    assets: WorldAssets, progress: WorldProgress, bridge: WorldBridge, motion: Boolean, resolved: Boolean,
+    onTap: (String) -> Unit, onTier: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var battery by remember { mutableStateOf(context.getSystemService(PowerManager::class.java).isPowerSaveMode) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var rendered by remember { mutableStateOf(false) }
+    var hostFrame by remember { mutableStateOf(false) }
+    var lost by remember { mutableStateOf(false) }
+    var running by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    val fallback = when {
+        !motion -> "reduce_motion"
+        battery -> "battery"
+        else -> failure
+    }
+    // TASK-459 will replace these local, offline trail illustrations.
+    val art = when (progress.level) {
+        1 -> R.drawable.progress_trail_starter_town
+        2 -> R.drawable.progress_trail_moving_river_bridge
+        3 -> R.drawable.progress_trail_regular_hills
+        4 -> R.drawable.progress_trail_explorer_mountains
+        5 -> R.drawable.progress_trail_enduring_desert
+        else -> R.drawable.progress_trail_pathfinder_harbour
+    }
+    @Composable fun cover(opacity: Float = 1f) {
+        Image(painterResource(art), null, Modifier.fillMaxSize().alpha(opacity).background(Color(0xFF10293D)), contentScale = ContentScale.Fit)
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) running = false
+            if (event == Lifecycle.Event.ON_START) {
+                battery = context.getSystemService(PowerManager::class.java).isPowerSaveMode
+                running = true
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    if (fallback != null) {
+        cover()
+        LaunchedEffect(fallback) {
+            onTier("fallback")
+            worldEvent("world_fallback_shown", "reason" to fallback)
+        }
+        return
+    }
+    val latestTap by rememberUpdatedState(onTap)
+    val latestTier by rememberUpdatedState(onTier)
+    LaunchedEffect(bridge) {
+        var tier = "medium"
+        bridge.events.collect { event ->
+            when (event) {
+                is WorldEvent.Ready -> {
+                    tier = event.tier
+                    if (hostFrame) latestTier(tier)
+                    rendered = true
+                }
+                is WorldEvent.Tier -> {
+                    if (tier != event.tier && event.reason == "low_fps") {
+                        worldEvent("world_quality_changed", "from" to tier, "to" to event.tier, "reason" to "low_fps")
+                    }
+                    tier = event.tier
+                    if (hostFrame) latestTier(tier)
+                }
+                WorldEvent.HostFrame -> {
+                    hostFrame = true
+                    if (rendered) latestTier(tier)
+                }
+                is WorldEvent.Tap -> latestTap(event.id)
+                WorldEvent.Failed -> failure = "no_webgl"
+                WorldEvent.Lost -> lost = true
+                WorldEvent.Restored -> lost = false
+                else -> Unit // Postcard export is TASK-458.
+            }
+        }
+    }
+    val web = remember(bridge) {
+        runCatching { localPage(context, bridge, {
+            bridge.init(context.resources.displayMetrics.density, assets.lang, assets.strings, assets.data)
+            loaded = true
+        }, { failure = "no_webgl" }) }.getOrNull()
+    }
+    if (web == null) {
+        cover()
+        LaunchedEffect(Unit) { failure = "no_webgl" }
+        return
+    }
+    DisposableEffect(web) {
+        onDispose {
+            bridge.detach()
+            web.stopLoading()
+            web.destroy()
+            rendered = false
+            loaded = false
+            hostFrame = false
+            lost = false
+        }
+    }
+    LaunchedEffect(loaded, running, resolved, progress.minutes) {
+        if (loaded) {
+            if (!running) {
+                bridge.pause()
+                web.onPause()
+            } else {
+                web.onResume()
+                val now = Calendar.getInstance()
+                val country = android.content.res.Resources.getSystem().configuration.locales[0].country
+                bridge.setSeason(country.takeIf { it.matches(Regex("[A-Z]{2}")) } ?: "ZZ", now.get(Calendar.MONTH))
+                bridge.setTime(now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60.0)
+                bridge.setProgress(progress.minutes)
+                bridge.resume()
+                if (resolved && !hostFrame) bridge.confirmFrame()
+            }
+        }
+    }
+    LaunchedEffect(running, loaded, rendered, lost, resolved, hostFrame) {
+        if (running && (lost || !loaded || !rendered || (resolved && !hostFrame))) {
+            delay(if (lost) 2000 else 5000)
+            failure = if (lost) "context_lost" else "no_webgl"
+        }
+    }
+    val alpha by animateFloatAsState(if (loaded && rendered && resolved && hostFrame && !lost) 0f else 1f, label = "World")
+    AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+    if (alpha > 0f) cover(alpha)
+}

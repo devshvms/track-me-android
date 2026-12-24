@@ -155,6 +155,9 @@ fun MainNavigation() {
     // foregroundServiceType="location" Service that the composable does not own, and Home's
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
+    val worldEnabled = `in`.shvms.trackme.ui.world.worldEnabled(app)
+    var worldVisible by remember { mutableStateOf(false) }
+    val hideNavigation = worldEnabled && currentRoute == "home" && worldVisible
     val pendingInvite by app.pendingGroupInvite.collectAsState()
     LaunchedEffect(pendingInvite) {
         if (pendingInvite != null) navigateToTab("community")
@@ -217,7 +220,7 @@ fun MainNavigation() {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !hideNavigation) {
                     NavigationBar {
                         items.forEachIndexed { index, item ->
                             NavigationBarItem(
@@ -233,7 +236,7 @@ fun MainNavigation() {
             }
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize()) {
-                if (useRail) {
+                if (useRail && !hideNavigation) {
                     NavigationRail {
                         items.forEachIndexed { index, item ->
                             NavigationRailItem(
@@ -256,6 +259,9 @@ fun MainNavigation() {
                 ) {
                     composable("home") {
                         HomeScreen(
+                            worldEnabled = worldEnabled,
+                            onWorldVisibility = { worldVisible = it },
+                            onOpenSettingsTab = { navigateToTab("settings") },
                             onOpenCommunity = { navigateToTab("community") },
                             onOpenHistory = { navigateToTab("history") },
                             onOpenProgress = { navController.navigate("gamification_progress") },

@@ -185,6 +185,9 @@ internal object HomeIdleBackdrop {
 
 @Composable
 fun HomeScreen(
+    worldEnabled: Boolean = false,
+    onWorldVisibility: (Boolean) -> Unit = {},
+    onOpenSettingsTab: () -> Unit = {},
     onOpenCommunity: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenProgress: () -> Unit = {},
@@ -249,6 +252,19 @@ fun HomeScreen(
         isTrackingIdle = uiState.trackingState == TrackingState.IDLE,
         explicitGroupMap = explicitGroupMap,
     )
+    val locationPermissionRevokedNotice by app.locationPermissionRevokedNotice.collectAsState()
+    // Keep the existing dashboard whenever it owns an actionable notice or a live session.
+    val showWorld = worldEnabled && presentationMode == HomePresentationMode.IDLE_DASHBOARD &&
+        !showDiscardRideDialog && !showStandbyOneTapNotice && !locationPermissionRevokedNotice &&
+        !uiState.isStandbyActive && uiState.watcherInboxInvite == null &&
+        uiState.liveShareState.status != LiveShareStatus.ACTIVE &&
+        uiState.liveShareState.status != LiveShareStatus.STARTING
+    if (worldEnabled) {
+        DisposableEffect(showWorld) {
+            onWorldVisibility(showWorld)
+            onDispose { onWorldVisibility(false) }
+        }
+    }
     val isInteractiveMap = presentationMode != HomePresentationMode.IDLE_DASHBOARD
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var isLifecycleVisible by remember { mutableStateOf(true) }
@@ -382,7 +398,6 @@ fun HomeScreen(
         explicitGroupMap = false
     }
     val recoveryNotice by app.recoveryNotice.collectAsState()
-    val locationPermissionRevokedNotice by app.locationPermissionRevokedNotice.collectAsState()
     // B1: durable one-shot post-ride reveal (null unless a good ride was just saved).
     val pendingReveal by app.pendingRevealStore.pending.collectAsState()
     // B2: weekly recap for a completed week (null unless one is pending on foreground).
@@ -1037,6 +1052,7 @@ fun HomeScreen(
 
     // B1: surface the post-ride reveal once, when Home is composed after a good ride. Telemetry
     // fires only when the reveal is actually shown (keyed on ride ID → exactly once per reveal).
+    var worldReplayRide by remember { mutableStateOf<Long?>(null) }
     pendingReveal?.let { reveal ->
         LaunchedEffect(reveal.rideId) {
             `in`.shvms.trackme.analytics.AnalyticsManager.trackPostRideRevealShown(reveal.revealType)
@@ -1047,6 +1063,7 @@ fun HomeScreen(
             autoTripChainingEnabled = uiState.autoTripChainingEnabled,
             onEnableHandsFree = viewModel::enableHandsFreeFromPostRideReveal,
             onDismiss = {
+                if (worldEnabled) worldReplayRide = reveal.rideId
                 app.pendingRevealStore.consume(reveal.rideId)
                 // B4: dismissing a good-ride reveal is a peak moment — ask an eligible, happy
                 // user for a review (self-gated by ReviewPromptPolicy; OS throttles on top).
@@ -1141,13 +1158,13 @@ fun HomeScreen(
     var dashboardEntryTracked by remember { mutableStateOf(false) }
     var dashboardInsightTracked by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(
-        presentationMode,
+        presentationMode, showWorld,
         uiState.dashboardSummaryResolved,
         uiState.isDashboardReconciling,
         uiState.dashboardSummary.historyBucket,
         uiState.dashboardSummary.insight,
     ) {
-        if (presentationMode != HomePresentationMode.IDLE_DASHBOARD) {
+        if (showWorld || presentationMode != HomePresentationMode.IDLE_DASHBOARD) {
             dashboardEntryTracked = false
             dashboardInsightTracked = null
         } else if (uiState.dashboardSummaryResolved &&
@@ -1164,8 +1181,8 @@ fun HomeScreen(
             }
         }
     }
-    LaunchedEffect(presentationMode, uiState.dashboardSummary.latestActivity?.localId) {
-        if (presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
+    LaunchedEffect(presentationMode, showWorld, uiState.dashboardSummary.latestActivity?.localId) {
+        if (!showWorld && presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
             uiState.dashboardSummary.latestActivity?.localId?.let(viewModel::loadDashboardRoute)
         }
     }
@@ -1384,6 +1401,64 @@ fun HomeScreen(
             onToggleWatcherAutoNotify = viewModel::toggleWatcherAutoNotify,
             onRemoveWatcher = viewModel::removeTrustedWatcher,
         )
+    }
+
+    if (showWorld) {
+        val language by app.preferencesManager.appLanguage.collectAsState()
+        var groupOptions by rememberSaveable { mutableStateOf(false) }
+        if (groupOptions) {
+            fun request(action: TrackMeApp.GroupEntryAction) {
+                groupOptions = false
+                app.requestGroupAction(action)
+                onOpenCommunity()
+            }
+            AlertDialog(
+                onDismissRequest = { groupOptions = false },
+                title = { Text(strings.groupSignedOutTitle) },
+                confirmButton = { TextButton(onClick = { request(TrackMeApp.GroupEntryAction.CREATE) }) {
+                    Text(strings.groupCreate)
+                } },
+                dismissButton = { TextButton(onClick = { request(TrackMeApp.GroupEntryAction.JOIN) }) {
+                    Text(strings.groupJoinWithCode)
+                } },
+            )
+        }
+        `in`.shvms.trackme.ui.world.WorldHomeScreen(
+            summary = uiState.dashboardSummary,
+            replayMinutes = uiState.dashboardSummary.latestActivity
+                ?.takeIf { it.localId == worldReplayRide }?.activeDurationMillis?.div(60_000.0),
+            onReplayConsumed = { worldReplayRide = null },
+            resolved = uiState.dashboardSummaryResolved && !uiState.isDashboardReconciling,
+            language = language,
+            motion = systemAnimationsEnabled,
+            mode = strings.personaLabel(uiState.selectedDashboardPersona),
+            watchers = uiState.trustedWatchers.count { it.autoNotify },
+            onStart = {
+                val method = if (dashboardSelectionCameFromPicker) ActivityStartMethod.PERSONA_PICKER
+                    else ActivityStartMethod.PRIMARY
+                dashboardSelectionCameFromPicker = false
+                beginDashboardStart(uiState.selectedDashboardPersona, method)
+            },
+            onMode = { showDashboardPersonaPicker = true },
+            onHistory = onOpenHistory,
+            onGroups = {
+                when {
+                    groupSession.isActive -> {
+                        AnalyticsManager.trackHomeGroupMapOpened()
+                        explicitGroupMap = true
+                    }
+                    else -> groupOptions = true
+                }
+            },
+            onCommunity = onOpenCommunity,
+            onLive = {
+                if (groupSession.isActive) messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
+                else showHomeSharing = true
+            },
+            onSettings = onOpenSettingsTab,
+            onProgress = onOpenProgress,
+        )
+        return
     }
 
     Scaffold(

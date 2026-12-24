@@ -7,5 +7,6 @@
     
     <!-- Exclude Sensitive Shared Preferences containing credentials/session tokens -->
     <exclude domain="sharedpref" path="trackme_prefs.xml"/>
+    <exclude domain="sharedpref" path="trackme_world.xml"/>
     <exclude domain="sharedpref" path="sync_prefs.xml"/>
 </full-backup-content>
