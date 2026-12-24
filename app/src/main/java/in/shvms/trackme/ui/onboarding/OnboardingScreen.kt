@@ -111,19 +111,27 @@ fun OnboardingScreen(onFinish: (OnboardingOutcome) -> Unit) {
                 Lifecycle.Event.ON_RESUME -> {
                     dwell.resume(pager.settledPage)
                     if (!awaitingLocationDialog) {
-                        val fine = hasLocation(context)
-                        val coarse = hasCoarseLocation(context)
-                        val current = when {
-                            fine -> "precise"
-                            coarse -> "approximate"
-                            lastObservedLocationResult != null -> "denied_permanently"
-                            else -> null
-                        }
-                        if (current != null && current != lastObservedLocationResult && lastObservedLocationResult != null) {
-                            lastObservedLocationResult = current
+                        val activity = context.findActivity()
+                        val shouldShowRationale = activity?.let {
+                            androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                                it,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                            )
+                        } ?: false
+                        val prefs = (context.applicationContext as? `in`.shvms.trackme.TrackMeApp)?.preferencesManager
+                        val decision = `in`.shvms.trackme.analytics.Week1FunnelTelemetry.resolveLocationResumeChange(
+                            lastObservedWire = lastObservedLocationResult,
+                            fineGranted = hasLocation(context),
+                            coarseGranted = hasCoarseLocation(context),
+                            hasAskedBefore = prefs?.hasAskedLocationPermission() ?: (lastObservedLocationResult != null),
+                            shouldShowRationale = shouldShowRationale,
+                        )
+                        if (decision?.emitResult != null) {
+                            lastObservedLocationResult = decision.observedWire
+                            prefs?.setLastReportedLocationPermission(decision.observedWire)
                             OnboardingGate.recordLocationPermissionResult(
                                 context,
-                                resultWire = current,
+                                resultWire = decision.emitResult.wire,
                                 surfaceWire = "settings_return",
                             )
                         }
@@ -170,7 +178,7 @@ fun OnboardingScreen(onFinish: (OnboardingOutcome) -> Unit) {
         val fine = result[Manifest.permission.ACCESS_FINE_LOCATION] == true || hasLocation(context)
         val coarse = result[Manifest.permission.ACCESS_COARSE_LOCATION] == true || hasCoarseLocation(context)
         val granted = fine || coarse
-        val activity = context as? android.app.Activity
+        val activity = context.findActivity()
         val shouldShowRationale = activity?.let {
             androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
                 it,
@@ -705,6 +713,12 @@ private fun ReadyPage(
 // ---------------------------------------------------------------------------------------------
 // Platform helpers
 // ---------------------------------------------------------------------------------------------
+
+private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 private fun hasLocation(context: Context): Boolean =
     androidx.core.content.ContextCompat.checkSelfPermission(

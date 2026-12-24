@@ -94,6 +94,38 @@ class Week1FunnelTelemetryTest {
     }
 
     @Test
+    fun `resume resolution suppresses false denied_permanently after first denial`() {
+        val unchanged = Week1FunnelTelemetry.resolveLocationResumeChange(
+            lastObservedWire = "denied",
+            fineGranted = false,
+            coarseGranted = false,
+            hasAskedBefore = true,
+            shouldShowRationale = true,
+        )
+        assertEquals("denied", unchanged?.observedWire)
+        assertEquals(null, unchanged?.emitResult)
+
+        val grantedInSettings = Week1FunnelTelemetry.resolveLocationResumeChange(
+            lastObservedWire = "denied",
+            fineGranted = true,
+            coarseGranted = true,
+            hasAskedBefore = true,
+            shouldShowRationale = false,
+        )
+        assertEquals("precise", grantedInSettings?.observedWire)
+        assertEquals(Week1FunnelTelemetry.LocationPermissionResult.PRECISE, grantedInSettings?.emitResult)
+
+        val neverPrompted = Week1FunnelTelemetry.resolveLocationResumeChange(
+            lastObservedWire = null,
+            fineGranted = false,
+            coarseGranted = false,
+            hasAskedBefore = false,
+            shouldShowRationale = false,
+        )
+        assertEquals(null, neverPrompted)
+    }
+
+    @Test
     fun `onboarding step viewed fires once per step and only sends allowed keys`() {
         AnalyticsManager.trackOnboardingStepViewed("welcome", 0)
         AnalyticsManager.trackOnboardingStepViewed("welcome", 0)

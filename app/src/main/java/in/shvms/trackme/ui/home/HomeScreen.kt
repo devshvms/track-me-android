@@ -291,7 +291,7 @@ fun HomeScreen(
                 if (!awaitingLocationDialog) {
                     val prefs = app.preferencesManager
                     val prev = prefs.getLastReportedLocationPermission()
-                    val activity = context as? android.app.Activity
+                    val activity = context.findActivity()
                     val shouldShowRationale = activity?.let {
                         androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
                             it,
@@ -737,7 +737,7 @@ fun HomeScreen(
                 hasCoarseLocationPermission()
             val prefs = (context.applicationContext as? TrackMeApp)?.preferencesManager
             prefs?.markLocationPermissionAsked()
-            val activity = context as? android.app.Activity
+            val activity = context.findActivity()
             val shouldShowRationale = activity?.let {
                 androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
                     it,

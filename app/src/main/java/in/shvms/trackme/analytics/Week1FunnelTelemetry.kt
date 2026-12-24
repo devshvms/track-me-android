@@ -88,6 +88,11 @@ object Week1FunnelTelemetry {
         }
     }
 
+    data class LocationResumeDecision(
+        val observedWire: String,
+        val emitResult: LocationPermissionResult?,
+    )
+
     fun classifyLocationPermission(
         fineGranted: Boolean,
         coarseGranted: Boolean,
@@ -98,6 +103,31 @@ object Week1FunnelTelemetry {
         coarseGranted -> LocationPermissionResult.APPROXIMATE
         hasAskedBefore && !shouldShowRationale -> LocationPermissionResult.DENIED_PERMANENTLY
         else -> LocationPermissionResult.DENIED
+    }
+
+    /**
+     * Evaluates an ON_RESUME permission check against the last observed state so a first denial
+     * never misclassifies an unchanged resume as `denied_permanently`.
+     */
+    fun resolveLocationResumeChange(
+        lastObservedWire: String?,
+        fineGranted: Boolean,
+        coarseGranted: Boolean,
+        hasAskedBefore: Boolean,
+        shouldShowRationale: Boolean,
+    ): LocationResumeDecision? {
+        if (lastObservedWire == null) return null
+        val current = classifyLocationPermission(
+            fineGranted = fineGranted,
+            coarseGranted = coarseGranted,
+            hasAskedBefore = hasAskedBefore,
+            shouldShowRationale = shouldShowRationale,
+        )
+        return if (current.wire != lastObservedWire) {
+            LocationResumeDecision(observedWire = current.wire, emitResult = current)
+        } else {
+            LocationResumeDecision(observedWire = lastObservedWire, emitResult = null)
+        }
     }
 
     fun onboardingStepViewedProperties(step: String, stepIndex: Int): Map<String, Any> = mapOf(
