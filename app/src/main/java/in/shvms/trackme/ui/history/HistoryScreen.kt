@@ -120,9 +120,9 @@ fun HistoryScreen(
     LaunchedEffect(rxRecapEnabled, pendingRecapPeriod) {
         val pending = pendingRecapPeriod
         if (rxRecapEnabled && pending != null) {
-            app.consumePendingRecapPeriod()
-            recapDialogSource = "notification"
-            recapDialogPeriod = pending
+            val req = app.consumePendingRecapRequest() ?: return@LaunchedEffect
+            recapDialogSource = req.source
+            recapDialogPeriod = req.period
         }
     }
 

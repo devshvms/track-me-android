@@ -26,6 +26,12 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val navHome: String = s("navHome", "Home")
     val navHistory: String = s("navHistory", "History")
     val navSettings: String = s("navSettings", "Settings")
+    val navYou: String = s("navYou", "You")
+    val classicLastTripTitle: String = s("classicLastTripTitle", "Last trip")
+    val classicLevelNext: String = s("classicLevelNext", "Next: %1\$s")
+    val classicRecapReadyTitle: String = s("classicRecapReadyTitle", "Recap ready")
+    val classicRecapReadySubtitle: String = s("classicRecapReadySubtitle", "Preview and share your trips as a short video")
+    val classicWeeklyGoalRatioA11y: String = s("classicWeeklyGoalRatioA11y", "Weekly goal %1\$d of %2\$d trips")
 
     // Gamification
     val gamificationLevel1: String = s("gamificationLevel1", "Starter")
@@ -1675,6 +1681,12 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "Inicio",
             "navHistory" to "Historial",
             "navSettings" to "Ajustes",
+            "navYou" to "Tú",
+            "classicLastTripTitle" to "Último viaje",
+            "classicLevelNext" to "Siguiente: %1\$s",
+            "classicRecapReadyTitle" to "Resumen listo",
+            "classicRecapReadySubtitle" to "Previsualiza y comparte tus recorridos en un video corto",
+            "classicWeeklyGoalRatioA11y" to "Meta semanal: %1\$d de %2\$d viajes",
             "startTracking" to "Iniciar Viaje",
             "mapLayers" to "Capas del mapa",
             "mapLayersExpanded" to "Expandido",
@@ -2686,6 +2698,12 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "Accueil",
             "navHistory" to "Historique",
             "navSettings" to "Paramètres",
+            "navYou" to "Vous",
+            "classicLastTripTitle" to "Dernier trajet",
+            "classicLevelNext" to "Suivant : %1\$s",
+            "classicRecapReadyTitle" to "Récap prêt",
+            "classicRecapReadySubtitle" to "Prévisualisez et partagez vos trajets en courte vidéo",
+            "classicWeeklyGoalRatioA11y" to "Objectif hebdo : %1\$d sur %2\$d trajets",
             "startTracking" to "Démarrer Trajet",
             "mapLayers" to "Couches de carte",
             "mapLayersExpanded" to "Ouvert",
@@ -3697,6 +3715,12 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "Start",
             "navHistory" to "Verlauf",
             "navSettings" to "Einstellungen",
+            "navYou" to "Du",
+            "classicLastTripTitle" to "Letzte Aktivität",
+            "classicLevelNext" to "Nächstes: %1\$s",
+            "classicRecapReadyTitle" to "Rückblick bereit",
+            "classicRecapReadySubtitle" to "Vorschau ansehen und Touren als kurzes Video teilen",
+            "classicWeeklyGoalRatioA11y" to "Wochenziel: %1\$d von %2\$d Touren",
             "startTracking" to "Fahrt Starten",
             "mapLayers" to "Kartenebenen",
             "mapLayersExpanded" to "Geöffnet",
@@ -4708,6 +4732,12 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "होम",
             "navHistory" to "इतिहास",
             "navSettings" to "सेटिंग्स",
+            "navYou" to "आप",
+            "classicLastTripTitle" to "पिछली यात्रा",
+            "classicLevelNext" to "अगला: %1\$s",
+            "classicRecapReadyTitle" to "रीकैप तैयार है",
+            "classicRecapReadySubtitle" to "अपनी यात्राओं का छोटा वीडियो देखें और शेयर करें",
+            "classicWeeklyGoalRatioA11y" to "साप्ताहिक लक्ष्य: %2\$d में से %1\$d ट्रिप",
             "startTracking" to "यात्रा शुरू करें",
             "mapLayers" to "मानचित्र परतें",
             "mapLayersExpanded" to "विस्तृत",
@@ -5719,6 +5749,12 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "ホーム",
             "navHistory" to "履歴",
             "navSettings" to "設定",
+            "navYou" to "あなた",
+            "classicLastTripTitle" to "前回のアクティビティ",
+            "classicLevelNext" to "次: %1\$s",
+            "classicRecapReadyTitle" to "リキャップの準備完了",
+            "classicRecapReadySubtitle" to "記録したルートを短い動画でプレビューして共有",
+            "classicWeeklyGoalRatioA11y" to "週間目標: %2\$d回中%1\$d回",
             "startTracking" to "記録を開始",
             "mapLayers" to "地図レイヤー",
             "mapLayersExpanded" to "展開",
@@ -6730,6 +6766,12 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "首页",
             "navHistory" to "历史",
             "navSettings" to "设置",
+            "navYou" to "你",
+            "classicLastTripTitle" to "上次行程",
+            "classicLevelNext" to "下一级：%1\$s",
+            "classicRecapReadyTitle" to "回顾已就绪",
+            "classicRecapReadySubtitle" to "预览并将你的行程分享为短视频",
+            "classicWeeklyGoalRatioA11y" to "每周目标：%1\$d/%2\$d 次",
             "startTracking" to "开始记录",
             "mapLayers" to "地图图层",
             "mapLayersExpanded" to "已展开",

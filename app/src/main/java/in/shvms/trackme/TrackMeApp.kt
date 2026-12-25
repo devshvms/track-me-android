@@ -188,18 +188,21 @@ class TrackMeApp : Application() {
     lateinit var recapPreferencesStore: `in`.shvms.trackme.data.local.RecapPreferencesStore
         private set
 
-    private val _pendingRecapPeriod = MutableStateFlow<`in`.shvms.trackme.domain.recap.RecapPeriod?>(null)
-    val pendingRecapPeriod = _pendingRecapPeriod.asStateFlow()
+    internal val recapOpenState = `in`.shvms.trackme.domain.recap.RecapOpenState()
+    val pendingRecapPeriod = recapOpenState.pendingPeriod
 
-    fun requestOpenRecapVideo(period: `in`.shvms.trackme.domain.recap.RecapPeriod) {
-        _pendingRecapPeriod.value = period
+    fun requestOpenRecapVideo(
+        period: `in`.shvms.trackme.domain.recap.RecapPeriod,
+        source: String = `in`.shvms.trackme.domain.recap.PendingRecapRequest.SOURCE_NOTIFICATION,
+    ) {
+        recapOpenState.request(period, source)
     }
 
-    fun consumePendingRecapPeriod(): `in`.shvms.trackme.domain.recap.RecapPeriod? {
-        val value = _pendingRecapPeriod.value
-        _pendingRecapPeriod.value = null
-        return value
-    }
+    fun consumePendingRecapPeriod(): `in`.shvms.trackme.domain.recap.RecapPeriod? =
+        recapOpenState.consume()?.period
+
+    fun consumePendingRecapRequest(): `in`.shvms.trackme.domain.recap.PendingRecapRequest? =
+        recapOpenState.consume()
 
     /** TASK-422 Slice 2b: keeps stored Run/Walk awards in step with the history ("Wait" gate). */
     internal lateinit var achievementSync: `in`.shvms.trackme.domain.achievements.AchievementSync
