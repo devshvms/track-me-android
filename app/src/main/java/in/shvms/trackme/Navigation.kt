@@ -196,6 +196,10 @@ fun MainNavigation() {
             navigateToTab("home")
         }
     }
+    val pendingRecapPeriod by app.pendingRecapPeriod.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingRecapPeriod) {
+        if (pendingRecapPeriod != null) navigateToTab("history")
+    }
 
     val pendingLiveRideInvite by app.pendingLiveRideInvite.collectAsStateWithLifecycle()
     val activeViewingLiveSessionId by app.activeViewingLiveSessionId.collectAsStateWithLifecycle()

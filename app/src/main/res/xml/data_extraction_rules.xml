@@ -10,6 +10,7 @@
         <exclude domain="sharedpref" path="trackme_prefs.xml"/>
         <exclude domain="sharedpref" path="trackme_world.xml"/>
         <exclude domain="sharedpref" path="sync_prefs.xml"/>
+        <exclude domain="sharedpref" path="trackme_recap_place_cache.xml"/>
     </cloud-backup>
     <device-transfer>
         <!-- Exclude Room Database containing GPS coordinates history -->
@@ -21,5 +22,6 @@
         <exclude domain="sharedpref" path="trackme_prefs.xml"/>
         <exclude domain="sharedpref" path="trackme_world.xml"/>
         <exclude domain="sharedpref" path="sync_prefs.xml"/>
+        <exclude domain="sharedpref" path="trackme_recap_place_cache.xml"/>
     </device-transfer>
 </data-extraction-rules>

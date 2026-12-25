@@ -88,6 +88,7 @@ class MainActivity : AppCompatActivity() {
     }
     handleQuickStart(intent)
     handleWeeklyRecap(intent)
+    handleRecapVideoIntent(intent)
     handleFirstTripNudge(intent)
 
     pipDashboardStateSource = PiPDashboardStateSource(
@@ -255,6 +256,7 @@ class MainActivity : AppCompatActivity() {
       }
       handleQuickStart(intent)
       handleWeeklyRecap(intent)
+      handleRecapVideoIntent(intent)
       handleFirstTripNudge(intent)
   }
 
@@ -345,6 +347,15 @@ class MainActivity : AppCompatActivity() {
           markRecapOpenedFromNotification()
           checkWeeklyRecap()
       }
+      intent.action = null
+  }
+
+  private fun handleRecapVideoIntent(intent: android.content.Intent?) {
+      if (intent?.action != ACTION_OPEN_RECAP_VIDEO) return
+      val periodKey = intent.getStringExtra(EXTRA_RECAP_PERIOD)
+      val period = `in`.shvms.trackme.domain.recap.RecapPeriod.entries.firstOrNull { it.key == periodKey }
+          ?: `in`.shvms.trackme.domain.recap.RecapPeriod.MONTH
+      (applicationContext as? TrackMeApp)?.requestOpenRecapVideo(period)
       intent.action = null
   }
 
@@ -547,8 +558,10 @@ class MainActivity : AppCompatActivity() {
 
   companion object {
       const val ACTION_OPEN_WEEKLY_RECAP = "in.shvms.trackme.action.OPEN_WEEKLY_RECAP"
+      const val ACTION_OPEN_RECAP_VIDEO = "in.shvms.trackme.action.OPEN_RECAP_VIDEO"
       const val ACTION_OPEN_FIRST_TRIP_NUDGE = "in.shvms.trackme.action.OPEN_FIRST_TRIP_NUDGE"
       const val EXTRA_WEEK_KEY = "extra_week_key"
+      const val EXTRA_RECAP_PERIOD = "extra_recap_period"
       const val EXTRA_RIDE_COUNT = "extra_ride_count"
       const val EXTRA_DISTANCE_KM = "extra_distance_km"
   }
