@@ -11,16 +11,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import `in`.shvms.trackme.domain.home.HomeDashboardSummary
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import kotlin.math.ceil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import `in`.shvms.trackme.R
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 private val ink = Color(0xFF10293D)
 private val glow = Color(0xFF68EAF1)
@@ -29,13 +35,28 @@ private val glow = Color(0xFF68EAF1)
 internal fun WorldHomeScreen(
     summary: HomeDashboardSummary, resolved: Boolean, language: String, motion: Boolean,
     mode: String, watchers: Int, onStart: () -> Unit, onMode: () -> Unit,
-    onHistory: () -> Unit, onGroups: () -> Unit, onCommunity: () -> Unit, onLive: () -> Unit,
+    onHistory: () -> Unit, onSelectWorld: ((Boolean) -> Unit)?, liveRide: Boolean, imperial: Boolean, onLive: () -> Unit,
     onSettings: () -> Unit, onProgress: () -> Unit,
     replayMinutes: Double? = null, onReplayConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
-    val assets = remember(language) { WorldAssets(context, language) }
+    val loaded by produceState<Result<WorldAssets>?>(null, language) {
+        value = withContext(Dispatchers.IO) { runCatching { WorldAssets(context.applicationContext, language) } }
+    }
+    val assets = loaded?.getOrNull()
+    if (assets == null) {
+        Box(Modifier.fillMaxSize().background(ink).safeDrawingPadding(), contentAlignment = Alignment.Center) {
+            if (loaded == null) CircularProgressIndicator(color = glow)
+            else {
+                Button(onClick = onStart) { Text(strings.notifReadyForNextTripStartAction) }
+                if (onSelectWorld != null) Box(Modifier.align(Alignment.TopCenter)) { ViewSwitch(true, onSelectWorld) }
+            }
+        }
+        return
+    }
+    val compact = LocalConfiguration.current.screenHeightDp < 500
+    val icons = IconButtonDefaults.filledIconButtonColors(containerColor = ink, contentColor = glow)
     val trail = assets.trail
     val bridge = remember(assets) { WorldBridge(trail.checkpoints.map { it.id }.toSet()) }
     val prefs = remember { context.getSharedPreferences(WORLD_PREFS, Context.MODE_PRIVATE) }
@@ -110,19 +131,23 @@ internal fun WorldHomeScreen(
                             style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Surface(onClick = { showWeek = true }, shape = RoundedCornerShape(20.dp), color = ink) {
-                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(progress = { week.fill }, modifier = Modifier.size(32.dp),
-                            color = glow, trackColor = Color.White.copy(alpha = .22f))
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text("${week.trips}/$goal", color = Color.White)
-                            Text(assets.text("world_this_week"), color = glow, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                FilledIconButton(onClick = { open("settings", onSettings) }) {
+                if (onSelectWorld != null) ViewSwitch(true, onSelectWorld)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                FilledIconButton(colors = icons, onClick = { open("settings", onSettings) }) {
                     Icon(Icons.Default.Settings, strings.navSettings)
+                }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Surface(onClick = { open("live_share", onLive) }, color = ink, contentColor = glow,
+                    shape = RoundedCornerShape(24.dp)) {
+                    Row(Modifier.padding(horizontal = 14.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ShareLocation, null)
+                        Text(if (liveRide) strings.liveRideTitle else assets.text("hub_live_share"))
+                        if (watchers > 0) Badge { Text(watchers.toString(), Modifier.clearAndSetSemantics {
+                            contentDescription = assets.text("world_auto_notify_badge_a11y", watchers)
+                        }) }
+                    }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -147,31 +172,57 @@ internal fun WorldHomeScreen(
                         bridge.setProgress(progress.minutes)
                     }) { Text(strings.obSkip) }
                 }
-                if (tier != null && tier != "fallback") FilledIconButton(modifier = Modifier.align(Alignment.TopEnd), onClick = {
+                if (tier != null && tier != "fallback") FilledIconButton(colors = icons, modifier = Modifier.align(Alignment.TopEnd), onClick = {
                     preset = CameraPreset.entries[(preset.ordinal + 1) % CameraPreset.entries.size]
                     bridge.camera(preset)
                     worldEvent("world_camera_used", "preset" to preset.name.lowercase())
                 }) { Icon(Icons.Default.Explore, assets.text("world_map_view")) }
             }
+            if (replayFrom == null && !compact) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Surface(onClick = { open("history", onHistory) }, color = ink, contentColor = Color.White,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        val last = summary.latestActivity
+                        if (last == null) Text(strings.navHistory)
+                        else {
+                            val day = java.text.SimpleDateFormat("EEE", java.util.Locale.forLanguageTag(assets.lang))
+                                .format(java.util.Date(last.startedAtEpochMillis))
+                            Text(worldResources(assets.lang).getString(R.string.world_last_trip, day), style = MaterialTheme.typography.labelSmall)
+                            Text(`in`.shvms.trackme.domain.UnitFormatter.rideDistance(last.distanceMeters, imperial), color = glow)
+                        }
+                    }
+                }
+                Surface(onClick = { showWeek = true }, shape = RoundedCornerShape(20.dp), color = ink) {
+                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(progress = { week.fill }, modifier = Modifier.size(32.dp),
+                            color = glow, trackColor = Color.White.copy(alpha = .22f))
+                        Spacer(Modifier.width(6.dp))
+                        Column {
+                            Text("${week.trips}/$goal", color = Color.White)
+                            Text(assets.text("world_this_week"), color = glow, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
             Surface(color = ink, contentColor = Color.White, shape = RoundedCornerShape(26.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Destination(Icons.Default.History, strings.navHistory) { open("history", onHistory) }
-                    Destination(Icons.Default.Groups, assets.text("hub_groups")) { open("groups", onGroups) }
-                    Column(Modifier.weight(1.35f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        TextButton(onClick = onMode, contentPadding = PaddingValues(0.dp)) {
+                    if (compact) {
+                        IconButton(onClick = { open("history", onHistory) }) { Icon(Icons.Default.History, strings.navHistory) }
+                        TextButton(onClick = { showWeek = true }) { Text(assets.text("world_this_week"), color = glow) }
+                    }
+                    Row(Modifier.weight(1f).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onMode, modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
                             Text(mode, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Icon(Icons.Default.ArrowDropDown, null, tint = glow)
                         }
                         Button(onClick = {
                             worldEvent("home_world_start_tapped", "state" to state, "coach_shown" to coach)
                             onStart()
-                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = glow, contentColor = ink),
                             contentPadding = PaddingValues(2.dp)) { Text(strings.notifReadyForNextTripStartAction) }
                     }
-                    Destination(Icons.Default.ShareLocation, assets.text("hub_live_share"), watchers,
-                        assets.text("world_auto_notify_badge_a11y", watchers)) { open("live_share", onLive) }
-                    Destination(Icons.Default.Public, strings.navCommunity) { open("community", onCommunity) }
                 }
             }
         }
@@ -198,16 +249,61 @@ internal fun WorldHomeScreen(
     }
 }
 
+
 @Composable
-private fun RowScope.Destination(icon: ImageVector, label: String, count: Int = 0,
-    description: String = "", action: () -> Unit) {
-    Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = action)
-        .heightIn(min = 54.dp).padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
-        BadgedBox(badge = { if (count > 0) Badge { Text(count.toString(), Modifier.clearAndSetSemantics {
-            contentDescription = description
-        }) } }) { Icon(icon, null, tint = glow) }
-        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = TextAlign.Center,
-            overflow = TextOverflow.Ellipsis)
+private fun ViewSwitch(world: Boolean, select: (Boolean) -> Unit) {
+    Row(Modifier.background(ink, RoundedCornerShape(24.dp)).selectableGroup()) {
+        for (option in listOf(false, true)) {
+            val active = world == option
+            Box(Modifier.background(if (active) glow else ink, RoundedCornerShape(24.dp))
+                .selectable(active, role = Role.RadioButton, onClick = { select(option) })
+                .sizeIn(minWidth = 56.dp, minHeight = 48.dp), contentAlignment = Alignment.Center) {
+                Text(if (option) "2027" else "2026", color = if (active) ink else Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ClassicSwitch(language: String, hint: Boolean, dismiss: () -> Unit, select: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        ViewSwitch(false, select)
+        if (hint) {
+            TextButton(onClick = { select(true) }) { Text(worldResources(language).getString(R.string.world_try_home)) }
+            LaunchedEffect(language) { delay(6000); dismiss() }
+        }
+    }
+}
+
+@Composable
+internal fun TrackHomeView(world: Boolean) {
+    var previous by remember { mutableStateOf<Boolean?>(null) }
+    LifecycleResumeEffect(world) {
+        val start = android.os.SystemClock.elapsedRealtime()
+        val view = viewName(world)
+        val source = if (previous != null && previous != world) "toggle" else "launch"
+        previous = world
+        worldEvent("home_view_shown", "view" to view, "source" to source)
+        onPauseOrDispose {
+            val seconds = (android.os.SystemClock.elapsedRealtime() - start) / 1000
+            worldEvent("home_view_session", "view" to view, "seconds" to viewSessionBucket(seconds))
+        }
+    }
+}
+
+internal fun viewSessionBucket(seconds: Long) = when {
+    seconds < 10 -> "lt10"
+    seconds < 30 -> "10_30"
+    seconds < 120 -> "30_120"
+    else -> "gt120"
+}
+
+@Composable
+private fun worldResources(language: String): android.content.res.Resources {
+    val context = LocalContext.current
+    return remember(context, language) {
+        val config = android.content.res.Configuration(context.resources.configuration)
+        config.setLocale(java.util.Locale.forLanguageTag(language.ifBlank { "en" }))
+        context.createConfigurationContext(config).resources
     }
 }

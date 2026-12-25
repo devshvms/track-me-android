@@ -186,6 +186,9 @@ internal object HomeIdleBackdrop {
 @Composable
 fun HomeScreen(
     worldEnabled: Boolean = false,
+    onSelectWorld: ((Boolean) -> Unit)? = null,
+    showWorldHint: Boolean = false,
+    dismissWorldHint: () -> Unit = {},
     onWorldVisibility: (Boolean) -> Unit = {},
     onOpenSettingsTab: () -> Unit = {},
     onOpenCommunity: () -> Unit = {},
@@ -257,11 +260,16 @@ fun HomeScreen(
     )
     val locationPermissionRevokedNotice by app.locationPermissionRevokedNotice.collectAsState()
     // Keep the existing dashboard whenever it owns an actionable notice or a live session.
-    val showWorld = worldEnabled && presentationMode == HomePresentationMode.IDLE_DASHBOARD &&
+    val canSwitchHome = presentationMode == HomePresentationMode.IDLE_DASHBOARD &&
         !showDiscardRideDialog && !showStandbyOneTapNotice && !locationPermissionRevokedNotice &&
         !uiState.isStandbyActive && uiState.watcherInboxInvite == null &&
         uiState.liveShareState.status != LiveShareStatus.ACTIVE &&
         uiState.liveShareState.status != LiveShareStatus.STARTING
+    val showWorld = worldEnabled && canSwitchHome
+    val worldLanguage by app.preferencesManager.appLanguage.collectAsState()
+    if (canSwitchHome && onSelectWorld != null) {
+        `in`.shvms.trackme.ui.world.TrackHomeView(worldEnabled)
+    }
     if (worldEnabled) {
         DisposableEffect(showWorld) {
             onWorldVisibility(showWorld)
@@ -1558,32 +1566,13 @@ fun HomeScreen(
     }
 
     if (showWorld) {
-        val language by app.preferencesManager.appLanguage.collectAsState()
-        var groupOptions by rememberSaveable { mutableStateOf(false) }
-        if (groupOptions) {
-            fun request(action: TrackMeApp.GroupEntryAction) {
-                groupOptions = false
-                app.requestGroupAction(action)
-                onOpenCommunity()
-            }
-            AlertDialog(
-                onDismissRequest = { groupOptions = false },
-                title = { Text(strings.groupSignedOutTitle) },
-                confirmButton = { TextButton(onClick = { request(TrackMeApp.GroupEntryAction.CREATE) }) {
-                    Text(strings.groupCreate)
-                } },
-                dismissButton = { TextButton(onClick = { request(TrackMeApp.GroupEntryAction.JOIN) }) {
-                    Text(strings.groupJoinWithCode)
-                } },
-            )
-        }
         `in`.shvms.trackme.ui.world.WorldHomeScreen(
             summary = uiState.dashboardSummary,
             replayMinutes = uiState.dashboardSummary.latestActivity
                 ?.takeIf { it.localId == worldReplayRide }?.activeDurationMillis?.div(60_000.0),
             onReplayConsumed = { worldReplayRide = null },
             resolved = uiState.dashboardSummaryResolved && !uiState.isDashboardReconciling,
-            language = language,
+            language = worldLanguage,
             motion = systemAnimationsEnabled,
             mode = strings.personaLabel(uiState.selectedDashboardPersona),
             watchers = uiState.trustedWatchers.count { it.autoNotify },
@@ -1595,16 +1584,9 @@ fun HomeScreen(
             },
             onMode = { showDashboardPersonaPicker = true },
             onHistory = onOpenHistory,
-            onGroups = {
-                when {
-                    groupSession.isActive -> {
-                        AnalyticsManager.trackHomeGroupMapOpened()
-                        explicitGroupMap = true
-                    }
-                    else -> groupOptions = true
-                }
-            },
-            onCommunity = onOpenCommunity,
+            onSelectWorld = onSelectWorld,
+            liveRide = rxLiveRide,
+            imperial = imperialUnits == "imperial",
             onLive = {
                 if (groupSession.isActive) messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
                 else showHomeSharing = true
@@ -2315,6 +2297,10 @@ fun HomeScreen(
                     ) + fadeOut(tween(300, easing = FastOutLinearInEasing))
                 } else ExitTransition.None,
             ) {
+                Column(Modifier.fillMaxSize()) {
+                    if (canSwitchHome && onSelectWorld != null) {
+                        `in`.shvms.trackme.ui.world.ClassicSwitch(worldLanguage, showWorldHint, dismissWorldHint, onSelectWorld)
+                    }
                 HomeDashboardScreen(
                     summary = uiState.dashboardSummary,
                     routePoints = dashboardRoute,
@@ -2395,6 +2381,7 @@ fun HomeScreen(
                     },
                     onDismissHandsFreeTip = viewModel::dismissHandsFreeTip,
                 )
+                }
             }
 
             // TASK-393: one-time notice for riders who had idle hands-free standby enabled pre-1.9.6.

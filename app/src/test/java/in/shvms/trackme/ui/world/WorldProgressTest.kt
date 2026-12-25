@@ -52,4 +52,16 @@ class WorldProgressTest {
         }
         trail.checkpoints.forEach { assertTrue(strings.has("world_place_" + it.id)) }
     }
+    @Test fun invalidTrailCannotReachProgressLookup() {
+        val invalid = asset("checkpoints")
+        invalid.getJSONArray("checkpoints").getJSONObject(0).put("minutes", 1)
+        assertTrue(runCatching { WorldTrail(invalid) }.isFailure)
+    }
+
+    @Test fun viewEventsUseStableNamesAndBuckets() {
+        assertEquals("classic", viewName(false))
+        assertEquals("gamified", viewName(true))
+        assertEquals(listOf("lt10", "10_30", "10_30", "30_120", "30_120", "gt120"),
+            listOf(9L, 10L, 29L, 30L, 119L, 120L).map(::viewSessionBucket))
+    }
 }

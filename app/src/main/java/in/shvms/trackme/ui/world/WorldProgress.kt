@@ -35,6 +35,15 @@ internal class WorldTrail(data: JSONObject) {
     private val minSegment = data.getJSONObject("cairns").getInt("onlyOnSegmentsLongerThan")
     private val summit = data.getJSONObject("launchStation").getInt("unlocksAtMinutes")
 
+    init {
+        require(checkpoints.firstOrNull()?.at == 0 && checkpoints.zipWithNext().all { (a,b) -> a.at < b.at })
+        require(spacing > 0 && levels.length() == 6 && levels.getJSONObject(0).getInt("minMinutes") == 0)
+        repeat(levels.length()) {
+            levels.getJSONObject(it).getInt("minMinutes")
+            require(levels.getJSONObject(it).getString("region").isNotBlank())
+        }
+    }
+
     fun at(value: Double): WorldProgress {
         val m = value.takeIf { it.isFinite() && it > 0 } ?: 0.0
         val done = checkpoints.count { it.at <= m }

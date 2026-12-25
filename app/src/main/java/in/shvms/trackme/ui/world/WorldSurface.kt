@@ -22,6 +22,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import `in`.shvms.trackme.R
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.BitmapFactory
+import java.io.File
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
@@ -81,7 +87,7 @@ internal fun WorldSurface(
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var battery by remember { mutableStateOf(context.getSystemService(PowerManager::class.java).isPowerSaveMode) }
+    var battery by remember { mutableStateOf(context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
     var failure by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var rendered by remember { mutableStateOf(false) }
@@ -102,14 +108,26 @@ internal fun WorldSurface(
         5 -> R.drawable.progress_trail_enduring_desert
         else -> R.drawable.progress_trail_pathfinder_harbour
     }
+    val cache = remember(assets) { File(context.cacheDir, "world-${assets.lang}.png") }
+    val frame by produceState<android.graphics.Bitmap?>(null, cache) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(cache.path) }.getOrNull()
+        }
+    }
     @Composable fun cover(opacity: Float = 1f) {
-        Image(painterResource(art), null, Modifier.fillMaxSize().alpha(opacity).background(Color(0xFF10293D)), contentScale = ContentScale.Fit)
+        val modifier = Modifier.fillMaxSize().alpha(opacity).background(Color(0xFF10293D))
+        val cached = frame
+        if (cached != null && fallback == null) Image(cached.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
+        else Image(painterResource(art), null, modifier, contentScale = ContentScale.Crop)
     }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE && hostFrame && rendered && !lost) {
+                bridge.snapshot(540, 960)
+            }
             if (event == Lifecycle.Event.ON_STOP) running = false
             if (event == Lifecycle.Event.ON_START) {
-                battery = context.getSystemService(PowerManager::class.java).isPowerSaveMode
+                battery = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 running = true
             }
         }
@@ -150,7 +168,19 @@ internal fun WorldSurface(
                 WorldEvent.Failed -> failure = "no_webgl"
                 WorldEvent.Lost -> lost = true
                 WorldEvent.Restored -> lost = false
-                else -> Unit // Postcard export is TASK-458.
+                is WorldEvent.Snapshot -> launch(Dispatchers.IO) {
+                    runCatching {
+                        val png = android.util.Base64.decode(event.url.substringAfter(','), android.util.Base64.DEFAULT)
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+                        if (bounds.outWidth == 540 && bounds.outHeight == 960) {
+                            val temp = File.createTempFile("world-", ".tmp", cache.parentFile)
+                            try { temp.writeBytes(png); temp.renameTo(cache) } finally { temp.delete() }
+                        }
+                    }
+                    Unit
+                }
+                else -> Unit
             }
         }
     }
@@ -184,7 +214,7 @@ internal fun WorldSurface(
             } else {
                 web.onResume()
                 val now = Calendar.getInstance()
-                val country = android.content.res.Resources.getSystem().configuration.locales[0].country
+                val country = android.content.res.Resources.getSystem().configuration.locales.get(0)?.country.orEmpty()
                 bridge.setSeason(country.takeIf { it.matches(Regex("[A-Z]{2}")) } ?: "ZZ", now.get(Calendar.MONTH))
                 bridge.setTime(now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60.0)
                 bridge.setProgress(progress.minutes)

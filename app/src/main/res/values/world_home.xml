@@ -1,0 +1,4 @@
+<resources>
+    <string name="world_last_trip">Last trip · %1$s</string>
+    <string name="world_try_home">Try the 2027 home</string>
+</resources>

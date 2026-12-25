@@ -1,0 +1,4 @@
+<resources>
+    <string name="world_last_trip">前回のアクティビティ · %1$s</string>
+    <string name="world_try_home">2027年のホームを試す</string>
+</resources>

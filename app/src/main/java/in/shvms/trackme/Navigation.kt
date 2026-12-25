@@ -170,9 +170,9 @@ fun MainNavigation() {
     // foregroundServiceType="location" Service that the composable does not own, and Home's
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
-    val worldEnabled = `in`.shvms.trackme.ui.world.worldEnabled(app)
+    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
     var worldVisible by remember { mutableStateOf(false) }
-    val hideNavigation = worldEnabled && currentRoute == "home" && worldVisible
+    val hideNavigation = choice.gamified && currentRoute == "home" && worldVisible
     val pendingInvite by app.pendingGroupInvite.collectAsState()
     LaunchedEffect(pendingInvite, rxLiveRide) {
         val legacyInvite = pendingInvite ?: return@LaunchedEffect
@@ -258,7 +258,11 @@ fun MainNavigation() {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail && !hideNavigation) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !useRail && !hideNavigation,
+                    enter = androidx.compose.animation.slideInVertically { it },
+                    exit = androidx.compose.animation.slideOutVertically { it },
+                ) {
                     NavigationBar {
                         items.forEachIndexed { index, item ->
                             NavigationBarItem(
@@ -297,7 +301,10 @@ fun MainNavigation() {
                 ) {
                     composable("home") {
                         HomeScreen(
-                            worldEnabled = worldEnabled,
+                            worldEnabled = choice.gamified,
+                            onSelectWorld = choice.select,
+                            showWorldHint = choice.hint,
+                            dismissWorldHint = choice.dismiss,
                             onWorldVisibility = { worldVisible = it },
                             onOpenSettingsTab = { navigateToTab("settings") },
                             onOpenCommunity = { navigateToTab("community") },
