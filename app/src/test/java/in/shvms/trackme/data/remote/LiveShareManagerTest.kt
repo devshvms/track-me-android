@@ -16,7 +16,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
 import java.net.InetSocketAddress
+import javax.xml.parsers.DocumentBuilderFactory
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -1193,5 +1196,53 @@ class LiveShareManagerTest {
         }
         server.start()
         return server
+    }
+
+    @Test
+    fun pendingStopsPrefsExcludedFromBackupAndDeviceTransfer() {
+        fun resolveResXml(filename: String): File {
+            val fromApp = File("src/main/res/xml/$filename")
+            if (fromApp.exists()) return fromApp
+            val fromRoot = File("app/src/main/res/xml/$filename")
+            assertTrue("Expected $filename at ${fromApp.path} or ${fromRoot.path}", fromRoot.exists())
+            return fromRoot
+        }
+
+        fun hasSharedPrefExclude(container: Element, prefsFile: String): Boolean {
+            val excludes = container.getElementsByTagName("exclude")
+            for (i in 0 until excludes.length) {
+                val node = excludes.item(i) as? Element ?: continue
+                if (node.getAttribute("domain") == "sharedpref" && node.getAttribute("path") == prefsFile) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        val target = "trackme_live_share_pending_stops.xml"
+        val factory = DocumentBuilderFactory.newInstance()
+
+        val legacyDoc = factory.newDocumentBuilder().parse(resolveResXml("backup_rules.xml"))
+        val fullBackupNodes = legacyDoc.getElementsByTagName("full-backup-content")
+        assertEquals(1, fullBackupNodes.length)
+        assertTrue(
+            "backup_rules.xml <full-backup-content> must exclude $target",
+            hasSharedPrefExclude(fullBackupNodes.item(0) as Element, target),
+        )
+
+        val extractionDoc = factory.newDocumentBuilder().parse(resolveResXml("data_extraction_rules.xml"))
+        val cloudNodes = extractionDoc.getElementsByTagName("cloud-backup")
+        assertEquals(1, cloudNodes.length)
+        assertTrue(
+            "data_extraction_rules.xml <cloud-backup> must exclude $target",
+            hasSharedPrefExclude(cloudNodes.item(0) as Element, target),
+        )
+
+        val transferNodes = extractionDoc.getElementsByTagName("device-transfer")
+        assertEquals(1, transferNodes.length)
+        assertTrue(
+            "data_extraction_rules.xml <device-transfer> must exclude $target",
+            hasSharedPrefExclude(transferNodes.item(0) as Element, target),
+        )
     }
 }
