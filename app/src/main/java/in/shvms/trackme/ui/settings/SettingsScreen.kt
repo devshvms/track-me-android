@@ -63,6 +63,7 @@ private val languageDisplayNames = mapOf(
 
 @Composable
 fun SettingsScreen(
+    onOpenGroups: (() -> Unit)? = null,
     navController: NavController? = null,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModelFactory((LocalContext.current.applicationContext as TrackMeApp))
@@ -324,6 +325,9 @@ fun SettingsScreen(
         val languages = SUPPORTED_LANGUAGE_CODES.map { it to (languageDisplayNames[it] ?: it) }
 
         SettingsGroup(title = strings.appPreferences) {
+            if (onOpenGroups != null) {
+                SettingsRow(title = strings.homeOpenGroups, onClick = onOpenGroups)
+            }
             // Theme stays a segmented choice rather than a list row: three mutually exclusive
             // options read faster as chips than as three rows or a hidden dropdown.
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {

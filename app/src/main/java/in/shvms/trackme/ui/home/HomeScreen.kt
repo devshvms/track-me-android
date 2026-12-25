@@ -187,6 +187,7 @@ internal object HomeIdleBackdrop {
 fun HomeScreen(
     worldEnabled: Boolean = false,
     onSelectWorld: ((Boolean) -> Unit)? = null,
+    onHomeShown: (Boolean) -> Unit = {},
     showWorldHint: Boolean = false,
     dismissWorldHint: () -> Unit = {},
     onWorldVisibility: (Boolean) -> Unit = {},
@@ -268,7 +269,7 @@ fun HomeScreen(
     val showWorld = worldEnabled && canSwitchHome
     val worldLanguage by app.preferencesManager.appLanguage.collectAsState()
     if (canSwitchHome && onSelectWorld != null) {
-        `in`.shvms.trackme.ui.world.TrackHomeView(worldEnabled)
+        `in`.shvms.trackme.ui.world.TrackHomeView(worldEnabled, onHomeShown)
     }
     if (worldEnabled) {
         DisposableEffect(showWorld) {
@@ -1367,7 +1368,7 @@ fun HomeScreen(
             onDismissRequest = { showDashboardPersonaPicker = false },
             title = { Text(strings.dashboardChangeActivity) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     RidePersona.entries.forEach { persona ->
                         TextButton(
                             onClick = {
@@ -1384,7 +1385,18 @@ fun HomeScreen(
                     }
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                TextButton(onClick = {
+                    showDashboardPersonaPicker = false
+                    if (!rxLiveRide && groupSession.isActive) {
+                        messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
+                    } else {
+                        showHomeSharing = true
+                    }
+                }) {
+                    Text(if (rxLiveRide) strings.liveRideShareLiveSwitch else strings.liveShareButton)
+                }
+            },
             dismissButton = {
                 TextButton(onClick = { showDashboardPersonaPicker = false }) {
                     Text(strings.cancel)
@@ -1575,7 +1587,6 @@ fun HomeScreen(
             language = worldLanguage,
             motion = systemAnimationsEnabled,
             mode = strings.personaLabel(uiState.selectedDashboardPersona),
-            watchers = uiState.trustedWatchers.count { it.autoNotify },
             onStart = {
                 val method = if (dashboardSelectionCameFromPicker) ActivityStartMethod.PERSONA_PICKER
                     else ActivityStartMethod.PRIMARY
@@ -1585,12 +1596,7 @@ fun HomeScreen(
             onMode = { showDashboardPersonaPicker = true },
             onHistory = onOpenHistory,
             onSelectWorld = onSelectWorld,
-            liveRide = rxLiveRide,
             imperial = imperialUnits == "imperial",
-            onLive = {
-                if (groupSession.isActive) messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
-                else showHomeSharing = true
-            },
             onSettings = onOpenSettingsTab,
             onProgress = onOpenProgress,
         )

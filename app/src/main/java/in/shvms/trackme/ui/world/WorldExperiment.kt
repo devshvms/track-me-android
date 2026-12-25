@@ -74,3 +74,22 @@ internal data class HomeChoice(
     val dismiss: () -> Unit = {},
     val select: ((Boolean) -> Unit)? = null,
 )
+
+// MainNavigation owns this across Home disposal, resumed rides and tab changes.
+internal class HomeExposure {
+    private var launched = false
+    private var pendingSelection: Boolean? = null
+
+    fun selected(world: Boolean) { pendingSelection = world }
+
+    fun shown(world: Boolean): String? {
+        val source = when {
+            pendingSelection == world -> "toggle"
+            !launched -> "launch"
+            else -> null
+        }
+        launched = true
+        pendingSelection = null
+        return source
+    }
+}

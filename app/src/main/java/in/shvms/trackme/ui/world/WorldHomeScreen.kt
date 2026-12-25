@@ -25,7 +25,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import `in`.shvms.trackme.R
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 private val ink = Color(0xFF10293D)
@@ -34,8 +33,8 @@ private val glow = Color(0xFF68EAF1)
 @Composable
 internal fun WorldHomeScreen(
     summary: HomeDashboardSummary, resolved: Boolean, language: String, motion: Boolean,
-    mode: String, watchers: Int, onStart: () -> Unit, onMode: () -> Unit,
-    onHistory: () -> Unit, onSelectWorld: ((Boolean) -> Unit)?, liveRide: Boolean, imperial: Boolean, onLive: () -> Unit,
+    mode: String, onStart: () -> Unit, onMode: () -> Unit,
+    onHistory: () -> Unit, onSelectWorld: ((Boolean) -> Unit)?, imperial: Boolean,
     onSettings: () -> Unit, onProgress: () -> Unit,
     replayMinutes: Double? = null, onReplayConsumed: () -> Unit = {},
 ) {
@@ -138,18 +137,6 @@ internal fun WorldHomeScreen(
                 }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                Surface(onClick = { open("live_share", onLive) }, color = ink, contentColor = glow,
-                    shape = RoundedCornerShape(24.dp)) {
-                    Row(Modifier.padding(horizontal = 14.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.ShareLocation, null)
-                        Text(if (liveRide) strings.liveRideTitle else assets.text("hub_live_share"))
-                        if (watchers > 0) Badge { Text(watchers.toString(), Modifier.clearAndSetSemantics {
-                            contentDescription = assets.text("world_auto_notify_badge_a11y", watchers)
-                        }) }
-                    }
-                }
-            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Surface(Modifier.align(Alignment.TopStart).padding(top = 8.dp).widthIn(max = 235.dp),
                     shape = RoundedCornerShape(16.dp), color = ink.copy(alpha = .92f), contentColor = Color.White) {
@@ -188,7 +175,7 @@ internal fun WorldHomeScreen(
                         else {
                             val day = java.text.SimpleDateFormat("EEE", java.util.Locale.forLanguageTag(assets.lang))
                                 .format(java.util.Date(last.startedAtEpochMillis))
-                            Text(worldResources(assets.lang).getString(R.string.world_last_trip, day), style = MaterialTheme.typography.labelSmall)
+                            Text(strings.worldLastTrip.format(day), style = MaterialTheme.typography.labelSmall)
                             Text(`in`.shvms.trackme.domain.UnitFormatter.rideDistance(last.distanceMeters, imperial), color = glow)
                         }
                     }
@@ -269,21 +256,18 @@ internal fun ClassicSwitch(language: String, hint: Boolean, dismiss: () -> Unit,
     Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         ViewSwitch(false, select)
         if (hint) {
-            TextButton(onClick = { select(true) }) { Text(worldResources(language).getString(R.string.world_try_home)) }
+            TextButton(onClick = { select(true) }) { Text(`in`.shvms.trackme.ui.localization.getAppStrings(language).worldTryHome) }
             LaunchedEffect(language) { delay(6000); dismiss() }
         }
     }
 }
 
 @Composable
-internal fun TrackHomeView(world: Boolean) {
-    var previous by remember { mutableStateOf<Boolean?>(null) }
+internal fun TrackHomeView(world: Boolean, onShown: (Boolean) -> Unit) {
     LifecycleResumeEffect(world) {
         val start = android.os.SystemClock.elapsedRealtime()
         val view = viewName(world)
-        val source = if (previous != null && previous != world) "toggle" else "launch"
-        previous = world
-        worldEvent("home_view_shown", "view" to view, "source" to source)
+        onShown(world)
         onPauseOrDispose {
             val seconds = (android.os.SystemClock.elapsedRealtime() - start) / 1000
             worldEvent("home_view_session", "view" to view, "seconds" to viewSessionBucket(seconds))
@@ -296,14 +280,4 @@ internal fun viewSessionBucket(seconds: Long) = when {
     seconds < 30 -> "10_30"
     seconds < 120 -> "30_120"
     else -> "gt120"
-}
-
-@Composable
-private fun worldResources(language: String): android.content.res.Resources {
-    val context = LocalContext.current
-    return remember(context, language) {
-        val config = android.content.res.Configuration(context.resources.configuration)
-        config.setLocale(java.util.Locale.forLanguageTag(language.ifBlank { "en" }))
-        context.createConfigurationContext(config).resources
-    }
 }

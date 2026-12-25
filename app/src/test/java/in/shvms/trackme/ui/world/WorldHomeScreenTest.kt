@@ -26,27 +26,40 @@ class WorldHomeScreenTest {
         assertEquals(true, choice)
     }
 
-    @Test fun staticHomeKeepsStartLiveAndReturnToClassicAvailable() {
+    @Test fun staticHomeSharesOnlyThroughModePicker() {
         var starts = 0
-        var shares = 0
+        var modes = 0
         var choice: Boolean? = null
         val strings = AppStrings()
         rule.setContent {
             WorldHomeScreen(
                 summary = HomeDashboardSummary.empty(0), resolved = true, language = "en", motion = false,
-                mode = "Walk", watchers = 0, onStart = { starts++ }, onMode = {}, onHistory = {},
-                onSelectWorld = { choice = it }, liveRide = true, imperial = false, onLive = { shares++ },
+                mode = "Walk", onStart = { starts++ }, onMode = { modes++ }, onHistory = {},
+                onSelectWorld = { choice = it }, imperial = false,
                 onSettings = {}, onProgress = {},
             )
         }
         rule.waitUntil(10000) { rule.onAllNodesWithText("2027").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("2027").assertIsSelected()
         rule.onNodeWithText(strings.navCommunity).assertDoesNotExist()
-        rule.onNodeWithText(strings.liveRideTitle).assertIsDisplayed().performClick()
+        rule.onNodeWithText(strings.liveRideTitle).assertDoesNotExist()
+        rule.onNodeWithText(strings.liveShareButton).assertDoesNotExist()
+        rule.onNodeWithText("Walk").assertIsDisplayed().performClick()
         rule.onNodeWithText(strings.notifReadyForNextTripStartAction).assertIsDisplayed().performClick()
         rule.onNodeWithText("2026").performClick()
         assertEquals(1, starts)
-        assertEquals(1, shares)
+        assertEquals(1, modes)
         assertEquals(false, choice)
+    }
+
+    @Test fun resumeAndTabReturnDoNotCountAsLaunch() {
+        val exposure = HomeExposure()
+        assertEquals("launch", exposure.shown(false))
+        repeat(3) { assertEquals(null, exposure.shown(false)) }
+        exposure.selected(true)
+        assertEquals("toggle", exposure.shown(true))
+        assertEquals(null, exposure.shown(true))
+        exposure.selected(false)
+        assertEquals("toggle", exposure.shown(false))
     }
 }

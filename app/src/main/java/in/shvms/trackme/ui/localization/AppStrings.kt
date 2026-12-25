@@ -6,6 +6,9 @@ import `in`.shvms.trackme.domain.model.RidePersona
 open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) {
     private fun s(key: String, default: String): String = overrides[key] ?: default
 
+    val worldLastTrip = s("worldLastTrip", "Last trip · %1\$s")
+    val worldTryHome = s("worldTryHome", "Try the 2027 home")
+
     // General
     val appName: String = s("appName", "TrackMe")
     val ok: String = s("ok", "OK")
@@ -1224,6 +1227,8 @@ fun getAppStrings(languageCode: String): AppStrings {
 }
 
 private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "Último viaje · %1\$s",
+            "worldTryHome" to "Prueba el inicio de 2027",
             "dashboardStartPersona" to "Iniciar %1\$s",
             "dashboardChangeActivity" to "Cambiar actividad",
             "dashboardThisWeek" to "Esta semana",
@@ -2196,6 +2201,8 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "Dernier trajet · %1\$s",
+            "worldTryHome" to "Essayez l’accueil 2027",
             "dashboardStartPersona" to "Démarrer %1\$s",
             "dashboardChangeActivity" to "Changer d’activité",
             "dashboardThisWeek" to "Cette semaine",
@@ -3168,6 +3175,8 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "Letzte Aktivität · %1\$s",
+            "worldTryHome" to "Probiere den Startbildschirm 2027 aus",
             "dashboardStartPersona" to "%1\$s starten",
             "dashboardChangeActivity" to "Aktivität ändern",
             "dashboardThisWeek" to "Diese Woche",
@@ -4140,6 +4149,8 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "पिछली यात्रा · %1\$s",
+            "worldTryHome" to "2027 की होम स्क्रीन आज़माएँ",
             "dashboardStartPersona" to "%1\$s शुरू करें",
             "dashboardChangeActivity" to "गतिविधि बदलें",
             "dashboardThisWeek" to "इस सप्ताह",
@@ -5112,6 +5123,8 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "前回のアクティビティ · %1\$s",
+            "worldTryHome" to "2027年のホームを試す",
             "dashboardStartPersona" to "%1\$sを開始",
             "dashboardChangeActivity" to "アクティビティを変更",
             "dashboardThisWeek" to "今週",
@@ -6084,6 +6097,8 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "上次行程 · %1\$s",
+            "worldTryHome" to "试试 2027 主屏幕",
             "dashboardStartPersona" to "开始%1\$s",
             "dashboardChangeActivity" to "更改活动",
             "dashboardThisWeek" to "本周",
