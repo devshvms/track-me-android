@@ -1,9 +1,11 @@
 package `in`.shvms.trackme.data.remote
 
 import `in`.shvms.trackme.config.AppConfig
+import `in`.shvms.trackme.domain.live.LiveRideActivity
 import `in`.shvms.trackme.ui.localization.AppStrings
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +20,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicLong
 
 enum class LiveShareStatus {
     IDLE,
@@ -47,14 +50,36 @@ data class LiveShareState(
     val sharedWatcherNames: List<String> = emptyList(),
     val zeroViewersSinceEpochMs: Long? = null,
     val isZeroViewerHibernating: Boolean = false,
+    val pairedGroupId: String? = null,
+    val pairedJoinCode: String? = null,
+    val liveRideRiders: Int? = null,
+    val liveRideSyncRiders: Boolean? = null,
+    val pairedRelayGone: Boolean = false,
 )
 
 class LiveShareHttpException(
     val statusCode: Int,
     val retryAfterSeconds: Int? = null,
     val serverMessage: String? = null,
+    val errorCode: String? = null,
 ) : Exception(
-    serverMessage?.takeIf { it.isNotBlank() } ?: "Live share request failed with HTTP $statusCode"
+    serverMessage?.takeIf { it.isNotBlank() }
+        ?: errorCode?.takeIf { it.isNotBlank() }?.let { "Live share request failed ($it, HTTP $statusCode)" }
+        ?: "Live share request failed with HTTP $statusCode"
+)
+
+data class PairedStartRequest(
+    val activity: LiveRideActivity,
+    val tokenHash: String,
+    val joinCode: String,
+    val wrappedToken: String,
+    val meta: String,
+    val roster: String,
+)
+
+internal data class PairedLocationHint(
+    val riders: Int?,
+    val syncRiders: Boolean?,
 )
 
 private data class PostResponse(
@@ -68,6 +93,9 @@ internal data class ParsedLiveShareStartResponse(
     val shareLink: String,
     val expiresAt: Instant,
     val notifiedWatchersCount: Int,
+    val groupId: String? = null,
+    val joinCode: String? = null,
+    val resumed: Boolean = false,
 )
 
 class LiveShareManager internal constructor(
@@ -101,6 +129,8 @@ class LiveShareManager internal constructor(
         presence?.takeIf { sessionId != null && it.first == sessionId }?.second ?: PresenceTrack()
     val state: StateFlow<LiveShareState> = _state.asStateFlow()
     private val stopMutex = Mutex()
+    private val activeSessionGeneration = AtomicLong(0L)
+    internal var stopConflictBackoff: suspend (Int) -> Unit = { attempt -> delay(100L * (1 shl attempt)) }
 
     private suspend fun firebaseIdToken(forceRefresh: Boolean = false): String {
         return tokenProvider(forceRefresh)
@@ -118,13 +148,21 @@ class LiveShareManager internal constructor(
         isLiveSharePrimary: Boolean = false,
         sharedWatcherNames: List<String> = emptyList(),
         notifyWatchersOnEnd: Boolean = true,
+        liveRide: PairedStartRequest? = null,
     ): Result<LiveShareState> = withContext(Dispatchers.IO) {
         _state.value = _state.value.copy(
             status = LiveShareStatus.STARTING,
             isLiveSharePrimary = isLiveSharePrimary,
+            pairedRelayGone = false,
         )
         try {
-            val requestBody = buildStartRequestBody(durationMinutes, username, watcherUids, notifyWatchersOnEnd)
+            val requestBody = buildStartRequestBody(
+                durationMinutes = durationMinutes,
+                username = username,
+                watcherUids = watcherUids,
+                notifyWatchersOnEnd = notifyWatchersOnEnd,
+                liveRide = liveRide,
+            )
             var token = firebaseIdToken(forceRefresh = false)
             var response = executePost(
                 url = baseUrl + AppConfig.LIVE_SHARE_START_ENDPOINT,
@@ -144,7 +182,9 @@ class LiveShareManager internal constructor(
 
             if (statusCode == HttpURLConnection.HTTP_OK) {
                 val parsed = parseStartResponse(body)
+                activeSessionGeneration.incrementAndGet()
                 val nowInstant = Instant.now()
+                val isPaired = parsed.groupId != null || liveRide != null
                 val newState = LiveShareState(
                     status = LiveShareStatus.ACTIVE,
                     sessionId = parsed.sessionId,
@@ -159,6 +199,11 @@ class LiveShareManager internal constructor(
                     sharedWatcherNames = sharedWatcherNames,
                     zeroViewersSinceEpochMs = nowInstant.toEpochMilli(),
                     isZeroViewerHibernating = false,
+                    pairedGroupId = parsed.groupId,
+                    pairedJoinCode = parsed.joinCode ?: liveRide?.joinCode,
+                    liveRideRiders = if (isPaired) 1 else null,
+                    liveRideSyncRiders = if (isPaired) false else null,
+                    pairedRelayGone = false,
                 )
                 _state.value = newState
 
@@ -170,17 +215,26 @@ class LiveShareManager internal constructor(
                 Result.success(newState)
             } else {
                 _state.value = LiveShareState(status = LiveShareStatus.IDLE)
+                val parsedBody = runCatching { JSONObject(body) }.getOrNull()
+                val errorCode = parsedBody?.optString("code")?.takeIf { it.isNotBlank() }
+                val serverMessage = parsedBody?.optString("error")?.takeIf { it.isNotBlank() }
                 val error = when (statusCode) {
-                    HttpURLConnection.HTTP_UNAUTHORIZED -> LiveShareHttpException(statusCode)
+                    HttpURLConnection.HTTP_UNAUTHORIZED -> LiveShareHttpException(statusCode, errorCode = errorCode)
                     HTTP_TOO_MANY_REQUESTS -> {
-                        val parsedBody = runCatching { JSONObject(body) }.getOrNull()
                         val retrySec = response.retryAfterSeconds
                             ?: parsedBody?.optInt("retryAfterSec", -1)?.takeIf { it > 0 }
                         LiveShareHttpException(
                             statusCode = statusCode,
                             retryAfterSeconds = retrySec,
+                            serverMessage = serverMessage,
+                            errorCode = errorCode,
                         )
                     }
+                    HTTP_CONFLICT -> LiveShareHttpException(
+                        statusCode = statusCode,
+                        serverMessage = serverMessage,
+                        errorCode = errorCode,
+                    )
                     else -> Exception("Live sharing service is temporarily unavailable (Error $statusCode). Please try again later.")
                 }
                 Result.failure(error)
@@ -217,6 +271,7 @@ class LiveShareManager internal constructor(
             return@withContext Result.failure(Exception("Session expired"))
         }
 
+        val requestGeneration = activeSessionGeneration.get()
         val effectivePowerSave = isEffectivePowerSave(powerSaveMode, batteryLevel)
 
         try {
@@ -246,35 +301,72 @@ class LiveShareManager internal constructor(
             when (statusCode) {
                 HttpURLConnection.HTTP_OK -> {
                     val viewers = parseActiveViewers(body, fallback = currentState.activeViewers)
+                    val hostHint = parseLiveRideHostHint(body)
                     val latest = _state.value
                     if (latest.status == LiveShareStatus.ACTIVE &&
-                        latest.sessionId == activeSessionId
+                        latest.sessionId == activeSessionId &&
+                        activeSessionGeneration.get() == requestGeneration
                     ) {
                         presence = activeSessionId to presenceTrack(activeSessionId)
                             .after(LivePresence.parse(body, elapsedClock()))
                         val nowMs = System.currentTimeMillis()
-                        val nextZeroSince = if (viewers > 0) {
+                        val nextSyncRiders = hostHint?.syncRiders ?: latest.liveRideSyncRiders
+                        val nextRiders = hostHint?.riders ?: latest.liveRideRiders
+                        val nextZeroSince = if (viewers > 0 || nextSyncRiders == true) {
                             null
                         } else {
                             latest.zeroViewersSinceEpochMs ?: latest.startedAt?.toEpochMilli() ?: nowMs
                         }
                         val hibernation = evaluateZeroViewerHibernation(
-                            activeViewers = viewers,
+                            activeViewers = resolveEffectiveViewerCount(viewers, nextSyncRiders == true || (nextRiders ?: 1) > 1),
                             zeroViewersSinceEpochMs = nextZeroSince,
                             nowEpochMs = nowMs,
                         )
                         if (latest.activeViewers != viewers ||
                             latest.zeroViewersSinceEpochMs != hibernation.zeroViewersSinceEpochMs ||
-                            latest.isZeroViewerHibernating != hibernation.isHibernating
+                            latest.isZeroViewerHibernating != hibernation.isHibernating ||
+                            latest.liveRideRiders != nextRiders ||
+                            latest.liveRideSyncRiders != nextSyncRiders
                         ) {
                             _state.value = latest.copy(
                                 activeViewers = viewers,
                                 zeroViewersSinceEpochMs = hibernation.zeroViewersSinceEpochMs,
                                 isZeroViewerHibernating = hibernation.isHibernating,
+                                liveRideRiders = nextRiders,
+                                liveRideSyncRiders = nextSyncRiders,
                             )
                         }
                     }
                     Result.success(Unit)
+                }
+                HttpURLConnection.HTTP_GONE -> {
+                    val code = parseErrorCode(body) ?: "LIVE_GROUP_GONE"
+                    if (_state.value.sessionId == activeSessionId && activeSessionGeneration.get() == requestGeneration) {
+                        stopSession(
+                            reason = "Paired group relay unavailable, stopping live sharing.",
+                            stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+                            notifyWatchersOnEndOverride = false,
+                        )
+                        _state.value = LiveShareState(
+                            status = LiveShareStatus.IDLE,
+                            pairedRelayGone = true,
+                        )
+                    }
+                    Result.failure(LiveShareHttpException(statusCode, errorCode = code))
+                }
+                HTTP_CONFLICT -> {
+                    val code = parseErrorCode(body)
+                    if (code == "LIVE_SESSION_CHANGED" &&
+                        _state.value.sessionId == activeSessionId &&
+                        activeSessionGeneration.get() == requestGeneration
+                    ) {
+                        activeSessionGeneration.incrementAndGet()
+                        _state.value = LiveShareState(
+                            status = LiveShareStatus.IDLE,
+                            pairedRelayGone = true,
+                        )
+                    }
+                    Result.failure(LiveShareHttpException(statusCode, errorCode = code))
                 }
                 HttpURLConnection.HTTP_NOT_FOUND -> {
                     _state.value = _state.value.copy(status = LiveShareStatus.EXPIRED)
@@ -336,6 +428,7 @@ class LiveShareManager internal constructor(
             val effectiveNotifyOnEnd = (notifyWatchersOnEndOverride ?: currentState.notifyWatchersOnEnd) &&
                 stopKind == LiveShareStopKind.RIDER_CONFIRMED
 
+            activeSessionGeneration.incrementAndGet()
             try {
                 val token = firebaseIdToken(forceRefresh = false)
                 val endpoint = String.format(AppConfig.LIVE_SHARE_STOP_ENDPOINT_TEMPLATE, currentState.sessionId)
@@ -345,7 +438,17 @@ class LiveShareManager internal constructor(
                     notifyWatchersOnEnd = effectiveNotifyOnEnd,
                     distanceKm = distanceKm,
                 ).toString()
-                val statusCode = executePost(baseUrl + endpoint, token, requestBody).statusCode
+                var response = executePost(baseUrl + endpoint, token, requestBody)
+                var conflictAttempt = 0
+                while (response.statusCode == HTTP_CONFLICT &&
+                    parseErrorCode(response.body) == "LIVE_SESSION_CHANGED" &&
+                    conflictAttempt < MAX_STOP_CONFLICT_RETRIES
+                ) {
+                    stopConflictBackoff(conflictAttempt)
+                    conflictAttempt++
+                    response = executePost(baseUrl + endpoint, token, requestBody)
+                }
+                val statusCode = response.statusCode
 
                 val durationSecs = currentState.startedAt?.let {
                     java.time.Duration.between(it, Instant.now()).seconds
@@ -365,6 +468,9 @@ class LiveShareManager internal constructor(
                 when (statusCode) {
                     HttpURLConnection.HTTP_OK -> Result.success(Unit)
                     HttpURLConnection.HTTP_UNAUTHORIZED -> Result.failure(LiveShareHttpException(statusCode))
+                    HTTP_CONFLICT -> Result.failure(
+                        LiveShareHttpException(statusCode, errorCode = parseErrorCode(response.body)),
+                    )
                     else -> Result.failure(Exception("Failed to stop session on server: $statusCode"))
                 }
             } catch (e: Exception) {
@@ -401,12 +507,15 @@ class LiveShareManager internal constructor(
     companion object {
         const val MAX_AUTO_WATCHERS = 5
         const val HTTP_TOO_MANY_REQUESTS = 429
+        const val HTTP_CONFLICT = 409
+        const val MAX_STOP_CONFLICT_RETRIES = 3
 
         internal fun buildStartRequestBody(
             durationMinutes: Int,
             username: String?,
             watcherUids: List<String>,
             notifyWatchersOnEnd: Boolean = true,
+            liveRide: PairedStartRequest? = null,
         ): JSONObject {
             val cleanedWatchers = watcherUids
                 .map { it.trim() }
@@ -421,6 +530,19 @@ class LiveShareManager internal constructor(
                 if (cleanedWatchers.isNotEmpty()) {
                     put("watcherUids", JSONArray(cleanedWatchers))
                     put("notifyWatchersOnEnd", notifyWatchersOnEnd)
+                }
+                if (liveRide != null) {
+                    put(
+                        "liveRide",
+                        JSONObject().apply {
+                            put("activity", liveRide.activity.wireValue)
+                            put("tokenHash", liveRide.tokenHash)
+                            put("joinCode", liveRide.joinCode)
+                            put("wrappedToken", liveRide.wrappedToken)
+                            put("meta", liveRide.meta)
+                            put("roster", liveRide.roster)
+                        },
+                    )
                 }
             }
         }
@@ -488,8 +610,43 @@ class LiveShareManager internal constructor(
                 shareLink = json.getString("shareLink"),
                 expiresAt = Instant.parse(json.getString("expiresAt")),
                 notifiedWatchersCount = json.optInt("notifiedWatchersCount", 0).coerceAtLeast(0),
+                groupId = json.optString("groupId").takeIf { it.isNotEmpty() },
+                joinCode = json.optString("joinCode").takeIf { it.isNotEmpty() },
+                resumed = json.optBoolean("resumed", false),
             )
         }
+
+        internal fun parseLiveRideHostHint(body: String): PairedLocationHint? {
+            if (body.isBlank()) return null
+            return runCatching {
+                val liveRideObj = JSONObject(body).optJSONObject("liveRide") ?: return null
+                val riders = if (liveRideObj.has("riders") && !liveRideObj.isNull("riders")) {
+                    liveRideObj.optInt("riders", -1).takeIf { it >= 1 }
+                } else {
+                    null
+                }
+                val syncRiders = if (liveRideObj.has("syncRiders") && !liveRideObj.isNull("syncRiders")) {
+                    liveRideObj.opt("syncRiders") as? Boolean
+                } else {
+                    null
+                }
+                PairedLocationHint(riders = riders, syncRiders = syncRiders)
+            }.getOrNull()
+        }
+
+        internal fun parseErrorCode(body: String?): String? {
+            if (body.isNullOrBlank()) return null
+            return runCatching {
+                JSONObject(body).optString("code").takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
+
+        /**
+         * While another rider has joined, spectator-only idle backoff must stay overridden even if
+         * activeViewers is 0 (TASK-467 contract).
+         */
+        internal fun resolveEffectiveViewerCount(activeViewers: Int, hasJoinedRiders: Boolean): Int =
+            if (hasJoinedRiders) maxOf(activeViewers, 1) else activeViewers
 
         internal fun parseActiveViewers(body: String, fallback: Int = 0): Int {
             if (body.isBlank()) return fallback

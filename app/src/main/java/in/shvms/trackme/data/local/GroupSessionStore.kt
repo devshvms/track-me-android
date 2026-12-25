@@ -56,6 +56,8 @@ class GroupSessionStore(context: Context) {
         val statusSetAtElapsed: Long = 0L,
         /** Wall clock minus elapsed at set-time — stable within a boot, so it detects one. */
         val statusBootEpoch: Long = 0L,
+        val liveSessionId: String? = null,
+        val liveActivity: String? = null,
     )
 
     /** Null when there is no session, or when the stored one has already expired. */
@@ -75,6 +77,8 @@ class GroupSessionStore(context: Context) {
                 statusCode = json.optString(FIELD_STATUS_CODE).takeIf { it.isNotEmpty() },
                 statusSetAtElapsed = json.optLong(FIELD_STATUS_SET_AT, 0L),
                 statusBootEpoch = json.optLong(FIELD_STATUS_BOOT_EPOCH, 0L),
+                liveSessionId = json.optString(FIELD_LIVE_SESSION_ID).takeIf { it.isNotEmpty() },
+                liveActivity = json.optString(FIELD_LIVE_ACTIVITY).takeIf { it.isNotEmpty() },
             )
         } catch (e: Exception) {
             // Fail closed. A record we cannot read is a session we cannot resume, and carrying a
@@ -104,6 +108,8 @@ class GroupSessionStore(context: Context) {
                 put(FIELD_STATUS_SET_AT, record.statusSetAtElapsed)
                 put(FIELD_STATUS_BOOT_EPOCH, record.statusBootEpoch)
             }
+            record.liveSessionId?.let { put(FIELD_LIVE_SESSION_ID, it) }
+            record.liveActivity?.let { put(FIELD_LIVE_ACTIVITY, it) }
         }
         // commit(), not apply(): this is written on the path where the process is about to be
         // killed, which is the exact case B6 exists for. An async write that loses the race is the
@@ -151,5 +157,7 @@ class GroupSessionStore(context: Context) {
         private const val FIELD_STATUS_CODE = "st"
         private const val FIELD_STATUS_SET_AT = "stAt"
         private const val FIELD_STATUS_BOOT_EPOCH = "stBoot"
+        private const val FIELD_LIVE_SESSION_ID = "liveSessionId"
+        private const val FIELD_LIVE_ACTIVITY = "liveActivity"
     }
 }

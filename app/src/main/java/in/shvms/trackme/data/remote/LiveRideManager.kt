@@ -2,12 +2,14 @@ package `in`.shvms.trackme.data.remote
 
 import `in`.shvms.trackme.analytics.AnalyticsManager
 import `in`.shvms.trackme.config.AppConfig
+import `in`.shvms.trackme.data.crypto.GroupCrypto
 import `in`.shvms.trackme.domain.live.LiveRideActivity
 import `in`.shvms.trackme.domain.live.LiveRideCopy
 import `in`.shvms.trackme.domain.live.LiveRideDeepLink
 import `in`.shvms.trackme.domain.live.LiveRideLeaveReason
 import `in`.shvms.trackme.domain.live.LiveRideLink
 import `in`.shvms.trackme.domain.live.LiveRideStartSource
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +45,7 @@ data class LiveRideState(
     val expiresAtMillis: Long = 0L,
     val notifiedWatchersCount: Int = 0,
     val sharedWatcherNames: List<String> = emptyList(),
+    val syncRiders: Boolean = false,
 ) {
     val isActive: Boolean get() = status == LiveRideStatus.ACTIVE
 }
@@ -50,8 +53,8 @@ data class LiveRideState(
 /**
  * Backend seam for TASK-468.
  *
- * Defaults to [LegacyCoupledLiveRideBackend] (using existing `/api/track/...` and `/api/group/...`
- * relays) until Codex's paired TASK-467 backend contract lands on `feat/1.9.8`.
+ * Defaults to [PairedLiveRideBackend] wired to the paired `/api/track/start` + `/api/group/join`
+ * TASK-467 contract.
  */
 interface LiveRideBackend {
     /**
@@ -100,11 +103,60 @@ interface LiveRideBackend {
     )
 }
 
-class LegacyCoupledLiveRideBackend(
+/**
+ * Paired TASK-467 backend:
+ * - Host starts session + reserved solo LIVE group atomically via `POST /api/track/start` (`liveRide`),
+ *   keeping group sync dormant until `POST /api/track/<id>/location` returns `syncRiders = true`.
+ * - App appends `#<token>` strictly client-side; raw tokens never leave in API payloads or push notices.
+ * - Join verifies `resolved.liveSessionId == invite.sessionId` and includes `liveSessionId` for paired groups.
+ * - Host stop hits `POST /api/track/<id>/stop` (retrying `409 LIVE_SESSION_CHANGED`) and clears the local group.
+ */
+class PairedLiveRideBackend(
     private val liveShareManager: LiveShareManager,
     private val groupSessionManager: GroupSessionManager,
+    private val currentUidProvider: () -> String? = { FirebaseAuth.getInstance().currentUser?.uid },
 ) : LiveRideBackend {
     override val tracksLocalRelays: Boolean = true
+
+    private data class PairedAttempt(
+        val token: String,
+        val joinCode: String,
+        val request: PairedStartRequest,
+    )
+
+    private fun buildAttempt(
+        activity: LiveRideActivity,
+        groupName: String,
+        username: String?,
+        photoUrl: String?,
+        uid: String,
+    ): PairedAttempt {
+        val token = GroupCrypto.generateInviteToken()
+        val key = GroupCrypto.deriveGroupKey(token)
+        val joinCode = GroupCrypto.generateJoinCode()
+        val meta = GroupCrypto.seal(
+            key,
+            GroupWire.encodeMeta(groupName, username),
+            GroupCrypto.Purpose.Meta,
+        )
+        val roster = GroupCrypto.seal(
+            key,
+            GroupWire.encodeRoster(username, GroupSessionManager.initialsOf(username), photoUrl),
+            GroupCrypto.Purpose.Roster(uid),
+        )
+        return PairedAttempt(
+            token = token,
+            joinCode = joinCode,
+            request = PairedStartRequest(
+                activity = activity,
+                tokenHash = GroupCrypto.groupTokenHash(token),
+                joinCode = joinCode,
+                wrappedToken = GroupCrypto.wrapTokenForCode(joinCode, token),
+                meta = meta,
+                roster = roster,
+            ),
+        )
+    }
 
     override suspend fun startHostSession(
         activity: LiveRideActivity,
@@ -116,8 +168,13 @@ class LegacyCoupledLiveRideBackend(
         notifyWatchersOnEnd: Boolean,
         isLiveSharePrimary: Boolean,
     ): Result<LiveRideBackend.StartedLiveRide> {
+        val uid = currentUidProvider() ?: return Result.failure(GroupSignedOutException())
         val clampedDuration = durationMinutes.coerceIn(1, LiveRideCopy.MAX_COUPLED_DURATION_MINUTES)
-        val liveShareResult = liveShareManager.startSession(
+        val groupName = username?.takeIf { it.isNotBlank() }?.let { "$it · ${activity.wireValue}" }
+            ?: "TrackMe ${activity.wireValue}"
+
+        var attempt = buildAttempt(activity, groupName, username, photoUrl, uid)
+        var result = liveShareManager.startSession(
             durationMinutes = clampedDuration,
             username = username,
             stopOnRideEnd = true,
@@ -125,40 +182,85 @@ class LegacyCoupledLiveRideBackend(
             isLiveSharePrimary = isLiveSharePrimary,
             sharedWatcherNames = sharedWatcherNames,
             notifyWatchersOnEnd = notifyWatchersOnEnd,
+            liveRide = attempt.request,
         )
-        val liveState = liveShareResult.getOrElse { return Result.failure(it) }
-        val sessionId = liveState.sessionId
-            ?: return Result.failure(IllegalStateException("Missing live session ID"))
-
-        val groupName = username?.takeIf { it.isNotBlank() }?.let { "$it · ${activity.wireValue}" }
-            ?: "TrackMe ${activity.wireValue}"
-        val groupResult = groupSessionManager.createGroup(
-            groupName = groupName,
-            durationMinutes = clampedDuration,
-            maxMembers = 5,
-            displayName = username,
-            photoUrl = photoUrl,
-        )
-        val groupState = groupResult.getOrNull()
-        if (groupState != null) {
-            // Immediately promote to LIVE so anyone opening the single link can join right away.
-            groupSessionManager.startGroup()
+        if (result.isFailure) {
+            val err = result.exceptionOrNull()
+            val code = (err as? LiveShareHttpException)?.errorCode
+            val isCollision = err is LiveShareHttpException &&
+                err.statusCode == LiveShareManager.HTTP_CONFLICT &&
+                code in setOf("TOKEN_IN_USE", "CODE_IN_USE", "ID_IN_USE")
+            val shouldSameMaterialRetry = err !is LiveShareHttpException &&
+                err !is GroupSignedOutException
+            when {
+                isCollision -> {
+                    // Generate fresh token/code material on a rare code/token collision.
+                    attempt = buildAttempt(activity, groupName, username, photoUrl, uid)
+                    result = liveShareManager.startSession(
+                        durationMinutes = clampedDuration,
+                        username = username,
+                        stopOnRideEnd = true,
+                        watcherUids = watcherUids,
+                        isLiveSharePrimary = isLiveSharePrimary,
+                        sharedWatcherNames = sharedWatcherNames,
+                        notifyWatchersOnEnd = notifyWatchersOnEnd,
+                        liveRide = attempt.request,
+                    )
+                }
+                shouldSameMaterialRetry -> {
+                    // Retry with the exact same encrypted material so the server resumes idempotently.
+                    result = liveShareManager.startSession(
+                        durationMinutes = clampedDuration,
+                        username = username,
+                        stopOnRideEnd = true,
+                        watcherUids = watcherUids,
+                        isLiveSharePrimary = isLiveSharePrimary,
+                        sharedWatcherNames = sharedWatcherNames,
+                        notifyWatchersOnEnd = notifyWatchersOnEnd,
+                        liveRide = attempt.request,
+                    )
+                }
+            }
         }
 
-        val shareLink = LiveRideLink.buildShareUrl(
-            sessionId = sessionId,
-            inviteToken = groupState?.inviteToken,
-        )
-        val expiresAtMillis = groupState?.expiresAtMillis?.takeIf { it > 0L }
-            ?: liveState.expiresAt?.toEpochMilli()
+        val liveState = result.getOrElse { return Result.failure(it) }
+        val sessionId = liveState.sessionId
+            ?: return Result.failure(IllegalStateException("Missing live session ID"))
+        val groupId = liveState.pairedGroupId
+            ?: return Result.failure(IllegalStateException("Missing paired live group ID"))
+        val joinCode = liveState.pairedJoinCode ?: attempt.joinCode
+        val expiresAtMillis = liveState.expiresAt?.toEpochMilli()
             ?: (System.currentTimeMillis() + clampedDuration * 60_000L)
+
+        groupSessionManager.adoptPairedGroupSession(
+            groupId = groupId,
+            sessionId = sessionId,
+            activityWireValue = activity.wireValue,
+            token = attempt.token,
+            joinCode = joinCode,
+            groupName = groupName,
+            displayName = username,
+            photoUrl = photoUrl,
+            expiresAtMillis = expiresAtMillis,
+            maxMembers = 5,
+            deferSync = true,
+        )
+
+        val baseLink = liveState.shareLink
+            ?.substringBefore('#')
+            ?.takeIf { it.isNotBlank() }
+        val shareLink = if (baseLink != null && LiveRideLink.isValidToken(attempt.token)) {
+            "$baseLink#${attempt.token}"
+        } else {
+            LiveRideLink.buildShareUrl(sessionId = sessionId, inviteToken = attempt.token)
+        }
 
         return Result.success(
             LiveRideBackend.StartedLiveRide(
                 sessionId = sessionId,
-                groupId = groupState?.groupId,
+                groupId = groupId,
                 shareLink = shareLink,
-                joinCode = groupState?.joinCode,
+                joinCode = joinCode,
                 expiresAtMillis = expiresAtMillis,
                 notifiedWatchersCount = liveState.notifiedWatchersCount,
                 sharedWatcherNames = sharedWatcherNames,
@@ -172,18 +274,27 @@ class LegacyCoupledLiveRideBackend(
         photoUrl: String?,
     ): Result<LiveRideBackend.JoinedLiveRide> {
         val joinResult = when {
-            !invite.inviteToken.isNullOrBlank() ->
-                groupSessionManager.joinByToken(invite.inviteToken, displayName, photoUrl)
-            !invite.joinCode.isNullOrBlank() ->
-                groupSessionManager.joinByCode(invite.joinCode, displayName, photoUrl)
+            !invite.inviteToken.isNullOrBlank() -> groupSessionManager.joinByToken(
+                token = invite.inviteToken,
+                displayName = displayName,
+                photoUrl = photoUrl,
+                expectedLiveSessionId = invite.sessionId,
+            )
+            !invite.joinCode.isNullOrBlank() -> groupSessionManager.joinByCode(
+                rawCode = invite.joinCode,
+                displayName = displayName,
+                photoUrl = photoUrl,
+                expectedLiveSessionId = invite.sessionId,
+            )
             else -> Result.failure(IllegalArgumentException("Invite link cannot join without a token or code."))
         }
         val groupState = joinResult.getOrElse { return Result.failure(it) }
         val groupId = groupState.groupId
             ?: return Result.failure(IllegalStateException("Missing joined group ID"))
         val token = invite.inviteToken ?: groupState.inviteToken
-        val shareLink = if (!invite.sessionId.isNullOrBlank()) {
-            LiveRideLink.buildShareUrl(invite.sessionId, token)
+        val effectiveSessionId = invite.sessionId ?: groupState.liveSessionId
+        val shareLink = if (!effectiveSessionId.isNullOrBlank()) {
+            LiveRideLink.buildShareUrl(effectiveSessionId, token)
         } else if (!token.isNullOrBlank()) {
             "${AppConfig.LIVE_SHARE_BASE_URL}${AppConfig.GROUP_INVITE_LINK_PREFIX}$token"
         } else {
@@ -191,7 +302,7 @@ class LegacyCoupledLiveRideBackend(
         }
         return Result.success(
             LiveRideBackend.JoinedLiveRide(
-                sessionId = invite.sessionId,
+                sessionId = effectiveSessionId,
                 groupId = groupId,
                 shareLink = shareLink,
                 joinCode = groupState.joinCode,
@@ -206,13 +317,9 @@ class LegacyCoupledLiveRideBackend(
         } else {
             Result.success(Unit)
         }
-        if (groupSessionManager.state.value.isActive) {
-            if (groupSessionManager.state.value.isLeader) {
-                groupSessionManager.endGroup()
-            } else {
-                groupSessionManager.leaveGroup()
-            }
-        }
+        // /api/track/<id>/stop atomically deletes paired group keys on the server; clear locally
+        // instead of issuing a second /api/group/state call that would race or 404.
+        groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
         return shareStop
     }
 
@@ -231,7 +338,7 @@ class LegacyCoupledLiveRideBackend(
 class LiveRideManager(
     private val liveShareManager: LiveShareManager,
     private val groupSessionManager: GroupSessionManager,
-    private val backend: LiveRideBackend = LegacyCoupledLiveRideBackend(liveShareManager, groupSessionManager),
+    private val backend: LiveRideBackend = PairedLiveRideBackend(liveShareManager, groupSessionManager),
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val liveShareStateFlow: StateFlow<LiveShareState> = liveShareManager.state,
     private val groupStateFlow: StateFlow<GroupSessionState> = groupSessionManager.state,
@@ -255,12 +362,25 @@ class LiveRideManager(
             ) { local, liveShare, group, endNotice ->
                 RelaySnapshot(local, liveShare, group, endNotice)
             }.collect { snap ->
+                if (backend.tracksLocalRelays &&
+                    snap.local.role == LiveRideRole.HOST &&
+                    snap.local.status == LiveRideStatus.ACTIVE &&
+                    snap.liveShare.status == LiveShareStatus.ACTIVE &&
+                    (snap.local.sessionId == null || snap.liveShare.sessionId == snap.local.sessionId)
+                ) {
+                    snap.liveShare.liveRideSyncRiders?.let { shouldSync ->
+                        groupSessionManager.setDemandSyncEnabled(shouldSync)
+                    }
+                }
                 val merged = mergeState(snap.local, snap.liveShare, snap.group, snap.endNotice)
                 if (backend.tracksLocalRelays &&
                     snap.local.role != LiveRideRole.NONE &&
                     snap.local.status == LiveRideStatus.ACTIVE &&
                     merged.status == LiveRideStatus.IDLE
                 ) {
+                    if (snap.local.role == LiveRideRole.HOST && snap.group.isActive) {
+                        groupSessionManager.clearPairedSessionLocally(reason = "relay_ended")
+                    }
                     if (localState.compareAndSet(snap.local, LiveRideState())) {
                         val reason = resolveRelayLeaveReason(snap.local, snap.liveShare, snap.endNotice)
                         leaveReporter(reason, snap.local.ridersCount, snap.local.watchersCount)
@@ -308,30 +428,47 @@ class LiveRideManager(
     ): LiveRideState {
         if (local.status == LiveRideStatus.STARTING) return local
         val now = clockMillis()
+        val hostRelayStopped = local.role == LiveRideRole.HOST && (
+            liveShare.pairedRelayGone ||
+                liveShare.status == LiveShareStatus.EXPIRED ||
+                (liveShare.status == LiveShareStatus.IDLE && local.sessionId != null)
+            )
         val hostExpired = local.role == LiveRideRole.HOST && (
-            liveShare.status == LiveShareStatus.EXPIRED ||
+            hostRelayStopped ||
                 (local.groupId != null && group.status == GroupSessionStatus.ENDED && endNotice?.reason == GroupEndReason.EXPIRED) ||
                 (local.expiresAtMillis in 1..now)
             )
         val hasActiveHost = local.role == LiveRideRole.HOST &&
             !hostExpired &&
-            (liveShare.status == LiveShareStatus.ACTIVE || group.isActive)
+            (liveShare.status == LiveShareStatus.ACTIVE || (group.isActive && !hostRelayStopped))
         val joinExpired = local.role == LiveRideRole.JOINED_RIDER && (local.expiresAtMillis in 1..now)
         val hasActiveJoin = local.role == LiveRideRole.JOINED_RIDER && !joinExpired && group.isActive
 
         return when {
-            hasActiveHost -> local.copy(
-                status = LiveRideStatus.ACTIVE,
-                groupId = group.groupId ?: local.groupId,
-                ridersCount = if (group.isActive) group.roster.size.coerceAtLeast(1) else (local.ridersCount ?: 1),
-                watchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.activeViewers else local.watchersCount,
-                expiresAtMillis = group.expiresAtMillis.takeIf { it > 0L } ?: local.expiresAtMillis,
-            )
+            hasActiveHost -> {
+                val syncRidersActive = liveShare.liveRideSyncRiders ?: local.syncRiders
+                val hostRidersCount = when {
+                    liveShare.liveRideSyncRiders == false -> 1
+                    syncRidersActive && group.isActive -> maxOf(group.roster.size, liveShare.liveRideRiders ?: 1)
+                    liveShare.liveRideRiders != null -> liveShare.liveRideRiders
+                    group.isActive -> group.roster.size.coerceAtLeast(1)
+                    else -> local.ridersCount ?: 1
+                }
+                local.copy(
+                    status = LiveRideStatus.ACTIVE,
+                    groupId = group.groupId ?: local.groupId,
+                    ridersCount = hostRidersCount,
+                    watchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.activeViewers else local.watchersCount,
+                    expiresAtMillis = group.expiresAtMillis.takeIf { it > 0L } ?: local.expiresAtMillis,
+                    syncRiders = syncRidersActive,
+                )
+            }
             hasActiveJoin -> local.copy(
                 status = LiveRideStatus.ACTIVE,
                 groupId = group.groupId ?: local.groupId,
                 ridersCount = group.roster.size.coerceAtLeast(1),
                 expiresAtMillis = group.expiresAtMillis.takeIf { it > 0L } ?: local.expiresAtMillis,
+                syncRiders = true,
             )
             !backend.tracksLocalRelays && local.role != LiveRideRole.NONE && local.status == LiveRideStatus.ACTIVE -> {
                 // Custom/test backend that does not drive local relay flows.
@@ -343,20 +480,24 @@ class LiveRideManager(
             }
             group.isActive &&
                 liveShare.status != LiveShareStatus.EXPIRED &&
+                !liveShare.pairedRelayGone &&
                 !(group.expiresAtMillis in 1..now) -> {
                 // Restored group session after process death or legacy active group.
+                val restoredSessionId = liveShare.sessionId ?: group.liveSessionId
+                val restoredActivity = group.liveActivity?.let { LiveRideActivity.fromWire(it) } ?: local.activity
                 LiveRideState(
                     status = LiveRideStatus.ACTIVE,
                     role = if (group.isLeader) LiveRideRole.HOST else LiveRideRole.JOINED_RIDER,
-                    sessionId = liveShare.sessionId,
+                    sessionId = restoredSessionId,
                     groupId = group.groupId,
-                    activity = local.activity,
-                    shareLink = liveShare.sessionId?.let { LiveRideLink.buildShareUrl(it, group.inviteToken) }
+                    activity = restoredActivity,
+                    shareLink = restoredSessionId?.let { LiveRideLink.buildShareUrl(it, group.inviteToken) }
                         ?: group.inviteToken?.let { "${AppConfig.LIVE_SHARE_BASE_URL}${AppConfig.GROUP_INVITE_LINK_PREFIX}$it" },
                     joinCode = group.joinCode,
                     ridersCount = group.roster.size.coerceAtLeast(1),
                     watchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.activeViewers else null,
                     expiresAtMillis = group.expiresAtMillis,
+                    syncRiders = group.roster.size > 1 || !group.isLeader,
                 )
             }
             else -> local

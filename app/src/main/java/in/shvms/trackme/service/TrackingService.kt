@@ -695,17 +695,23 @@ class TrackingService : Service() {
         val freqSec = prefs.getInt("live_share_frequency_sec", 15)
         val configuredIntervalMs = freqSec * 1000L
         val now = System.currentTimeMillis()
-        val hibernation = LiveShareManager.evaluateZeroViewerHibernation(
+        val liveRideState = (application as? TrackMeApp)?.liveRideManager?.state?.value
+        val hasJoinedRiders = liveRideState?.isActive == true &&
+            (liveRideState.syncRiders || liveShareState.liveRideSyncRiders == true || (liveRideState.ridersCount ?: 1) > 1)
+        val effectiveViewersForCadence = LiveShareManager.resolveEffectiveViewerCount(
             activeViewers = liveShareState.activeViewers,
-            zeroViewersSinceEpochMs = liveShareState.zeroViewersSinceEpochMs ?: liveShareState.startedAt?.toEpochMilli(),
+            hasJoinedRiders = hasJoinedRiders,
+        )
+        val hibernation = LiveShareManager.evaluateZeroViewerHibernation(
+            activeViewers = effectiveViewersForCadence,
+            zeroViewersSinceEpochMs = if (hasJoinedRiders) null else (liveShareState.zeroViewersSinceEpochMs ?: liveShareState.startedAt?.toEpochMilli()),
             nowEpochMs = now,
             configuredIntervalMs = configuredIntervalMs,
             isPowerSaveOrLowBattery = effectivePowerSave,
         )
-        // TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
-        // period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
-        // cadence above, and the switch off is exactly the shipped behaviour.
-        val presenceIdle = LivePresence.isIdle(
+        // TASK-426 / TASK-467: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the
+        // grace period slows uploads to a minute — except when another rider has joined the Live ride.
+        val presenceIdle = !hasJoinedRiders && LivePresence.isIdle(
             enabled = (application as? TrackMeApp)?.featureFlagsManager
                 ?.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_IDLE_CADENCE) == true,
             track = liveShareManager.presenceTrack(liveShareState.sessionId),

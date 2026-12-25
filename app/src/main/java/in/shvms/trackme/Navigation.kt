@@ -454,11 +454,11 @@ fun MainNavigation() {
                             )
                             isJoiningLiveRide = false
                             if (result.isSuccess) {
-                                app.consumePendingLiveRideInvite()
                                 val hasLocation = androidx.core.content.ContextCompat.checkSelfPermission(
                                     navContext,
                                     android.Manifest.permission.ACCESS_FINE_LOCATION,
                                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                var recorderLaunchFailed = false
                                 if (hasLocation &&
                                     app.trackingManager.trackingState.value == `in`.shvms.trackme.service.TrackingState.IDLE
                                 ) {
@@ -470,8 +470,15 @@ fun MainNavigation() {
                                     ).apply {
                                         action = `in`.shvms.trackme.service.TrackingService.ACTION_START_OR_RESUME_SERVICE
                                     }
-                                    runCatching {
+                                    val launchResult = runCatching {
                                         androidx.core.content.ContextCompat.startForegroundService(navContext, startIntent)
+                                    }
+                                    if (launchResult.isFailure) {
+                                        recorderLaunchFailed = true
+                                        app.liveRideManager.stopOrLeave(
+                                            reason = `in`.shvms.trackme.domain.live.LiveRideLeaveReason.RIDER_STOPPED,
+                                        )
+                                        liveRideJoinError = strings.liveRideJoinFailed
                                     }
                                 } else if (!hasLocation) {
                                     app.setPendingQuickStart(
@@ -482,7 +489,10 @@ fun MainNavigation() {
                                         ),
                                     )
                                 }
-                                navigateToTab("home")
+                                if (!recorderLaunchFailed) {
+                                    app.consumePendingLiveRideInvite()
+                                    navigateToTab("home")
+                                }
                             } else {
                                 liveRideJoinError = `in`.shvms.trackme.data.remote.formatLiveRideErrorMessage(
                                     error = result.exceptionOrNull(),

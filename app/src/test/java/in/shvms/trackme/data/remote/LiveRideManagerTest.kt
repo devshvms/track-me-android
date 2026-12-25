@@ -1,18 +1,23 @@
 package `in`.shvms.trackme.data.remote
 
+import `in`.shvms.trackme.data.crypto.GroupCrypto
 import `in`.shvms.trackme.data.local.GroupSessionStore
 import `in`.shvms.trackme.domain.live.LiveRideActivity
 import `in`.shvms.trackme.domain.live.LiveRideDeepLink
 import `in`.shvms.trackme.domain.live.LiveRideLeaveReason
+import `in`.shvms.trackme.domain.live.LiveRideLink
 import `in`.shvms.trackme.domain.live.LiveRideStartSource
 import `in`.shvms.trackme.ui.localization.getAppStrings
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +25,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.net.InetSocketAddress
+import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class, sdk = [34])
@@ -388,5 +397,342 @@ class LiveRideManagerTest {
             en.liveRideJoinFailed,
             formatLiveRideErrorMessage(IllegalStateException("raw server details"), en.liveRideJoinFailed, en),
         )
+    }
+
+    @Test
+    fun `paired backend starts single request defers sync until syncRiders true and stops cleanly on 410`() = runBlocking {
+        val requests = CopyOnWriteArrayList<String>()
+        val startPayloads = CopyOnWriteArrayList<JSONObject>()
+        val stopPayloads = CopyOnWriteArrayList<JSONObject>()
+        val locationReplies = java.util.concurrent.ConcurrentLinkedQueue(
+            listOf(
+                200 to """{"success":true,"activeViewers":0,"presenceKnown":true,"presenceObservedAt":1700000001000,"liveRide":{"riders":2,"syncRiders":true}}""",
+                200 to """{"success":true,"activeViewers":0,"presenceKnown":true,"presenceObservedAt":1700000002000,"liveRide":{"riders":1,"syncRiders":false}}""",
+                410 to """{"code":"LIVE_GROUP_GONE"}""",
+            ),
+        )
+        var capturedTokenHash = ""
+        var capturedMeta = ""
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/") { exchange ->
+            val path = exchange.requestURI.path
+            requests.add(path)
+            val bodyText = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            when (path) {
+                "/api/track/start" -> {
+                    val reqJson = JSONObject(bodyText)
+                    startPayloads.add(reqJson)
+                    val lr = reqJson.getJSONObject("liveRide")
+                    capturedTokenHash = lr.getString("tokenHash")
+                    capturedMeta = lr.getString("meta")
+                    val resp = """{"sessionId":"sess-paired","groupId":"grp-paired","joinCode":"${lr.getString("joinCode")}","shareLink":"https://trackme.shvms.in/live/sess-paired","expiresAt":"$expiresAtIso","notifiedWatchersCount":1}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+                "/api/track/sess-paired/location" -> {
+                    val next = locationReplies.poll() ?: (200 to """{"success":true,"activeViewers":0}""")
+                    val resp = next.second.toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(next.first, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+                "/api/track/sess-paired/stop" -> {
+                    stopPayloads.add(JSONObject(bodyText))
+                    val resp = """{"success":true,"message":"Sharing stopped"}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+                "/api/group/sync" -> {
+                    val resp = """{"state":"LIVE","expiresAt":${System.currentTimeMillis() + 3600_000L},"rev":1,"maxMembers":5,"nextSyncInSec":30,"positions":{}}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+                else -> {
+                    val resp = """{"error":"unexpected path $path"}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(500, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+            }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val groupStore = GroupSessionStore(context).apply { clear() }
+            val liveShareManager = LiveShareManager(baseUrl = baseUrl, tokenProvider = { "tok" })
+            val groupSessionManager = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val backend = PairedLiveRideBackend(
+                liveShareManager = liveShareManager,
+                groupSessionManager = groupSessionManager,
+                currentUidProvider = { "uid-host" },
+            )
+            val reportedLeaves = CopyOnWriteArrayList<LiveRideLeaveReason>()
+            val manager = LiveRideManager(
+                liveShareManager = liveShareManager,
+                groupSessionManager = groupSessionManager,
+                backend = backend,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                leaveReporter = { reason, _, _ -> reportedLeaves.add(reason) },
+            )
+
+            // 1. Start clamps duration to 240 and creates both relays in one request, no /group/create or /group/state.
+            val started = manager.startAsHost(
+                activity = LiveRideActivity.WALK,
+                durationMinutes = 999,
+                source = LiveRideStartSource.START_SHEET,
+                username = "Alex",
+                photoUrl = null,
+                watcherUids = listOf("w1"),
+                notifyWatchersOnEnd = true,
+            )
+            assertTrue(started.isSuccess)
+            val state = started.getOrThrow()
+            assertEquals("sess-paired", state.sessionId)
+            assertEquals("grp-paired", state.groupId)
+            assertTrue(state.shareLink!!.startsWith("https://trackme.shvms.in/live/sess-paired#"))
+            val fragmentToken = state.shareLink!!.substringAfter('#')
+            assertEquals(capturedTokenHash, GroupCrypto.groupTokenHash(fragmentToken))
+            assertTrue(capturedMeta.isNotBlank())
+            assertEquals(240, startPayloads.single().getInt("durationMinutes"))
+            assertFalse(requests.any { it.startsWith("/api/group/create") || it.startsWith("/api/group/state") })
+            assertFalse("No solo group sync polling before second rider joins", requests.contains("/api/group/sync"))
+            assertNotNull(groupStore.load())
+
+            // 2. Second rider joins -> syncRiders=true starts group sync and updates ridersCount.
+            assertTrue(liveShareManager.pushLocation(12.97, 77.59, 80, 10f, 90f).isSuccess)
+            assertEquals(2, manager.state.value.ridersCount)
+            assertTrue(manager.state.value.syncRiders)
+            val waitDeadline = System.currentTimeMillis() + 2_000L
+            while (!requests.contains("/api/group/sync") && System.currentTimeMillis() < waitDeadline) {
+                kotlinx.coroutines.delay(25L)
+            }
+            assertTrue(requests.contains("/api/group/sync"))
+
+            // 3. Final guest leaves -> syncRiders=false suspends sync while retaining invite/group.
+            assertTrue(liveShareManager.pushLocation(12.97, 77.59, 80, 10f, 90f).isSuccess)
+            assertEquals(1, manager.state.value.ridersCount)
+            assertFalse(manager.state.value.syncRiders)
+            assertTrue(groupSessionManager.state.value.isActive)
+
+            // 4. 410 LIVE_GROUP_GONE -> calls /stop (without notifying watchers), clears local group, emits leave.
+            val goneRes = liveShareManager.pushLocation(12.97, 77.59, 80, 10f, 90f)
+            assertTrue(goneRes.isFailure)
+            assertEquals(1, stopPayloads.size)
+            assertFalse(stopPayloads.single().getBoolean("notifyWatchersOnEnd"))
+            assertFalse(manager.state.value.isActive)
+            assertFalse(groupSessionManager.state.value.isActive)
+            assertNull(groupStore.load())
+            assertFalse(requests.any { it.startsWith("/api/group/state") })
+            assertEquals(listOf(LiveRideLeaveReason.HOST_ENDED), reportedLeaves.toList())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `join verifies liveSessionId match includes it for paired groups and omits it for standalone groups`() = runBlocking {
+        val joinBodies = CopyOnWriteArrayList<JSONObject>()
+        var resolvePayload = ""
+        val groupToken = GroupCrypto.generateInviteToken()
+        val key = GroupCrypto.deriveGroupKey(groupToken)
+        val sealedMeta = GroupCrypto.seal(
+            key,
+            GroupWire.encodeMeta("Alex · cycle", "Alex"),
+            GroupCrypto.Purpose.Meta,
+        )
+        val expiresAt = System.currentTimeMillis() + 3600_000L
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/") { exchange ->
+            val path = exchange.requestURI.path
+            val bodyText = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            when (path) {
+                "/api/group/resolve" -> {
+                    val resp = resolvePayload.toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+                "/api/group/join" -> {
+                    joinBodies.add(JSONObject(bodyText))
+                    val resp = """{"groupId":"grp-j","state":"LIVE","expiresAt":$expiresAt,"maxMembers":5,"syncIntervalSec":10,"memberCount":2,"rev":2,"rejoined":false,"meta":"$sealedMeta"}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+                "/api/group/sync" -> {
+                    val resp = """{"state":"LIVE","expiresAt":$expiresAt,"rev":2,"maxMembers":5,"nextSyncInSec":30,"positions":{}}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+                "/api/group/leave" -> {
+                    val resp = """{"success":true}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, resp.size.toLong())
+                    exchange.responseBody.use { it.write(resp) }
+                }
+                else -> exchange.sendResponseHeaders(404, 0)
+            }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val groupStore = GroupSessionStore(context).apply { clear() }
+            val liveShareManager = LiveShareManager(baseUrl = baseUrl, tokenProvider = { "tok" })
+            val groupSessionManager = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-guest" },
+            )
+            val backend = PairedLiveRideBackend(
+                liveShareManager = liveShareManager,
+                groupSessionManager = groupSessionManager,
+                currentUidProvider = { "uid-guest" },
+            )
+
+            // A. Mismatched liveSessionId rejects BEFORE POST /api/group/join
+            resolvePayload = """{"groupId":"grp-j","state":"LIVE","memberCount":1,"maxMembers":5,"expiresAt":$expiresAt,"joinCode":"ABCDEF","liveSessionId":"other-sess"}"""
+            val mismatch = backend.joinSession(
+                invite = LiveRideDeepLink(sessionId = "expected-sess", inviteToken = groupToken),
+                displayName = "Sam",
+                photoUrl = null,
+            )
+            assertTrue(mismatch.isFailure)
+            assertTrue(joinBodies.isEmpty())
+
+            // B. Matching liveSessionId includes it in POST /api/group/join
+            resolvePayload = """{"groupId":"grp-j","state":"LIVE","memberCount":1,"maxMembers":5,"expiresAt":$expiresAt,"joinCode":"ABCDEF","liveSessionId":"expected-sess"}"""
+            val matched = backend.joinSession(
+                invite = LiveRideDeepLink(sessionId = "expected-sess", inviteToken = groupToken),
+                displayName = "Sam",
+                photoUrl = null,
+            )
+            assertTrue(matched.isSuccess)
+            assertEquals("expected-sess", joinBodies.last().getString("liveSessionId"))
+            assertTrue(backend.leaveJoinedSession().isSuccess)
+
+            // C. Legacy /g paired invite (no expected sessionId in link) discovers liveSessionId from resolve and includes it
+            val legacyPaired = backend.joinSession(
+                invite = LiveRideDeepLink(sessionId = null, inviteToken = groupToken, isLegacyGroupLink = true),
+                displayName = "Sam",
+                photoUrl = null,
+            )
+            assertTrue(legacyPaired.isSuccess)
+            assertEquals("expected-sess", legacyPaired.getOrThrow().sessionId)
+            assertEquals("expected-sess", joinBodies.last().getString("liveSessionId"))
+            assertTrue(backend.leaveJoinedSession().isSuccess)
+
+            // D. Standalone legacy /g invite OMITS liveSessionId completely from POST /api/group/join
+            resolvePayload = """{"groupId":"grp-j","state":"LIVE","memberCount":1,"maxMembers":5,"expiresAt":$expiresAt,"joinCode":"ABCDEF"}"""
+            val standalone = backend.joinSession(
+                invite = LiveRideDeepLink(sessionId = null, inviteToken = groupToken, isLegacyGroupLink = true),
+                displayName = "Sam",
+                photoUrl = null,
+            )
+            assertTrue(standalone.isSuccess)
+            assertNull(standalone.getOrThrow().sessionId)
+            assertFalse(joinBodies.last().has("liveSessionId"))
+            assertTrue(backend.leaveJoinedSession().isSuccess)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `paired start retries transiently with identical material and fails on LIVE_RIDE_DISABLED`() = runBlocking {
+        var attempts = 0
+        val seenHashes = CopyOnWriteArrayList<String>()
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            attempts++
+            val req = JSONObject(exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            val lr = req.getJSONObject("liveRide")
+            seenHashes.add(lr.getString("tokenHash"))
+            when (attempts) {
+                1 -> {
+                    val err = """{"error":"temporary"}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(503, err.size.toLong())
+                    exchange.responseBody.use { it.write(err) }
+                }
+                2 -> {
+                    val ok = """{"sessionId":"sess-resumed","groupId":"grp-resumed","joinCode":"${lr.getString("joinCode")}","shareLink":"https://trackme.shvms.in/live/sess-resumed","expiresAt":"$expiresAtIso","resumed":true,"notifiedWatchersCount":0}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, ok.size.toLong())
+                    exchange.responseBody.use { it.write(ok) }
+                }
+                else -> {
+                    val dis = """{"code":"LIVE_RIDE_DISABLED"}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(409, dis.size.toLong())
+                    exchange.responseBody.use { it.write(dis) }
+                }
+            }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val groupStore = GroupSessionStore(context).apply { clear() }
+            val liveShareManager = LiveShareManager(baseUrl = baseUrl, tokenProvider = { "tok" })
+            val groupSessionManager = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val backend = PairedLiveRideBackend(
+                liveShareManager = liveShareManager,
+                groupSessionManager = groupSessionManager,
+                currentUidProvider = { "uid-host" },
+            )
+
+            val resumed = backend.startHostSession(
+                activity = LiveRideActivity.BIKE,
+                durationMinutes = 60,
+                username = "Alex",
+                photoUrl = null,
+                watcherUids = emptyList(),
+                sharedWatcherNames = emptyList(),
+                notifyWatchersOnEnd = true,
+                isLiveSharePrimary = false,
+            )
+            assertTrue(resumed.isSuccess)
+            assertEquals(2, seenHashes.size)
+            assertEquals("Same encrypted material must be reused on timeout/transient retry", seenHashes[0], seenHashes[1])
+            assertTrue(resumed.getOrThrow().shareLink.startsWith("https://trackme.shvms.in/live/sess-resumed#"))
+
+            val disabled = backend.startHostSession(
+                activity = LiveRideActivity.BIKE,
+                durationMinutes = 60,
+                username = "Alex",
+                photoUrl = null,
+                watcherUids = emptyList(),
+                sharedWatcherNames = emptyList(),
+                notifyWatchersOnEnd = true,
+                isLiveSharePrimary = false,
+            )
+            assertTrue(disabled.isFailure)
+            val err = disabled.exceptionOrNull() as? LiveShareHttpException
+            assertEquals(409, err?.statusCode)
+            assertEquals("LIVE_RIDE_DISABLED", err?.errorCode)
+        } finally {
+            server.stop(0)
+        }
     }
 }

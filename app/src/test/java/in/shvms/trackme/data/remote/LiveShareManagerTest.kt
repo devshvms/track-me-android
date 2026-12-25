@@ -1,5 +1,6 @@
 package `in`.shvms.trackme.data.remote
 
+import `in`.shvms.trackme.domain.live.LiveRideActivity
 import `in`.shvms.trackme.ui.community.resolveGroupErrorMessage
 import `in`.shvms.trackme.ui.localization.AppStrings
 import `in`.shvms.trackme.ui.localization.SUPPORTED_LANGUAGE_CODES
@@ -530,12 +531,167 @@ class LiveShareManagerTest {
         }
     }
 
+    @Test
+    fun buildStartRequestBodyIncludesPairedLiveRideFieldsOnly() {
+        val body = LiveShareManager.buildStartRequestBody(
+            durationMinutes = 120,
+            username = "Alex",
+            watcherUids = emptyList(),
+            liveRide = PairedStartRequest(
+                activity = LiveRideActivity.RUN,
+                tokenHash = "a".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.wrap",
+                meta = "v1.meta",
+                roster = "v1.roster",
+            ),
+        )
+        val lr = body.getJSONObject("liveRide")
+        assertEquals(6, lr.length())
+        assertEquals("run", lr.getString("activity"))
+        assertEquals("a".repeat(64), lr.getString("tokenHash"))
+        assertEquals("ABCDEF", lr.getString("joinCode"))
+        assertEquals("v1.wrap", lr.getString("wrappedToken"))
+        assertEquals("v1.meta", lr.getString("meta"))
+        assertEquals("v1.roster", lr.getString("roster"))
+    }
+
+    @Test
+    fun pushLocationTracksHostSyncRidersHintsAndNullPreservesPreviousMode() = runBlocking {
+        val replies = java.util.concurrent.ConcurrentLinkedQueue(
+            listOf(
+                """{"success":true,"activeViewers":0,"presenceKnown":true,"presenceObservedAt":1700000001000,"liveRide":{"riders":2,"syncRiders":true}}""",
+                """{"success":true,"activeViewers":0,"presenceKnown":true,"presenceObservedAt":1700000002000,"liveRide":{"riders":null,"syncRiders":null}}""",
+                """{"success":true,"activeViewers":1,"presenceKnown":true,"presenceObservedAt":1700000003000,"liveRide":{"riders":1,"syncRiders":false}}""",
+            ),
+        )
+        val server = startMockLiveShareServer(
+            sessionId = "sess-paired-1",
+            expiresAtIso = Instant.now().plusSeconds(3600).toString(),
+            stopBodies = CopyOnWriteArrayList(),
+            locationReplies = replies,
+            startExtras = ""","groupId":"grp-1","joinCode":"ABCDEF"""",
+        )
+        try {
+            val manager = LiveShareManager(baseUrl = "http://127.0.0.1:${server.address.port}", tokenProvider = { "test-token" })
+            val paired = PairedStartRequest(
+                activity = LiveRideActivity.WALK,
+                tokenHash = "a".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.wrap",
+                meta = "v1.meta",
+                roster = "v1.roster",
+            )
+            assertTrue(manager.startSession(durationMinutes = 60, username = "Alex", liveRide = paired).isSuccess)
+            assertEquals("grp-1", manager.state.value.pairedGroupId)
+            assertEquals(1, manager.state.value.liveRideRiders)
+            assertEquals(false, manager.state.value.liveRideSyncRiders)
+
+            assertTrue(manager.pushLocation(12.97, 77.59, 80, 10f, 90f).isSuccess)
+            assertEquals(2, manager.state.value.liveRideRiders)
+            assertEquals(true, manager.state.value.liveRideSyncRiders)
+
+            // null retains previous syncRiders=true and riders=2
+            assertTrue(manager.pushLocation(12.97, 77.59, 80, 10f, 90f).isSuccess)
+            assertEquals(2, manager.state.value.liveRideRiders)
+            assertEquals(true, manager.state.value.liveRideSyncRiders)
+
+            // syncRiders=false drops riders back to 1
+            assertTrue(manager.pushLocation(12.97, 77.59, 80, 10f, 90f).isSuccess)
+            assertEquals(1, manager.state.value.liveRideRiders)
+            assertEquals(false, manager.state.value.liveRideSyncRiders)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun pushLocationHandles410LiveGroupGoneByStoppingTrackWithRetryAndMarkingRelayGone() = runBlocking {
+        val stopBodies = CopyOnWriteArrayList<JSONObject>()
+        var stopCalls = 0
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"sessionId":"sess-410","groupId":"grp-410","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/sess-410","expiresAt":"$expiresAtIso","notifiedWatchersCount":1}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-410/location") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"code":"LIVE_GROUP_GONE"}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(410, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-410/stop") { exchange ->
+            val raw = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            stopCalls++
+            if (stopCalls == 1) {
+                val conflict = """{"code":"LIVE_SESSION_CHANGED"}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(409, conflict.size.toLong())
+                exchange.responseBody.use { it.write(conflict) }
+            } else {
+                stopBodies.add(JSONObject(raw))
+                val ok = """{"success":true,"message":"Sharing stopped"}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, ok.size.toLong())
+                exchange.responseBody.use { it.write(ok) }
+            }
+        }
+        server.start()
+        try {
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "test-token" },
+            ).apply { stopConflictBackoff = {} }
+            val paired = PairedStartRequest(
+                activity = LiveRideActivity.CYCLE,
+                tokenHash = "b".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.wrap",
+                meta = "v1.meta",
+                roster = "v1.roster",
+            )
+            assertTrue(manager.startSession(durationMinutes = 60, username = "Alex", notifyWatchersOnEnd = true, liveRide = paired).isSuccess)
+            val pushRes = manager.pushLocation(12.97, 77.59, 80, 10f, 90f)
+            assertTrue(pushRes.isFailure)
+            val err = pushRes.exceptionOrNull() as? LiveShareHttpException
+            assertEquals(410, err?.statusCode)
+            assertEquals("LIVE_GROUP_GONE", err?.errorCode)
+            assertEquals(2, stopCalls)
+            assertEquals(1, stopBodies.size)
+            assertFalse(stopBodies[0].getBoolean("notifyWatchersOnEnd"))
+            assertEquals(LiveShareStatus.IDLE, manager.state.value.status)
+            assertTrue(manager.state.value.pairedRelayGone)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun resolveEffectiveViewerCountOverridesZeroViewerIdleCadenceWhileJoinedRidersPresent() {
+        val t0 = 1_700_000_000_000L
+        val effective = LiveShareManager.resolveEffectiveViewerCount(activeViewers = 0, hasJoinedRiders = true)
+        assertEquals(1, effective)
+        val eval = LiveShareManager.evaluateZeroViewerHibernation(
+            activeViewers = effective,
+            zeroViewersSinceEpochMs = null,
+            nowEpochMs = t0 + 900_000L,
+            configuredIntervalMs = 5_000L,
+            isPowerSaveOrLowBattery = false,
+        )
+        assertFalse(eval.isHibernating)
+        assertEquals(5_000L, eval.effectiveIntervalMs)
+    }
+
     private fun startMockLiveShareServer(
         sessionId: String,
         expiresAtIso: String,
         stopBodies: CopyOnWriteArrayList<JSONObject>,
         stopDelayMs: Long = 0L,
         locationReplies: java.util.concurrent.ConcurrentLinkedQueue<String>? = null,
+        startExtras: String = "",
     ): HttpServer {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.executor = Executors.newCachedThreadPool()
@@ -546,7 +702,7 @@ class LiveShareManagerTest {
                   "sessionId": "$sessionId",
                   "shareLink": "https://trackme.shvms.in/live/$sessionId",
                   "expiresAt": "$expiresAtIso",
-                  "notifiedWatchersCount": 1
+                  "notifiedWatchersCount": 1$startExtras
                 }
             """.trimIndent().toByteArray(Charsets.UTF_8)
             exchange.responseHeaders.add("Content-Type", "application/json")
