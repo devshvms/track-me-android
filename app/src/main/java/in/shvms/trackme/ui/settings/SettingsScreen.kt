@@ -63,6 +63,7 @@ private val languageDisplayNames = mapOf(
 
 @Composable
 fun SettingsScreen(
+    onOpenGroups: (() -> Unit)? = null,
     navController: NavController? = null,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModelFactory((LocalContext.current.applicationContext as TrackMeApp))
@@ -324,6 +325,9 @@ fun SettingsScreen(
         val languages = SUPPORTED_LANGUAGE_CODES.map { it to (languageDisplayNames[it] ?: it) }
 
         SettingsGroup(title = strings.appPreferences) {
+            if (onOpenGroups != null) {
+                SettingsRow(title = strings.homeOpenGroups, onClick = onOpenGroups)
+            }
             // Theme stays a segmented choice rather than a list row: three mutually exclusive
             // options read faster as chips than as three rows or a hidden dropdown.
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -401,6 +405,20 @@ fun SettingsScreen(
         // who wants to turn a reminder off should find it where they would look for it, and a
         // setting the user cannot find is a setting they cannot revoke.
         ActivityReminderSection(strings)
+
+        val app = context.applicationContext as TrackMeApp
+        val featureFlags by app.featureFlagsManager.flags.collectAsState()
+        if (featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_RECAP] == true) {
+            val recapReminders by app.recapPreferencesStore.remindersEnabled.collectAsState()
+            SettingsGroup(title = strings.recapVideoTitle) {
+                SettingsSwitchRow(
+                    title = strings.recapRemindersTitle,
+                    supportingText = strings.recapRemindersDescription,
+                    checked = recapReminders,
+                    onCheckedChange = app.recapPreferencesStore::setRemindersEnabled,
+                )
+            }
+        }
 
         SettingsGroup(title = strings.privacyAndAnalytics) {
             SettingsSwitchRow(

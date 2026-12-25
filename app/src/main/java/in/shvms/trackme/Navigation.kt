@@ -219,6 +219,10 @@ fun MainNavigation() {
     // foregroundServiceType="location" Service that the composable does not own, and Home's
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
+    val exposure = app.homeExposure
+    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
+    var worldVisible by remember { mutableStateOf(false) }
+    val hideNavigation = choice.gamified && currentRoute == "home" && worldVisible
     val pendingInvite by app.pendingGroupInvite.collectAsState()
     LaunchedEffect(pendingInvite, rxLiveRide) {
         val legacyInvite = pendingInvite ?: return@LaunchedEffect
@@ -240,6 +244,10 @@ fun MainNavigation() {
         if (rxLiveRide && currentRoute == "community") {
             navigateToTab("home")
         }
+    }
+    val pendingRecapPeriod by app.pendingRecapPeriod.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingRecapPeriod) {
+        if (pendingRecapPeriod != null) navigateToTab("history")
     }
 
     val pendingLiveRideInvite by app.pendingLiveRideInvite.collectAsStateWithLifecycle()
@@ -304,7 +312,11 @@ fun MainNavigation() {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !useRail && !hideNavigation,
+                    enter = androidx.compose.animation.slideInVertically { it },
+                    exit = androidx.compose.animation.slideOutVertically { it },
+                ) {
                     NavigationBar {
                         items.forEachIndexed { index, item ->
                             NavigationBarItem(
@@ -320,7 +332,7 @@ fun MainNavigation() {
             }
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize()) {
-                if (useRail) {
+                if (useRail && !hideNavigation) {
                     NavigationRail {
                         items.forEachIndexed { index, item ->
                             NavigationRailItem(
@@ -343,6 +355,23 @@ fun MainNavigation() {
                 ) {
                     composable("home") {
                         HomeScreen(
+                            worldEnabled = choice.gamified,
+                            onSelectWorld = choice.select?.let { select ->
+                                { next ->
+                                    if (next != choice.gamified) exposure.selected(next)
+                                    select(next)
+                                }
+                            },
+                            onHomeShown = { world ->
+                                exposure.shown(world)?.let { source ->
+                                    `in`.shvms.trackme.ui.world.worldEvent("home_view_shown",
+                                        "view" to `in`.shvms.trackme.ui.world.viewName(world), "source" to source)
+                                }
+                            },
+                            showWorldHint = choice.hint,
+                            dismissWorldHint = choice.dismiss,
+                            onWorldVisibility = { worldVisible = it },
+                            onOpenSettingsTab = { navigateToTab("settings") },
                             onOpenCommunity = { navigateToTab("community") },
                             onOpenHistory = { navigateToTab("history") },
                             onOpenProgress = { navController.navigate("gamification_progress") },
@@ -431,7 +460,14 @@ fun MainNavigation() {
                             },
                         )
                     }
-                    composable("settings") { SettingsScreen(navController = navController) }
+                    composable("settings") {
+                        SettingsScreen(
+                            navController = navController,
+                            onOpenGroups = if (!rxLiveRide && choice.gamified) {
+                                { navController.navigate("community") }
+                            } else null,
+                        )
+                    }
                     // SCOPE_1.8.7 §6.1.7 — the bulletin. A route rather than a fifth tab: the bar
                     // already carries four, and a permanent tab for a surface that is empty most
                     // weeks would advertise itself far more loudly than "subtle unread badge".

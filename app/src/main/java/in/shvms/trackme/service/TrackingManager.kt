@@ -116,6 +116,15 @@ class TrackingManager {
     private val _isCurrentRideAutoStarted = MutableStateFlow(false)
     val isCurrentRideAutoStarted: StateFlow<Boolean> = _isCurrentRideAutoStarted.asStateFlow()
 
+    private val _gpsAccuracyMeters = MutableStateFlow<Float?>(null)
+    val gpsAccuracyMeters: StateFlow<Float?> = _gpsAccuracyMeters.asStateFlow()
+
+    private val _rideStartTimeMillis = MutableStateFlow<Long?>(null)
+    val rideStartTimeMillis: StateFlow<Long?> = _rideStartTimeMillis.asStateFlow()
+
+    private val _autoPauseEnabled = MutableStateFlow(true)
+    val autoPauseEnabled: StateFlow<Boolean> = _autoPauseEnabled.asStateFlow()
+
     fun setStandbyActive(active: Boolean) {
         _isStandbyActive.value = active
     }
@@ -188,6 +197,18 @@ class TrackingManager {
         _timeSinceLastGps.value = time
     }
 
+    fun updateGpsAccuracy(accuracyMeters: Float?) {
+        _gpsAccuracyMeters.value = accuracyMeters
+    }
+
+    fun updateRideStartTime(startTimeMillis: Long?) {
+        _rideStartTimeMillis.value = startTimeMillis
+    }
+
+    fun setAutoPauseEnabled(enabled: Boolean) {
+        _autoPauseEnabled.value = enabled
+    }
+
     fun updateTrackingV2(snapshot: TrackingV2Snapshot) {
         _trackingV2Snapshot.value = snapshot
     }
@@ -227,5 +248,8 @@ class TrackingManager {
         _selectedPersona.value = `in`.shvms.trackme.domain.model.RidePersona.AUTO
         _isStandbyActive.value = false
         _isCurrentRideAutoStarted.value = false
+        _gpsAccuracyMeters.value = null
+        _rideStartTimeMillis.value = null
+        _autoPauseEnabled.value = true
     }
 }

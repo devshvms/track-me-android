@@ -1,0 +1,88 @@
+package `in`.shvms.trackme.ui.world
+
+import android.app.Application
+import androidx.compose.ui.test.*
+import `in`.shvms.trackme.domain.home.HomeDashboardSummary
+import `in`.shvms.trackme.testing.createRobolectricComposeRule
+import `in`.shvms.trackme.ui.localization.AppStrings
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34], qualifiers = "w360dp-h740dp")
+class WorldHomeScreenTest {
+    @get:Rule val rule = createRobolectricComposeRule()
+
+    @Test fun classicOffersGamifiedInTheSelectedAppLanguage() {
+        var choice: Boolean? = null
+        rule.setContent { ClassicSwitch("es", true, {}, { choice = it }) }
+        rule.onNodeWithText("2026").assertIsSelected()
+        rule.onNodeWithText("Prueba el inicio de 2027").assertIsDisplayed()
+        rule.onNodeWithText("2027").performClick()
+        assertEquals(true, choice)
+    }
+
+    @Test fun staticHomeSharesOnlyThroughModePicker() {
+        var starts = 0
+        var modes = 0
+        var choice: Boolean? = null
+        val strings = AppStrings()
+        rule.setContent {
+            WorldHomeScreen(
+                summary = HomeDashboardSummary.empty(0), resolved = true, language = "en", motion = false,
+                mode = "Walk", onStart = { starts++ }, onMode = { modes++ }, onHistory = {},
+                onSelectWorld = { choice = it }, imperial = false,
+                onSettings = {}, onProgress = {},
+            )
+        }
+        rule.waitUntil(10000) { rule.onAllNodesWithText("2027").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("2027").assertIsSelected()
+        rule.onNodeWithText(strings.navCommunity).assertDoesNotExist()
+        rule.onNodeWithText(strings.liveRideTitle).assertDoesNotExist()
+        rule.onNodeWithText(strings.liveShareButton).assertDoesNotExist()
+        rule.onNodeWithText("Walk").assertIsDisplayed().performClick()
+        rule.onNodeWithText(strings.notifReadyForNextTripStartAction).assertIsDisplayed().performClick()
+        rule.onNodeWithText("2026").performClick()
+        assertEquals(1, starts)
+        assertEquals(1, modes)
+        assertEquals(false, choice)
+    }
+
+    @Test fun resumeAndTabReturnDoNotCountAsLaunch() {
+        val exposure = HomeExposure()
+        assertEquals("launch", exposure.shown(false))
+        repeat(3) { assertEquals(null, exposure.shown(false)) }
+        exposure.selected(true)
+        assertEquals("toggle", exposure.shown(true))
+        assertEquals(null, exposure.shown(true))
+        exposure.selected(false)
+        assertEquals("toggle", exposure.shown(false))
+    }
+
+    @Test fun firstLaunchDrawSurvivesUpdateAndManualOverride() {
+        val prefs = org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences("fresh-test", 0)
+        assertEquals("world", storedHomeArm(prefs, { true }, { true }))
+        prefs.edit().putBoolean("gamified", false).apply()
+        assertEquals("world", storedHomeArm(prefs, { error("reclassified") }, { error("rerolled") }))
+        assertEquals(false, prefs.getBoolean("gamified", true))
+    }
+
+    @Test fun upgradedInstallStaysClassicWithoutDrawing() {
+        val prefs = org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences("upgrade-test", 0)
+        assertEquals("existing", storedHomeArm(prefs, { false }, { error("unexpected draw") }))
+        assertEquals("existing", storedHomeArm(prefs, { true }, { true }))
+    }
+
+    @Test fun installTimeRejectsInvalidAndUpdatedPackages() {
+        assertEquals(false, isFreshHomeInstall(0, 0))
+        assertEquals(false, isFreshHomeInstall(3000, 2000))
+        assertEquals(true, isFreshHomeInstall(3000, 63000))
+        assertEquals(false, isFreshHomeInstall(3000, 63001))
+    }
+}
