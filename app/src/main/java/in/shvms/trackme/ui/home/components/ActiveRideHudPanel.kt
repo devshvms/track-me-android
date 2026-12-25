@@ -3,6 +3,8 @@ package `in`.shvms.trackme.ui.home.components
 import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,8 +75,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -537,6 +541,7 @@ fun ActiveRideHudPanel(
                         onClick = {
                             if (!isTouchLocked) onOpenLiveRideSheet()
                         },
+                        enabled = !isTouchLocked,
                         shape = CircleShape,
                         color = if (liveButtonActive) CyanBright else MaterialTheme.colorScheme.surfaceContainerHighest,
                         contentColor = if (liveButtonActive) Color.Black else MaterialTheme.colorScheme.onSurface,
@@ -546,6 +551,7 @@ fun ActiveRideHudPanel(
                             .semantics {
                                 contentDescription = strings.liveRideTitle
                                 role = Role.Button
+                                if (isTouchLocked) disabled()
                             },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -572,6 +578,7 @@ fun ActiveRideHudPanel(
                         onCopyShare = {
                             if (!isTouchLocked) onCopyShare()
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .size(48.dp)
                             .alpha(if (isTouchLocked) 0.4f else 1f),
@@ -582,6 +589,7 @@ fun ActiveRideHudPanel(
                     onClick = {
                         if (!isTouchLocked) isTouchLocked = true
                     },
+                    enabled = !isTouchLocked,
                     shape = CircleShape,
                     color = if (isTouchLocked) TrackMeOrange else MaterialTheme.colorScheme.surfaceContainerHighest,
                     contentColor = if (isTouchLocked) Color.Black else MaterialTheme.colorScheme.onSurface,
@@ -594,6 +602,7 @@ fun ActiveRideHudPanel(
                                 strings.hudTouchLockPill
                             }
                             role = Role.Button
+                            if (isTouchLocked) disabled()
                         },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -692,6 +701,7 @@ fun ActiveRideHudPanel(
                 UnifiedPauseStopPill(
                     isPaused = isPaused,
                     strings = strings,
+                    enabled = !isTouchLocked,
                     onPauseToggle = {
                         if (!isTouchLocked) onPauseToggle()
                     },
@@ -799,7 +809,8 @@ internal fun UnifiedPauseStopPill(
     strings: `in`.shvms.trackme.ui.localization.AppStrings,
     onPauseToggle: () -> Unit,
     onStopRide: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
@@ -809,6 +820,7 @@ internal fun UnifiedPauseStopPill(
     val motion = LocalTrackMeMotion.current
     val context = LocalContext.current
     var isStoppingAcknowledged by remember { mutableStateOf(false) }
+    val controlsEnabled = enabled && !isStoppingAcknowledged
 
     Row(
         modifier = modifier,
@@ -817,8 +829,9 @@ internal fun UnifiedPauseStopPill(
     ) {
         // Left: Pause / Resume button
         Surface(
+            enabled = controlsEnabled,
             onClick = {
-                if (dragOffset.value >= -10f && !isStoppingAcknowledged) {
+                if (controlsEnabled && dragOffset.value >= -10f) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     triggerPhysicalVibrate(context, 45L)
                     coroutineScope.launch {
@@ -838,6 +851,9 @@ internal fun UnifiedPauseStopPill(
                     contentDescription = RideControlAccessibility.pauseToggleContentDescription(isPaused, strings)
                     stateDescription = RideControlAccessibility.pauseToggleStateDescription(isPaused, strings)
                     role = Role.Button
+                    if (!controlsEnabled) {
+                        disabled()
+                    }
                 },
         ) {
             Row(
@@ -878,7 +894,7 @@ internal fun UnifiedPauseStopPill(
             val maxSlidePx = with(density) { (maxWidth - thumbGroupWidthDp).coerceAtLeast(1.dp).toPx() }
 
             fun requestStop() {
-                if (isStoppingAcknowledged) return
+                if (!enabled || isStoppingAcknowledged) return
                 isStoppingAcknowledged = true
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 triggerPhysicalVibrate(context, 80L)
@@ -923,13 +939,17 @@ internal fun UnifiedPauseStopPill(
                         contentDescription = RideControlAccessibility.stopContentDescription(strings)
                         stateDescription = RideControlAccessibility.stopStateDescription(isStoppingAcknowledged, strings)
                         role = Role.Button
-                        onClick(label = strings.stopRideAction) {
-                            requestStop()
-                            true
+                        if (!controlsEnabled) {
+                            disabled()
+                        } else {
+                            onClick(label = strings.stopRideAction) {
+                                requestStop()
+                                true
+                            }
                         }
                     }
-                    .clickable {
-                        if (!isStoppingAcknowledged) {
+                    .clickable(enabled = controlsEnabled) {
+                        if (controlsEnabled) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             triggerPhysicalVibrate(context, 35L)
                             coroutineScope.launch {
@@ -939,10 +959,11 @@ internal fun UnifiedPauseStopPill(
                         }
                     }
                     .draggable(
+                        enabled = controlsEnabled,
                         orientation = Orientation.Horizontal,
                         state = rememberDraggableState { delta ->
                             coroutineScope.launch {
-                                if (!isStoppingAcknowledged) {
+                                if (controlsEnabled) {
                                     val newOffset = (dragOffset.value + delta).coerceIn(-maxSlidePx, 0f)
                                     dragOffset.snapTo(newOffset)
                                     if (-dragOffset.value >= maxSlidePx * 0.75f) {
@@ -953,7 +974,7 @@ internal fun UnifiedPauseStopPill(
                         },
                         onDragStopped = {
                             coroutineScope.launch {
-                                if (!isStoppingAcknowledged) {
+                                if (controlsEnabled) {
                                     dragOffset.animateTo(0f, animationSpec = motion.spatialBounded.spec())
                                 }
                             }
@@ -1031,7 +1052,7 @@ private fun TouchLockGuard(
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var progress by remember { mutableFloatStateOf(0f) }
+    val progress = remember { Animatable(0f) }
     var isPressing by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
@@ -1047,25 +1068,31 @@ private fun TouchLockGuard(
                 color = CyanBright.copy(alpha = 0.7f),
                 shape = RoundedCornerShape(26.dp)
             )
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = if (isPressing) strings.hudTouchUnlocking else strings.hudTouchUnlockHint
+                onLongClick(label = strings.hudTouchUnlockHint) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onUnlock()
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
                         isPressing = true
-                        val startTime = System.currentTimeMillis()
-                        val duration = 1200L
                         var unlocked = false
 
                         val job = coroutineScope.launch {
-                            while (true) {
-                                val elapsed = System.currentTimeMillis() - startTime
-                                progress = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
-                                if (elapsed >= duration) {
-                                    unlocked = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onUnlock()
-                                    break
-                                }
-                                delay(16)
+                            progress.snapTo(0f)
+                            val result = progress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 1200, easing = LinearEasing),
+                            )
+                            if (result.endReason == AnimationEndReason.Finished) {
+                                unlocked = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onUnlock()
                             }
                         }
 
@@ -1073,7 +1100,7 @@ private fun TouchLockGuard(
                         job.cancel()
                         isPressing = false
                         if (!unlocked) {
-                            progress = 0f
+                            coroutineScope.launch { progress.snapTo(0f) }
                         }
                     }
                 )
@@ -1083,7 +1110,7 @@ private fun TouchLockGuard(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(progress)
+                .fillMaxWidth(progress.value)
                 .background(CyanBright.copy(alpha = 0.3f))
         )
 

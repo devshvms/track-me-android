@@ -44,10 +44,9 @@ internal object LiveRideMetricFormatter {
     fun speed(speedMps: Float, imperial: Boolean): String =
         `in`.shvms.trackme.domain.UnitFormatter.speed(speedMps.toDouble(), imperial)
 
-    /** The shipped active HUD is kilometre-pace in both unit modes; PiP deliberately matches it. */
-    fun pace(speedMps: Float): String = `in`.shvms.trackme.domain.UnitFormatter.pace(
+    fun pace(speedMps: Float, imperial: Boolean): String = `in`.shvms.trackme.domain.UnitFormatter.pace(
         mps = speedMps.toDouble(),
-        imperial = false,
+        imperial = imperial,
     )
 
     fun averageSpeedMps(distanceMeters: Float, durationMillis: Long): Float {
@@ -58,8 +57,8 @@ internal object LiveRideMetricFormatter {
     fun averageSpeedText(distanceMeters: Float, durationMillis: Long, imperial: Boolean): String =
         speed(averageSpeedMps(distanceMeters, durationMillis), imperial)
 
-    fun averagePaceText(distanceMeters: Float, durationMillis: Long): String =
-        pace(averageSpeedMps(distanceMeters, durationMillis))
+    fun averagePaceText(distanceMeters: Float, durationMillis: Long, imperial: Boolean): String =
+        pace(averageSpeedMps(distanceMeters, durationMillis), imperial)
 
     fun gpsAccuracyLabel(accuracyMeters: Float?, imperial: Boolean): String {
         if (accuracyMeters == null || !accuracyMeters.isFinite() || accuracyMeters < 0f) return "GPS"
@@ -284,8 +283,8 @@ class HomeViewModel(
             durationMillis = g2.durationMillis,
             speedText = formatSpeed(g2.speedMps, imperial),
             avgSpeedText = LiveRideMetricFormatter.averageSpeedText(g1.distanceMeters, g2.durationMillis, imperial),
-            paceText = formatPace(g2.speedMps),
-            avgPaceText = LiveRideMetricFormatter.averagePaceText(g1.distanceMeters, g2.durationMillis),
+            paceText = formatPace(g2.speedMps, imperial),
+            avgPaceText = LiveRideMetricFormatter.averagePaceText(g1.distanceMeters, g2.durationMillis, imperial),
             timeSinceLastGps = g2.timeSinceLastGps,
             gpsAccuracyMeters = g3.gpsAccuracyMeters,
             rideStartTimeMillis = g3.rideStartTimeMillis,
@@ -359,14 +358,12 @@ class HomeViewModel(
     }
 
     /**
-     * Walking pace (minutes:seconds per km) computed from the same live GPS speed that feeds
-     * [formatSpeed] — a real-time pace, matching how fitness apps show "current pace" (not an
-     * average over the whole ride). Shown instead of [formatSpeed] only for
-     * [in.shvms.trackme.domain.model.RidePersona.WALK]; cycling/motorbike/car keep live speed,
-     * where km/h is the natural unit.
+     * Pace (minutes:seconds per km or mile) computed from the same live GPS speed that feeds
+     * [formatSpeed], matching the rider's distance setting. Shown instead of [formatSpeed] for
+     * [in.shvms.trackme.domain.model.RidePersona.WALK] and [in.shvms.trackme.domain.model.RidePersona.RUN].
      */
-    private fun formatPace(speedMps: Float): String {
-        return LiveRideMetricFormatter.pace(speedMps)
+    private fun formatPace(speedMps: Float, imperial: Boolean): String {
+        return LiveRideMetricFormatter.pace(speedMps, imperial)
     }
 
     fun startTracking(persona: `in`.shvms.trackme.domain.model.RidePersona = `in`.shvms.trackme.domain.model.RidePersona.AUTO) {

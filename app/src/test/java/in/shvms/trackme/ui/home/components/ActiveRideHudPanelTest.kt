@@ -38,13 +38,18 @@ class ActiveRideHudPanelTest {
     @Test
     fun formatterComputesAverageSpeedAndPaceAndGpsLabel() {
         assertEquals("0.0 km/h", LiveRideMetricFormatter.averageSpeedText(0f, 0L, imperial = false))
-        assertEquals("--:-- /km", LiveRideMetricFormatter.averagePaceText(0f, 0L))
-        // 5,000 m in 1,000 s = 5 m/s -> 18.0 km/h, 3:20 /km
+        assertEquals("--:-- /km", LiveRideMetricFormatter.averagePaceText(0f, 0L, imperial = false))
+        assertEquals("--:-- /mi", LiveRideMetricFormatter.averagePaceText(0f, 0L, imperial = true))
+        // 5,000 m in 1,000 s = 5 m/s -> 18.0 km/h, 3:20 /km, 5:21 /mi
         assertEquals("18.0 km/h", LiveRideMetricFormatter.averageSpeedText(5_000f, 1_000_000L, imperial = false))
-        assertEquals("3:20 /km", LiveRideMetricFormatter.averagePaceText(5_000f, 1_000_000L))
+        assertEquals("3:20 /km", LiveRideMetricFormatter.averagePaceText(5_000f, 1_000_000L, imperial = false))
+        assertEquals("11.2 mph", LiveRideMetricFormatter.averageSpeedText(5_000f, 1_000_000L, imperial = true))
+        assertEquals("5:21 /mi", LiveRideMetricFormatter.averagePaceText(5_000f, 1_000_000L, imperial = true))
+        assertEquals("5:21 /mi", LiveRideMetricFormatter.pace(5f, imperial = true))
         assertEquals("GPS", LiveRideMetricFormatter.gpsAccuracyLabel(null, imperial = false))
         assertEquals("GPS", LiveRideMetricFormatter.gpsAccuracyLabel(-1f, imperial = false))
         assertEquals("GPS ±6 m", LiveRideMetricFormatter.gpsAccuracyLabel(5.7f, imperial = false))
+        assertEquals("GPS ±19 ft", LiveRideMetricFormatter.gpsAccuracyLabel(5.7f, imperial = true))
     }
 
     @Test

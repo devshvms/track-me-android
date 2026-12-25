@@ -110,8 +110,12 @@ internal fun LiveShareSpeedDialButton(
     onSendShare: () -> Unit,
     onCopyShare: () -> Unit,
     modifier: Modifier = Modifier,
+    touchEnabled: Boolean = true,
 ) {
     var isOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(touchEnabled) {
+        if (!touchEnabled) isOpen = false
+    }
     val strings = LocalAppStrings.current
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -168,12 +172,13 @@ internal fun LiveShareSpeedDialButton(
         isActive || isStarting -> Color.Black.copy(alpha = 0.85f)
         else -> MaterialTheme.colorScheme.onSurface
     }
-    val enabled = isAuthenticated && !isStarting
+    val enabled = touchEnabled && isAuthenticated && !isStarting
 
     Box(contentAlignment = Alignment.Center, modifier = modifier) {
         Box(modifier = Modifier.size(LiveShareControlSize)) {
             Surface(
                 onClick = {
+                    if (!touchEnabled) return@Surface
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     triggerPhysicalVibrate(context, 35L)
                     if (isActive) isOpen = !isOpen else onStartShare()
