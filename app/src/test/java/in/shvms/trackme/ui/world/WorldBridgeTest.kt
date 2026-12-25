@@ -29,6 +29,8 @@ class WorldBridgeTest {
             WorldEvent.Snapshot("data:image/png;base64,BBB=", checkpoint = "gate"),
             receive("""{"type":"snapshotResult","url":"data:image/png;base64,BBB=","checkpoint":"gate"}"""),
         )
+        assertEquals(WorldEvent.SnapshotFailed(null), receive("""{"type":"snapshotFailed"}"""))
+        assertEquals(WorldEvent.SnapshotFailed("gate"), receive("""{"type":"snapshotFailed","checkpoint":"gate"}"""))
         assertEquals(WorldEvent.Lost, receive("""{"type":"contextLost"}"""))
         assertEquals(WorldEvent.Restored, receive("""{"type":"contextRestored"}"""))
     }
@@ -38,7 +40,8 @@ class WorldBridgeTest {
             """{"type":"startRide"}""", """{"type":"checkpointTap","id":"unknown"}""",
             """{"type":"ready","tier":"arbitrary","firstFrameMs":1}""",
             """{"type":"snapshotResult","url":"https://invalid.example"}""",
-            """{"type":"snapshotResult","url":"data:image/png;base64,BBB=","checkpoint":"unknown"}""")) {
+            """{"type":"snapshotResult","url":"data:image/png;base64,BBB=","checkpoint":"unknown"}""",
+            """{"type":"snapshotFailed","checkpoint":"unknown"}""")) {
             assertEquals(WorldEvent.Failed, receive(payload))
         }
     }
