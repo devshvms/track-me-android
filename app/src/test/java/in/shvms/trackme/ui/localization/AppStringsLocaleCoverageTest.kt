@@ -246,4 +246,21 @@ class AppStringsLocaleCoverageTest {
             assertTrue("formatted distance label must not contain raw %1\$s specifier in $code", !formatted.contains("%1\$s"))
         }
     }
+
+    @Test
+    fun `recap outro segment strings resolve and format in all supported locales`() {
+        SUPPORTED_LANGUAGE_CODES.forEach { code ->
+            val strings = getAppStrings(code)
+            listOf(
+                strings.recapOutroTripsCount,
+                strings.recapOutroCitiesCount,
+                strings.recapOutroCountriesCount,
+            ).forEach { template ->
+                assertTrue("recap outro segment empty for $code", template.isNotBlank())
+                val formatted = String.format(java.util.Locale.US, template, 3)
+                assertTrue("formatted segment must contain count 3 in $code: $formatted", formatted.contains("3"))
+                assertTrue("formatted segment must not leave raw %1\$d in $code", !formatted.contains("%1\$d"))
+            }
+        }
+    }
 }

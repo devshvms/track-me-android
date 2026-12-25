@@ -303,6 +303,8 @@ class TrackingService : Service() {
                     debugModeEnabled = DebugSettings.isEnabled(prefs),
                     storedEnabled = prefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true),
                 )
+                trackingManager.setAutoPauseEnabled(autoPauseEnabled)
+                trackingManager.updateGpsAccuracy(locationAccuracyOrNull(location))
                 val currentPersona = trackingManager.selectedPersona.value
                 val thresholds = adaptiveAutoPauseEngine.getThresholdsForPersona(currentPersona)
 
@@ -525,6 +527,8 @@ class TrackingService : Service() {
         val prefs = getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE)
         val autoPauseEnabled = TrackingAlgorithmControlPolicy.autoPauseEnabled(
             DebugSettings.isEnabled(prefs), prefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true))
+        trackingManager.setAutoPauseEnabled(autoPauseEnabled)
+        trackingManager.updateGpsAccuracy(locationAccuracyOrNull(location))
         val prior = v2Session.snapshot
         val snapshot = processTrackingV2(location, autoPauseEnabled)
         lastGpsTimeMs = System.currentTimeMillis()
@@ -1201,6 +1205,14 @@ class TrackingService : Service() {
                     )
                     currentRideId = rideId
                     activeRideId = rideId
+                    trackingManager.updateRideStartTime(startTime)
+                    val ridePrefs = getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE)
+                    trackingManager.setAutoPauseEnabled(
+                        TrackingAlgorithmControlPolicy.autoPauseEnabled(
+                            debugModeEnabled = DebugSettings.isEnabled(ridePrefs),
+                            storedEnabled = ridePrefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true),
+                        )
+                    )
                     (application as TrackMeApp).preferencesManager.setLastStartedPersona(
                         trackingManager.selectedPersona.value
                     )
@@ -2134,6 +2146,14 @@ class TrackingService : Service() {
                 )
                 currentRideId = rideId
                 activeRideId = rideId
+                trackingManager.updateRideStartTime(startTime)
+                val autoRidePrefs = getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE)
+                trackingManager.setAutoPauseEnabled(
+                    TrackingAlgorithmControlPolicy.autoPauseEnabled(
+                        debugModeEnabled = DebugSettings.isEnabled(autoRidePrefs),
+                        storedEnabled = autoRidePrefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true),
+                    )
+                )
                 trackingManager.setCurrentRideAutoStarted(true)
                 setPersistedActiveSession(true)
                 setPersistedPausedSession(false)
@@ -2251,6 +2271,14 @@ class TrackingService : Service() {
             `in`.shvms.trackme.domain.model.RidePersona.valueOf(ride.persona)
         }.getOrDefault(`in`.shvms.trackme.domain.model.RidePersona.AUTO)
         trackingManager.setSelectedPersona(persona)
+        trackingManager.updateRideStartTime(ride.startTime)
+        val restoredPrefs = getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE)
+        trackingManager.setAutoPauseEnabled(
+            TrackingAlgorithmControlPolicy.autoPauseEnabled(
+                debugModeEnabled = DebugSettings.isEnabled(restoredPrefs),
+                storedEnabled = restoredPrefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true),
+            )
+        )
 
         points.forEach { point ->
             val display = LatLng(point.presentationLatitude, point.presentationLongitude)

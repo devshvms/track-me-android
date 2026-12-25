@@ -64,8 +64,11 @@ import `in`.shvms.trackme.data.local.entity.GPSPointEntity
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.data.local.entity.RideWithPoints
 import `in`.shvms.trackme.data.local.dao.HistoryRideSummary
+import `in`.shvms.trackme.data.remote.FeatureFlag
+import `in`.shvms.trackme.domain.recap.RecapPeriod
 import com.google.maps.android.PolyUtil
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
+import androidx.compose.material.icons.filled.Movie
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,6 +111,26 @@ fun HistoryScreen(
     val snackbarHostState = `in`.shvms.trackme.LocalSnackbarHostState.current
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val featureFlags by app.featureFlagsManager.flags.collectAsState()
+    val rxRecapEnabled = featureFlags[FeatureFlag.RX_RECAP] == true
+    val pendingRecapPeriod by app.pendingRecapPeriod.collectAsState()
+    var recapDialogPeriod by remember { mutableStateOf<RecapPeriod?>(null) }
+    var recapDialogSource by remember { mutableStateOf("history") }
+
+    LaunchedEffect(rxRecapEnabled, pendingRecapPeriod) {
+        val pending = pendingRecapPeriod
+        if (rxRecapEnabled && pending != null) {
+            val req = app.consumePendingRecapRequest() ?: return@LaunchedEffect
+            recapDialogSource = req.source
+            recapDialogPeriod = req.period
+        }
+    }
+
+    LaunchedEffect(rxRecapEnabled) {
+        if (!rxRecapEnabled) {
+            recapDialogPeriod = null
+        }
+    }
 
     fun showCustomDatePicker(selectStart: Boolean) {
         val initial = java.util.Calendar.getInstance().apply {
@@ -469,6 +492,18 @@ fun HistoryScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (rxRecapEnabled && !selectionMode) {
+                        item(key = "recap_video_entry_card") {
+                            RecapHistoryEntryCard(
+                                title = strings.recapVideoTitle,
+                                subtitle = strings.recapVideoCardSubtitle,
+                                onClick = {
+                                    recapDialogSource = "history"
+                                    recapDialogPeriod = RecapPeriod.MONTH
+                                },
+                            )
+                        }
+                    }
                     groupedRides.forEach { (timeGroup, rideList) ->
                         val isCollapsed = collapsedGroups.contains(timeGroup)
 
@@ -564,6 +599,65 @@ fun HistoryScreen(
                 TextButton(onClick = { showDeleteConfirmation = false }) { Text(strings.cancel) }
             }
         )
+    }
+
+    if (rxRecapEnabled) {
+        recapDialogPeriod?.let { period ->
+            RecapVideoDialog(
+                initialPeriod = period,
+                source = recapDialogSource,
+                onDismiss = { recapDialogPeriod = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecapHistoryEntryCard(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Movie,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
     }
 }
 

@@ -72,6 +72,7 @@ fun InteractiveShareLocationButton(
     onCopyShare: () -> Unit,
     modifier: Modifier = Modifier,
     controlsV2: Boolean = rememberLiveControlsV2(),
+    enabled: Boolean = true,
 ) {
     if (controlsV2) {
         LiveShareSpeedDialButton(
@@ -81,11 +82,15 @@ fun InteractiveShareLocationButton(
             onStopShare = onStopShare,
             onSendShare = onSendShare,
             onCopyShare = onCopyShare,
-            modifier = modifier
+            modifier = modifier,
+            touchEnabled = enabled,
         )
         return
     }
     var isDrawerOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) {
+        if (!enabled) isDrawerOpen = false
+    }
     val strings = LocalAppStrings.current
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -211,7 +216,8 @@ fun InteractiveShareLocationButton(
                 .scale(buttonScale.value)
                 .clip(CircleShape)
                 .background(color = animatedBgColor)
-                .clickable(enabled = isAuthenticated && !isStarting) {
+                .clickable(enabled = enabled && isAuthenticated && !isStarting) {
+                    if (!enabled) return@clickable
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     triggerPhysicalVibrate(context, 35L)
                     if (isActive) {

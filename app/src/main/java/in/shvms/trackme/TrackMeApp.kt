@@ -31,6 +31,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class TrackMeApp : Application() {
+    internal val homeExposure = `in`.shvms.trackme.ui.world.HomeExposure()
+    internal val homeDefaultArm by lazy { `in`.shvms.trackme.ui.world.loadHomeDefault(this) }
+
     lateinit var database: AppDatabase
     lateinit var homeDashboardRepository: `in`.shvms.trackme.data.local.HomeDashboardRepository
         private set
@@ -181,6 +184,26 @@ class TrackMeApp : Application() {
     lateinit var featureFlagsManager: `in`.shvms.trackme.data.remote.FeatureFlagsManager
         private set
 
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap v1 preferences (dedicated prefs file, never touches trackme_prefs). */
+    lateinit var recapPreferencesStore: `in`.shvms.trackme.data.local.RecapPreferencesStore
+        private set
+
+    internal val recapOpenState = `in`.shvms.trackme.domain.recap.RecapOpenState()
+    val pendingRecapPeriod = recapOpenState.pendingPeriod
+
+    fun requestOpenRecapVideo(
+        period: `in`.shvms.trackme.domain.recap.RecapPeriod,
+        source: String = `in`.shvms.trackme.domain.recap.PendingRecapRequest.SOURCE_NOTIFICATION,
+    ) {
+        recapOpenState.request(period, source)
+    }
+
+    fun consumePendingRecapPeriod(): `in`.shvms.trackme.domain.recap.RecapPeriod? =
+        recapOpenState.consume()?.period
+
+    fun consumePendingRecapRequest(): `in`.shvms.trackme.domain.recap.PendingRecapRequest? =
+        recapOpenState.consume()
+
     /** TASK-422 Slice 2b: keeps stored Run/Walk awards in step with the history ("Wait" gate). */
     internal lateinit var achievementSync: `in`.shvms.trackme.domain.achievements.AchievementSync
         private set
@@ -205,6 +228,8 @@ class TrackMeApp : Application() {
         // preference contents alone — so the walkthrough would never show for anyone. The gate
         // has to read the file while it is still genuinely empty. See OnboardingGate.
         onboardingState = `in`.shvms.trackme.ui.onboarding.OnboardingGate.resolve(this)
+        // Keep the install cohort across updates even if the World flag is initially off.
+        homeDefaultArm
 
         if (BuildConfig.STRICT_MODE) {
             StrictMode.setThreadPolicy(
@@ -278,6 +303,7 @@ class TrackMeApp : Application() {
         preferencesManager.migrateHandsFreePrefsIfNeeded()
         featureFlagsManager = `in`.shvms.trackme.data.remote.FeatureFlagsManager(this)
         featureFlagsManager.startRemoteSync()
+        recapPreferencesStore = `in`.shvms.trackme.data.local.RecapPreferencesStore(this)
         ageSignalManager = `in`.shvms.trackme.data.AgeSignalManager(this)
         rideStatsStore = `in`.shvms.trackme.data.local.RideStatsStore(this)
         pendingRevealStore = `in`.shvms.trackme.data.local.PendingRevealStore(this)

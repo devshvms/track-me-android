@@ -19,12 +19,18 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import `in`.shvms.trackme.ui.home.HomeScreen
 import `in`.shvms.trackme.ui.history.HistoryScreen
 import `in`.shvms.trackme.ui.history.RideDetailScreen
@@ -53,20 +59,31 @@ fun MainNavigation() {
     val app = LocalContext.current.applicationContext as TrackMeApp
     val featureFlags by app.featureFlagsManager.flags.collectAsStateWithLifecycle()
     val rxLiveRide = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE] == true
-    val items = if (rxLiveRide) {
-        listOf(strings.navHome, strings.navHistory, strings.navSettings)
-    } else {
-        listOf(strings.navHome, strings.navHistory, strings.navCommunity, strings.navSettings)
+    val rxHomeWorld = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_HOME_WORLD] == true
+    val rxRecap = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_RECAP] == true
+    val classicLayoutOn = `in`.shvms.trackme.domain.home.ClassicHomeLayout.isOn(
+        homeWorldFlagOn = rxHomeWorld,
+        forcedHomeView = `in`.shvms.trackme.domain.home.ClassicHomeLayout.readForcedHomeView(app),
+    )
+    val tabs = `in`.shvms.trackme.domain.home.ClassicHomeLayout.tabs(rxLiveRide)
+    val routes = tabs.map { it.route }
+    val items = tabs.map { tab ->
+        when (tab) {
+            `in`.shvms.trackme.domain.home.AppTab.HOME -> strings.navHome
+            `in`.shvms.trackme.domain.home.AppTab.HISTORY -> strings.navHistory
+            `in`.shvms.trackme.domain.home.AppTab.COMMUNITY -> strings.navCommunity
+            `in`.shvms.trackme.domain.home.AppTab.SETTINGS ->
+                if (classicLayoutOn) strings.navYou else strings.navSettings
+        }
     }
-    val routes = if (rxLiveRide) {
-        listOf("home", "history", "settings")
-    } else {
-        listOf("home", "history", "community", "settings")
-    }
-    val icons = if (rxLiveRide) {
-        listOf(Icons.Default.Home, Icons.Default.History, Icons.Default.Settings)
-    } else {
-        listOf(Icons.Default.Home, Icons.Default.History, Icons.Default.Group, Icons.Default.Settings)
+    val icons = tabs.map { tab ->
+        when (tab) {
+            `in`.shvms.trackme.domain.home.AppTab.HOME -> Icons.Default.Home
+            `in`.shvms.trackme.domain.home.AppTab.HISTORY -> Icons.Default.History
+            `in`.shvms.trackme.domain.home.AppTab.COMMUNITY -> Icons.Default.Group
+            `in`.shvms.trackme.domain.home.AppTab.SETTINGS ->
+                if (classicLayoutOn) Icons.Default.Person else Icons.Default.Settings
+        }
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -131,6 +148,40 @@ fun MainNavigation() {
             navController.popBackStack(route, inclusive = false)
         }
     }
+    val shouldObserveRecap = `in`.shvms.trackme.domain.home.ClassicRecapAvailability.shouldObserve(
+        classicLayoutOn = classicLayoutOn,
+        rxRecapEnabled = rxRecap,
+        currentRoute = currentRoute,
+    )
+    val navLifecycleOwner = LocalLifecycleOwner.current
+    val recapResumeTicks = remember(navLifecycleOwner) {
+        callbackFlow {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    trySend(Unit)
+                }
+            }
+            navLifecycleOwner.lifecycle.addObserver(observer)
+            awaitClose { navLifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
+    val classicRecapPeriod by remember(app, shouldObserveRecap, recapResumeTicks) {
+        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyPeriod(
+            shouldQuery = shouldObserveRecap,
+            rowsFlowProvider = { app.database.rideDao().getClassicRecapEligibleRows() },
+            resumeTicks = recapResumeTicks,
+        )
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val classicRecapReady = classicRecapPeriod != null
+    val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { period ->
+        {
+            `in`.shvms.trackme.domain.home.ClassicRecapAvailability.openSelectedRecap(
+                period = period,
+                requestOpenRecapVideo = app::requestOpenRecapVideo,
+            )
+        }
+    }
+
     var currentScreenStartTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var currentScreenName by remember { mutableStateOf("") }
 
@@ -170,6 +221,10 @@ fun MainNavigation() {
     // foregroundServiceType="location" Service that the composable does not own, and Home's
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
+    val exposure = app.homeExposure
+    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
+    var worldVisible by remember { mutableStateOf(false) }
+    val hideNavigation = choice.gamified && currentRoute == "home" && worldVisible
     val pendingInvite by app.pendingGroupInvite.collectAsState()
     LaunchedEffect(pendingInvite, rxLiveRide) {
         val legacyInvite = pendingInvite ?: return@LaunchedEffect
@@ -191,6 +246,10 @@ fun MainNavigation() {
         if (rxLiveRide && currentRoute == "community") {
             navigateToTab("home")
         }
+    }
+    val pendingRecapPeriod by app.pendingRecapPeriod.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingRecapPeriod) {
+        if (pendingRecapPeriod != null) navigateToTab("history")
     }
 
     val pendingLiveRideInvite by app.pendingLiveRideInvite.collectAsStateWithLifecycle()
@@ -339,7 +398,11 @@ fun MainNavigation() {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !useRail && !hideNavigation,
+                    enter = androidx.compose.animation.slideInVertically { it },
+                    exit = androidx.compose.animation.slideOutVertically { it },
+                ) {
                     NavigationBar {
                         items.forEachIndexed { index, item ->
                             NavigationBarItem(
@@ -355,7 +418,7 @@ fun MainNavigation() {
             }
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize()) {
-                if (useRail) {
+                if (useRail && !hideNavigation) {
                     NavigationRail {
                         items.forEachIndexed { index, item ->
                             NavigationRailItem(
@@ -378,12 +441,32 @@ fun MainNavigation() {
                 ) {
                     composable("home") {
                         HomeScreen(
+                            worldEnabled = choice.gamified,
+                            onSelectWorld = choice.select?.let { select ->
+                                { next ->
+                                    if (next != choice.gamified) exposure.selected(next)
+                                    select(next)
+                                }
+                            },
+                            onHomeShown = { world ->
+                                exposure.shown(world)?.let { source ->
+                                    `in`.shvms.trackme.ui.world.worldEvent("home_view_shown",
+                                        "view" to `in`.shvms.trackme.ui.world.viewName(world), "source" to source)
+                                }
+                            },
+                            showWorldHint = choice.hint,
+                            dismissWorldHint = choice.dismiss,
+                            onWorldVisibility = { worldVisible = it },
+                            onOpenSettingsTab = { navigateToTab("settings") },
                             onOpenCommunity = { navigateToTab("community") },
                             onOpenHistory = { navigateToTab("history") },
                             onOpenProgress = { navController.navigate("gamification_progress") },
                             onOpenRideDetail = { id -> navController.navigate("ride_detail/$id") },
                             onOpenRideDetailWithExport = { id -> navController.navigate("ride_detail/$id?export=true") },
                             scrollToTopRequest = tabScrollToTopRequest,
+                            classicLayoutOn = classicLayoutOn,
+                            classicRecapReady = classicRecapReady,
+                            onOpenRecap = openClassicRecap,
                         )
                     }
                     composable("gamification_progress") {
@@ -463,7 +546,14 @@ fun MainNavigation() {
                             },
                         )
                     }
-                    composable("settings") { SettingsScreen(navController = navController) }
+                    composable("settings") {
+                        SettingsScreen(
+                            navController = navController,
+                            onOpenGroups = if (!rxLiveRide && choice.gamified) {
+                                { navController.navigate("community") }
+                            } else null,
+                        )
+                    }
                     // SCOPE_1.8.7 §6.1.7 — the bulletin. A route rather than a fifth tab: the bar
                     // already carries four, and a permanent tab for a surface that is empty most
                     // weeks would advertise itself far more loudly than "subtle unread badge".

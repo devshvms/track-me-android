@@ -6,6 +6,9 @@ import `in`.shvms.trackme.domain.model.RidePersona
 open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) {
     private fun s(key: String, default: String): String = overrides[key] ?: default
 
+    val worldLastTrip = s("worldLastTrip", "Last trip · %1\$s")
+    val worldTryHome = s("worldTryHome", "Try the 2027 home")
+
     // General
     val appName: String = s("appName", "TrackMe")
     val ok: String = s("ok", "OK")
@@ -23,6 +26,12 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val navHome: String = s("navHome", "Home")
     val navHistory: String = s("navHistory", "History")
     val navSettings: String = s("navSettings", "Settings")
+    val navYou: String = s("navYou", "You")
+    val classicLastTripTitle: String = s("classicLastTripTitle", "Last trip")
+    val classicLevelNext: String = s("classicLevelNext", "Next: %1\$s")
+    val classicRecapReadyTitle: String = s("classicRecapReadyTitle", "Recap ready")
+    val classicRecapReadySubtitle: String = s("classicRecapReadySubtitle", "Preview and share your trips as a short video")
+    val classicWeeklyGoalRatioA11y: String = s("classicWeeklyGoalRatioA11y", "Weekly goal %1\$d of %2\$d trips")
 
     // Gamification
     val gamificationLevel1: String = s("gamificationLevel1", "Starter")
@@ -1048,6 +1057,41 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val weeklyRecapDismiss: String = s("weeklyRecapDismiss", "Nice week!")
     val weeklyRecapShareCard: String = s("weeklyRecapShareCard", "Share Recap Card")
 
+    // TASK-465 / SCOPE_1.9.8 §13 — Recap videos v1 (7-language parity)
+    val recapVideoTitle: String = s("recapVideoTitle", "Recap video")
+    val recapVideoCardSubtitle: String = s("recapVideoCardSubtitle", "Preview and share your trips as a short video")
+    val recapPeriodWeek: String = s("recapPeriodWeek", "Week")
+    val recapPeriodMonth: String = s("recapPeriodMonth", "Month")
+    val recapPeriodYear: String = s("recapPeriodYear", "My %1\$d")
+    val recapHookLineOneWeek: String = s("recapHookLineOneWeek", "I thought I barely moved this week")
+    val recapHookLineOneMonth: String = s("recapHookLineOneMonth", "I thought I barely moved this month")
+    val recapHookLineOneYear: String = s("recapHookLineOneYear", "I thought I barely travelled in %1\$d")
+    val recapHookLineTwo: String = s("recapHookLineTwo", "so TrackMe mapped every km")
+    val recapOutroStats: String = s("recapOutroStats", "%1\$d trips · %2\$d cities · %3\$d countries")
+    val recapOutroTripsCount: String = s("recapOutroTripsCount", "%1\$d trips")
+    val recapOutroCitiesCount: String = s("recapOutroCitiesCount", "%1\$d cities")
+    val recapOutroCountriesCount: String = s("recapOutroCountriesCount", "%1\$d countries")
+    val recapOutroMoreTrips: String = s("recapOutroMoreTrips", "+%1\$d more trips")
+    val recapMappedWith: String = s("recapMappedWith", "Mapped with TrackMe · trackme.shvms.in")
+    val recapEmptyGentle: String = s("recapEmptyGentle", "Record at least 2 trips and 5 km in this period to create a recap video.")
+    val recapShowPlaceNames: String = s("recapShowPlaceNames", "Place names")
+    val recapShowCountryLabel: String = s("recapShowCountryLabel", "Country label")
+    val recapTripsIncluded: String = s("recapTripsIncluded", "Trips included")
+    val recapSaveVideo: String = s("recapSaveVideo", "Save video")
+    val recapShareVideo: String = s("recapShareVideo", "Share video")
+    val recapExportingProgress: String = s("recapExportingProgress", "Creating video · %1\$d%%")
+    val recapSavedToMovies: String = s("recapSavedToMovies", "Saved to Movies/TrackMe")
+    val recapExportFailed: String = s("recapExportFailed", "Could not create the recap video.")
+    val recapSummaryAccessibility: String = s("recapSummaryAccessibility", "%1\$s recap: %2\$s across %3\$d trips")
+    val recapRemindersTitle: String = s("recapRemindersTitle", "Recap reminders")
+    val recapRemindersDescription: String = s("recapRemindersDescription", "Notify on Monday mornings, the 1st of each month, and year-end when a recap is ready")
+    val recapNotifTitleWeek: String = s("recapNotifTitleWeek", "Your weekly recap is ready")
+    val recapNotifTitleMonth: String = s("recapNotifTitleMonth", "Your %1\$s recap is ready")
+    val recapNotifTitleYear: String = s("recapNotifTitleYear", "Your %1\$s recap is ready")
+    val recapNotifBody: String = s("recapNotifBody", "%1\$d trips mapped · %2\$s. Tap to preview and share.")
+    val recapPlayLabel: String = s("recapPlayLabel", "Play")
+    val recapPauseLabel: String = s("recapPauseLabel", "Pause")
+
     // Multi-ride comparison (v1.6.1). Kept in the app catalog for all supported locales.
     val compareRidesTitle: String = s("compareRidesTitle", "Aggregate rides")
     val compareRidesShare: String = s("compareRidesShare", "Customize & share")
@@ -1179,6 +1223,12 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveRideStartFailed: String = s("liveRideStartFailed", "Couldn't start live ride. Try again.")
     val liveRideJoinFailed: String = s("liveRideJoinFailed", "Couldn't join this live ride. Try again.")
 
+    // TASK-469 / SCOPE_1.9.8 §15: Ride screen refresh
+    val hudHandsFreePill: String = s("hudHandsFreePill", "Hands-free")
+    val hudStartedAt: String = s("hudStartedAt", "Started %1\$s")
+    val hudSlideToFinish: String = s("hudSlideToFinish", "Slide to finish")
+    val hudResumeLabel: String = s("hudResumeLabel", "Resume")
+
     fun personaLabel(persona: RidePersona): String = when (persona) {
         RidePersona.AUTO -> personaAuto
         RidePersona.WALK -> personaWalk
@@ -1224,6 +1274,8 @@ fun getAppStrings(languageCode: String): AppStrings {
 }
 
 private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "Último viaje · %1\$s",
+            "worldTryHome" to "Prueba el inicio de 2027",
             "dashboardStartPersona" to "Iniciar %1\$s",
             "dashboardChangeActivity" to "Cambiar actividad",
             "dashboardThisWeek" to "Esta semana",
@@ -1629,6 +1681,12 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "Inicio",
             "navHistory" to "Historial",
             "navSettings" to "Ajustes",
+            "navYou" to "Tú",
+            "classicLastTripTitle" to "Último viaje",
+            "classicLevelNext" to "Siguiente: %1\$s",
+            "classicRecapReadyTitle" to "Resumen listo",
+            "classicRecapReadySubtitle" to "Previsualiza y comparte tus recorridos en un video corto",
+            "classicWeeklyGoalRatioA11y" to "Meta semanal: %1\$d de %2\$d viajes",
             "startTracking" to "Iniciar Viaje",
             "mapLayers" to "Capas del mapa",
             "mapLayersExpanded" to "Expandido",
@@ -2161,6 +2219,39 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "movingTimeAxis" to "Tiempo en movimiento",
             "elapsedTimeLabel" to "Transcurrido",
             "routePassesTitle" to "Seleccionar paso",
+            "recapVideoTitle" to "Video resumen",
+            "recapVideoCardSubtitle" to "Previsualiza y comparte tus recorridos en un video corto",
+            "recapPeriodWeek" to "Semana",
+            "recapPeriodMonth" to "Mes",
+            "recapPeriodYear" to "Mi %1\$d",
+            "recapHookLineOneWeek" to "Pensé que casi no me moví esta semana",
+            "recapHookLineOneMonth" to "Pensé que casi no me moví este mes",
+            "recapHookLineOneYear" to "Pensé que casi no viajé en %1\$d",
+            "recapHookLineTwo" to "así que TrackMe trazó cada km",
+            "recapOutroStats" to "%1\$d viajes · %2\$d ciudades · %3\$d países",
+            "recapOutroTripsCount" to "%1\$d viajes",
+            "recapOutroCitiesCount" to "%1\$d ciudades",
+            "recapOutroCountriesCount" to "%1\$d países",
+            "recapOutroMoreTrips" to "+%1\$d viajes más",
+            "recapMappedWith" to "Mapeado con TrackMe · trackme.shvms.in",
+            "recapEmptyGentle" to "Registra al menos 2 viajes y 5 km en este período para crear un video resumen.",
+            "recapShowPlaceNames" to "Nombres de lugares",
+            "recapShowCountryLabel" to "Etiqueta de país",
+            "recapTripsIncluded" to "Viajes incluidos",
+            "recapSaveVideo" to "Guardar video",
+            "recapShareVideo" to "Compartir video",
+            "recapExportingProgress" to "Creando video · %1\$d%%",
+            "recapSavedToMovies" to "Guardado en Películas/TrackMe",
+            "recapExportFailed" to "No se pudo crear el video resumen.",
+            "recapSummaryAccessibility" to "Resumen de %1\$s: %2\$s en %3\$d viajes",
+            "recapRemindersTitle" to "Recordatorios de resumen",
+            "recapRemindersDescription" to "Avisar los lunes por la mañana, el día 1 de cada mes y a fin de año cuando haya un resumen",
+            "recapNotifTitleWeek" to "Tu resumen semanal está listo",
+            "recapNotifTitleMonth" to "Tu resumen de %1\$s está listo",
+            "recapNotifTitleYear" to "Tu resumen de %1\$s está listo",
+            "recapNotifBody" to "%1\$d viajes trazados · %2\$s. Toca para ver y compartir.",
+            "recapPlayLabel" to "Reproducir",
+            "recapPauseLabel" to "Pausar",
             "liveRideTitle" to "Ruta en vivo",
             "liveRideCardCta" to "Transmitir en vivo",
             "liveRideManageCta" to "Gestionar ruta en vivo",
@@ -2193,9 +2284,15 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "Se creó un enlace de solo lectura; otros no pueden unirse a esta sesión.",
             "liveRideStartFailed" to "No se pudo iniciar la ruta en vivo. Inténtalo de nuevo.",
             "liveRideJoinFailed" to "No se pudo unir a esta ruta en vivo. Inténtalo de nuevo.",
+            "hudHandsFreePill" to "Manos libres",
+            "hudStartedAt" to "Inicio %1\$s",
+            "hudSlideToFinish" to "Desliza para terminar",
+            "hudResumeLabel" to "Reanudar",
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "Dernier trajet · %1\$s",
+            "worldTryHome" to "Essayez l’accueil 2027",
             "dashboardStartPersona" to "Démarrer %1\$s",
             "dashboardChangeActivity" to "Changer d’activité",
             "dashboardThisWeek" to "Cette semaine",
@@ -2601,6 +2698,12 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "Accueil",
             "navHistory" to "Historique",
             "navSettings" to "Paramètres",
+            "navYou" to "Vous",
+            "classicLastTripTitle" to "Dernier trajet",
+            "classicLevelNext" to "Suivant : %1\$s",
+            "classicRecapReadyTitle" to "Récap prêt",
+            "classicRecapReadySubtitle" to "Prévisualisez et partagez vos trajets en courte vidéo",
+            "classicWeeklyGoalRatioA11y" to "Objectif hebdo : %1\$d sur %2\$d trajets",
             "startTracking" to "Démarrer Trajet",
             "mapLayers" to "Couches de carte",
             "mapLayersExpanded" to "Ouvert",
@@ -3133,6 +3236,39 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "movingTimeAxis" to "Temps en mouvement",
             "elapsedTimeLabel" to "Écoulé",
             "routePassesTitle" to "Choisir le passage",
+            "recapVideoTitle" to "Vidéo récap",
+            "recapVideoCardSubtitle" to "Prévisualisez et partagez vos trajets en courte vidéo",
+            "recapPeriodWeek" to "Semaine",
+            "recapPeriodMonth" to "Mois",
+            "recapPeriodYear" to "Mon %1\$d",
+            "recapHookLineOneWeek" to "Je pensais avoir peu bougé cette semaine",
+            "recapHookLineOneMonth" to "Je pensais avoir peu bougé ce mois-ci",
+            "recapHookLineOneYear" to "Je pensais avoir peu voyagé en %1\$d",
+            "recapHookLineTwo" to "alors TrackMe a tracé chaque km",
+            "recapOutroStats" to "%1\$d trajets · %2\$d villes · %3\$d pays",
+            "recapOutroTripsCount" to "%1\$d trajets",
+            "recapOutroCitiesCount" to "%1\$d villes",
+            "recapOutroCountriesCount" to "%1\$d pays",
+            "recapOutroMoreTrips" to "+%1\$d autres trajets",
+            "recapMappedWith" to "Cartographié avec TrackMe · trackme.shvms.in",
+            "recapEmptyGentle" to "Enregistrez au moins 2 trajets et 5 km sur cette période pour créer une vidéo récap.",
+            "recapShowPlaceNames" to "Noms des lieux",
+            "recapShowCountryLabel" to "Nom du pays",
+            "recapTripsIncluded" to "Trajets inclus",
+            "recapSaveVideo" to "Enregistrer la vidéo",
+            "recapShareVideo" to "Partager la vidéo",
+            "recapExportingProgress" to "Création vidéo · %1\$d%%",
+            "recapSavedToMovies" to "Enregistré dans Vidéos/TrackMe",
+            "recapExportFailed" to "Impossible de créer la vidéo récap.",
+            "recapSummaryAccessibility" to "Récap %1\$s : %2\$s sur %3\$d trajets",
+            "recapRemindersTitle" to "Rappels de récap",
+            "recapRemindersDescription" to "Notifier le lundi matin, le 1er du mois et en fin d’année quand un récap est prêt",
+            "recapNotifTitleWeek" to "Votre récap de la semaine est prêt",
+            "recapNotifTitleMonth" to "Votre récap mensuel est prêt : %1\$s",
+            "recapNotifTitleYear" to "Votre récap %1\$s est prêt",
+            "recapNotifBody" to "%1\$d trajets tracés · %2\$s. Touchez pour voir et partager.",
+            "recapPlayLabel" to "Lire",
+            "recapPauseLabel" to "Mettre en pause",
             "liveRideTitle" to "Sortie en direct",
             "liveRideCardCta" to "Passer en direct",
             "liveRideManageCta" to "Gérer le direct",
@@ -3165,9 +3301,15 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "Lien d'observation seule créé : personne ne peut rejoindre cette session.",
             "liveRideStartFailed" to "Impossible de démarrer la sortie en direct. Réessayez.",
             "liveRideJoinFailed" to "Impossible de rejoindre cette sortie en direct. Réessayez.",
+            "hudHandsFreePill" to "Mains libres",
+            "hudStartedAt" to "Début %1\$s",
+            "hudSlideToFinish" to "Glisser pour terminer",
+            "hudResumeLabel" to "Reprendre",
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "Letzte Aktivität · %1\$s",
+            "worldTryHome" to "Probiere den Startbildschirm 2027 aus",
             "dashboardStartPersona" to "%1\$s starten",
             "dashboardChangeActivity" to "Aktivität ändern",
             "dashboardThisWeek" to "Diese Woche",
@@ -3573,6 +3715,12 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "Start",
             "navHistory" to "Verlauf",
             "navSettings" to "Einstellungen",
+            "navYou" to "Du",
+            "classicLastTripTitle" to "Letzte Aktivität",
+            "classicLevelNext" to "Nächstes: %1\$s",
+            "classicRecapReadyTitle" to "Rückblick bereit",
+            "classicRecapReadySubtitle" to "Vorschau ansehen und Touren als kurzes Video teilen",
+            "classicWeeklyGoalRatioA11y" to "Wochenziel: %1\$d von %2\$d Touren",
             "startTracking" to "Fahrt Starten",
             "mapLayers" to "Kartenebenen",
             "mapLayersExpanded" to "Geöffnet",
@@ -4105,6 +4253,39 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "movingTimeAxis" to "Bewegungszeit",
             "elapsedTimeLabel" to "Verstrichen",
             "routePassesTitle" to "Durchgang wählen",
+            "recapVideoTitle" to "Rückblick-Video",
+            "recapVideoCardSubtitle" to "Vorschau ansehen und Touren als kurzes Video teilen",
+            "recapPeriodWeek" to "Woche",
+            "recapPeriodMonth" to "Monat",
+            "recapPeriodYear" to "Mein %1\$d",
+            "recapHookLineOneWeek" to "Ich dachte, ich bin diese Woche kaum unterwegs gewesen",
+            "recapHookLineOneMonth" to "Ich dachte, ich bin diesen Monat kaum unterwegs gewesen",
+            "recapHookLineOneYear" to "Ich dachte, ich bin %1\$d kaum gereist",
+            "recapHookLineTwo" to "also hat TrackMe jeden km kartiert",
+            "recapOutroStats" to "%1\$d Touren · %2\$d Städte · %3\$d Länder",
+            "recapOutroTripsCount" to "%1\$d Touren",
+            "recapOutroCitiesCount" to "%1\$d Städte",
+            "recapOutroCountriesCount" to "%1\$d Länder",
+            "recapOutroMoreTrips" to "+%1\$d weitere Touren",
+            "recapMappedWith" to "Kartiert mit TrackMe · trackme.shvms.in",
+            "recapEmptyGentle" to "Zeichne in diesem Zeitraum mindestens 2 Touren und 5 km auf, um ein Rückblick-Video zu erstellen.",
+            "recapShowPlaceNames" to "Ortsnamen",
+            "recapShowCountryLabel" to "Ländername",
+            "recapTripsIncluded" to "Enthaltene Touren",
+            "recapSaveVideo" to "Video speichern",
+            "recapShareVideo" to "Video teilen",
+            "recapExportingProgress" to "Video wird erstellt · %1\$d%%",
+            "recapSavedToMovies" to "In Movies/TrackMe gespeichert",
+            "recapExportFailed" to "Rückblick-Video konnte nicht erstellt werden.",
+            "recapSummaryAccessibility" to "%1\$s-Rückblick: %2\$s über %3\$d Touren",
+            "recapRemindersTitle" to "Rückblick-Erinnerungen",
+            "recapRemindersDescription" to "Montagmorgens, am 1. des Monats und zum Jahresende benachrichtigen, wenn ein Rückblick bereit ist",
+            "recapNotifTitleWeek" to "Dein Wochenrückblick ist fertig",
+            "recapNotifTitleMonth" to "Dein %1\$s-Rückblick ist fertig",
+            "recapNotifTitleYear" to "Dein Rückblick %1\$s ist fertig",
+            "recapNotifBody" to "%1\$d Touren kartiert · %2\$s. Tippen für Vorschau und Teilen.",
+            "recapPlayLabel" to "Abspielen",
+            "recapPauseLabel" to "Anhalten",
             "liveRideTitle" to "Live-Fahrt",
             "liveRideCardCta" to "Live gehen",
             "liveRideManageCta" to "Live-Fahrt verwalten",
@@ -4137,9 +4318,15 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "Nur-Ansehen-Link erstellt — Mitfahren ist in dieser Sitzung nicht möglich.",
             "liveRideStartFailed" to "Live-Fahrt konnte nicht gestartet werden. Erneut versuchen.",
             "liveRideJoinFailed" to "Beitritt zu dieser Live-Fahrt fehlgeschlagen. Erneut versuchen.",
+            "hudHandsFreePill" to "Freihand",
+            "hudStartedAt" to "Gestartet %1\$s",
+            "hudSlideToFinish" to "Zum Beenden wischen",
+            "hudResumeLabel" to "Fortsetzen",
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "पिछली यात्रा · %1\$s",
+            "worldTryHome" to "2027 की होम स्क्रीन आज़माएँ",
             "dashboardStartPersona" to "%1\$s शुरू करें",
             "dashboardChangeActivity" to "गतिविधि बदलें",
             "dashboardThisWeek" to "इस सप्ताह",
@@ -4545,6 +4732,12 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "होम",
             "navHistory" to "इतिहास",
             "navSettings" to "सेटिंग्स",
+            "navYou" to "आप",
+            "classicLastTripTitle" to "पिछली यात्रा",
+            "classicLevelNext" to "अगला: %1\$s",
+            "classicRecapReadyTitle" to "रीकैप तैयार है",
+            "classicRecapReadySubtitle" to "अपनी यात्राओं का छोटा वीडियो देखें और शेयर करें",
+            "classicWeeklyGoalRatioA11y" to "साप्ताहिक लक्ष्य: %2\$d में से %1\$d ट्रिप",
             "startTracking" to "यात्रा शुरू करें",
             "mapLayers" to "मानचित्र परतें",
             "mapLayersExpanded" to "विस्तृत",
@@ -5077,6 +5270,39 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "movingTimeAxis" to "गति समय",
             "elapsedTimeLabel" to "बीता समय",
             "routePassesTitle" to "पास चुनें",
+            "recapVideoTitle" to "रीकैप वीडियो",
+            "recapVideoCardSubtitle" to "अपनी यात्राओं का छोटा वीडियो देखें और शेयर करें",
+            "recapPeriodWeek" to "सप्ताह",
+            "recapPeriodMonth" to "महीना",
+            "recapPeriodYear" to "मेरा %1\$d",
+            "recapHookLineOneWeek" to "लगा इस हफ़्ते ज़्यादा सफ़र नहीं हुआ",
+            "recapHookLineOneMonth" to "लगा इस महीने ज़्यादा सफ़र नहीं हुआ",
+            "recapHookLineOneYear" to "लगा %1\$d में ज़्यादा सफ़र नहीं हुआ",
+            "recapHookLineTwo" to "तो TrackMe ने हर किलोमीटर मैप कर दिया",
+            "recapOutroStats" to "%1\$d यात्राएँ · %2\$d शहर · %3\$d देश",
+            "recapOutroTripsCount" to "%1\$d यात्राएँ",
+            "recapOutroCitiesCount" to "%1\$d शहर",
+            "recapOutroCountriesCount" to "%1\$d देश",
+            "recapOutroMoreTrips" to "+%1\$d और यात्राएँ",
+            "recapMappedWith" to "TrackMe पर मैप किया · trackme.shvms.in",
+            "recapEmptyGentle" to "रीकैप वीडियो बनाने के लिए इस अवधि में कम से कम 2 यात्राएँ और 5 किमी रिकॉर्ड करें।",
+            "recapShowPlaceNames" to "स्थानों के नाम",
+            "recapShowCountryLabel" to "देश का नाम",
+            "recapTripsIncluded" to "शामिल यात्राएँ",
+            "recapSaveVideo" to "वीडियो सहेजें",
+            "recapShareVideo" to "वीडियो शेयर करें",
+            "recapExportingProgress" to "वीडियो बन रहा है · %1\$d%%",
+            "recapSavedToMovies" to "Movies/TrackMe में सहेजा गया",
+            "recapExportFailed" to "रीकैप वीडियो नहीं बन सका।",
+            "recapSummaryAccessibility" to "%1\$s रीकैप: %3\$d यात्राओं में %2\$s",
+            "recapRemindersTitle" to "रीकैप रिमाइंडर",
+            "recapRemindersDescription" to "रीकैप तैयार होने पर सोमवार सुबह, हर महीने की 1 तारीख और साल के अंत में सूचित करें",
+            "recapNotifTitleWeek" to "आपका साप्ताहिक रीकैप तैयार है",
+            "recapNotifTitleMonth" to "आपका %1\$s का रीकैप तैयार है",
+            "recapNotifTitleYear" to "आपका %1\$s का रीकैप तैयार है",
+            "recapNotifBody" to "%1\$d यात्राएँ मैप हुईं · %2\$s। देखने और शेयर करने के लिए टैप करें।",
+            "recapPlayLabel" to "चलाएँ",
+            "recapPauseLabel" to "रोकें",
             "liveRideTitle" to "लाइव राइड",
             "liveRideCardCta" to "लाइव शुरू करें",
             "liveRideManageCta" to "लाइव राइड प्रबंधित करें",
@@ -5109,9 +5335,15 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "केवल देखने का लिंक बना — राइडर्स इस सत्र में जुड़ नहीं सकते।",
             "liveRideStartFailed" to "लाइव राइड शुरू नहीं हो सकी। फिर से कोशिश करें।",
             "liveRideJoinFailed" to "इस लाइव राइड में जुड़ नहीं सके। फिर से कोशिश करें।",
+            "hudHandsFreePill" to "हैंड्स-फ़्री",
+            "hudStartedAt" to "शुरू %1\$s",
+            "hudSlideToFinish" to "समाप्त करने के लिए स्लाइड करें",
+            "hudResumeLabel" to "फिर शुरू करें",
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "前回のアクティビティ · %1\$s",
+            "worldTryHome" to "2027年のホームを試す",
             "dashboardStartPersona" to "%1\$sを開始",
             "dashboardChangeActivity" to "アクティビティを変更",
             "dashboardThisWeek" to "今週",
@@ -5517,6 +5749,12 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "ホーム",
             "navHistory" to "履歴",
             "navSettings" to "設定",
+            "navYou" to "あなた",
+            "classicLastTripTitle" to "前回のアクティビティ",
+            "classicLevelNext" to "次: %1\$s",
+            "classicRecapReadyTitle" to "リキャップの準備完了",
+            "classicRecapReadySubtitle" to "記録したルートを短い動画でプレビューして共有",
+            "classicWeeklyGoalRatioA11y" to "週間目標: %2\$d回中%1\$d回",
             "startTracking" to "記録を開始",
             "mapLayers" to "地図レイヤー",
             "mapLayersExpanded" to "展開",
@@ -6049,6 +6287,39 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "movingTimeAxis" to "移動時間",
             "elapsedTimeLabel" to "経過",
             "routePassesTitle" to "通過を選択",
+            "recapVideoTitle" to "リキャップ動画",
+            "recapVideoCardSubtitle" to "記録したルートを短い動画でプレビューして共有",
+            "recapPeriodWeek" to "週間",
+            "recapPeriodMonth" to "月間",
+            "recapPeriodYear" to "マイ%1\$d",
+            "recapHookLineOneWeek" to "今週はあまり移動していないと思っていたら",
+            "recapHookLineOneMonth" to "今月はあまり移動していないと思っていたら",
+            "recapHookLineOneYear" to "%1\$d年はあまり移動していないと思っていたら",
+            "recapHookLineTwo" to "TrackMeがすべてのkmを記録していました",
+            "recapOutroStats" to "%1\$d件のルート · %2\$d都市 · %3\$dか国",
+            "recapOutroTripsCount" to "%1\$d件のルート",
+            "recapOutroCitiesCount" to "%1\$d都市",
+            "recapOutroCountriesCount" to "%1\$dか国",
+            "recapOutroMoreTrips" to "ほか%1\$d件のルート",
+            "recapMappedWith" to "TrackMeで記録 · trackme.shvms.in",
+            "recapEmptyGentle" to "リキャップ動画を作成するには、この期間に2回以上・合計5km以上の記録が必要です。",
+            "recapShowPlaceNames" to "地名を表示",
+            "recapShowCountryLabel" to "国名ラベル",
+            "recapTripsIncluded" to "含まれるルート",
+            "recapSaveVideo" to "動画を保存",
+            "recapShareVideo" to "動画を共有",
+            "recapExportingProgress" to "動画を作成中 · %1\$d%%",
+            "recapSavedToMovies" to "Movies/TrackMeに保存しました",
+            "recapExportFailed" to "リキャップ動画を作成できませんでした。",
+            "recapSummaryAccessibility" to "%1\$sリキャップ: %3\$d件で%2\$s",
+            "recapRemindersTitle" to "リキャップ通知",
+            "recapRemindersDescription" to "リキャップの準備ができたら月曜の朝・毎月1日・年末にお知らせします",
+            "recapNotifTitleWeek" to "先週のリキャップ動画ができました",
+            "recapNotifTitleMonth" to "%1\$sのリキャップ動画ができました",
+            "recapNotifTitleYear" to "%1\$s年のリキャップ動画ができました",
+            "recapNotifBody" to "%1\$d件のルート · %2\$s。タップしてプレビュー・共有。",
+            "recapPlayLabel" to "再生",
+            "recapPauseLabel" to "一時停止",
             "liveRideTitle" to "ライブライド",
             "liveRideCardCta" to "ライブ開始",
             "liveRideManageCta" to "ライブライドを管理",
@@ -6081,9 +6352,15 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "観戦専用リンクを作成しました。このセッションには参加できません。",
             "liveRideStartFailed" to "ライブライドを開始できませんでした。もう一度お試しください。",
             "liveRideJoinFailed" to "このライブライドに参加できませんでした。もう一度お試しください。",
+            "hudHandsFreePill" to "ハンズフリー",
+            "hudStartedAt" to "開始 %1\$s",
+            "hudSlideToFinish" to "スライドして終了",
+            "hudResumeLabel" to "再開",
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
+            "worldLastTrip" to "上次行程 · %1\$s",
+            "worldTryHome" to "试试 2027 主屏幕",
             "dashboardStartPersona" to "开始%1\$s",
             "dashboardChangeActivity" to "更改活动",
             "dashboardThisWeek" to "本周",
@@ -6489,6 +6766,12 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "navHome" to "首页",
             "navHistory" to "历史",
             "navSettings" to "设置",
+            "navYou" to "你",
+            "classicLastTripTitle" to "上次行程",
+            "classicLevelNext" to "下一级：%1\$s",
+            "classicRecapReadyTitle" to "回顾已就绪",
+            "classicRecapReadySubtitle" to "预览并将你的行程分享为短视频",
+            "classicWeeklyGoalRatioA11y" to "每周目标：%1\$d/%2\$d 次",
             "startTracking" to "开始记录",
             "mapLayers" to "地图图层",
             "mapLayersExpanded" to "已展开",
@@ -7021,6 +7304,39 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "movingTimeAxis" to "移动时间",
             "elapsedTimeLabel" to "经过",
             "routePassesTitle" to "选择分段",
+            "recapVideoTitle" to "回顾视频",
+            "recapVideoCardSubtitle" to "预览并将你的行程分享为短视频",
+            "recapPeriodWeek" to "本周",
+            "recapPeriodMonth" to "本月",
+            "recapPeriodYear" to "我的 %1\$d",
+            "recapHookLineOneWeek" to "我以为这周没怎么出门",
+            "recapHookLineOneMonth" to "我以为这个月没怎么出门",
+            "recapHookLineOneYear" to "我以为 %1\$d 年没怎么旅行",
+            "recapHookLineTwo" to "结果 TrackMe 绘出了每一公里",
+            "recapOutroStats" to "%1\$d 段行程 · %2\$d 座城市 · %3\$d 个国家",
+            "recapOutroTripsCount" to "%1\$d 段行程",
+            "recapOutroCitiesCount" to "%1\$d 座城市",
+            "recapOutroCountriesCount" to "%1\$d 个国家",
+            "recapOutroMoreTrips" to "另有 %1\$d 段行程",
+            "recapMappedWith" to "由 TrackMe 绘制 · trackme.shvms.in",
+            "recapEmptyGentle" to "此期间至少记录 2 段行程且累计 5 公里即可生成回顾视频。",
+            "recapShowPlaceNames" to "地点名称",
+            "recapShowCountryLabel" to "国家标签",
+            "recapTripsIncluded" to "包含的行程",
+            "recapSaveVideo" to "保存视频",
+            "recapShareVideo" to "分享视频",
+            "recapExportingProgress" to "正在生成视频 · %1\$d%%",
+            "recapSavedToMovies" to "已保存至 Movies/TrackMe",
+            "recapExportFailed" to "无法生成回顾视频。",
+            "recapSummaryAccessibility" to "%1\$s 回顾：%3\$d 段行程共 %2\$s",
+            "recapRemindersTitle" to "回顾提醒",
+            "recapRemindersDescription" to "在周一上午、每月1日和年底回顾就绪时通知我",
+            "recapNotifTitleWeek" to "你的每周回顾已准备好",
+            "recapNotifTitleMonth" to "你的%1\$s回顾已准备好",
+            "recapNotifTitleYear" to "你的%1\$s年回顾已准备好",
+            "recapNotifBody" to "已绘制 %1\$d 段行程 · %2\$s。点击预览和分享。",
+            "recapPlayLabel" to "播放",
+            "recapPauseLabel" to "暂停",
             "liveRideTitle" to "实时骑行",
             "liveRideCardCta" to "开启实时共享",
             "liveRideManageCta" to "管理实时骑行",
@@ -7053,4 +7369,8 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "已创建仅观看链接——其他骑行者无法加入此行程。",
             "liveRideStartFailed" to "无法开始实时骑行，请重试。",
             "liveRideJoinFailed" to "无法加入此实时骑行，请重试。",
+            "hudHandsFreePill" to "免提",
+            "hudStartedAt" to "开始 %1\$s",
+            "hudSlideToFinish" to "滑动结束",
+            "hudResumeLabel" to "恢复",
         ))

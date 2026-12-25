@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -43,9 +44,11 @@ import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -77,6 +80,11 @@ import `in`.shvms.trackme.domain.gamification.toGamificationFacts
 import `in`.shvms.trackme.domain.gamification.GamificationSnapshot
 import `in`.shvms.trackme.ui.gamification.levelName
 import `in`.shvms.trackme.ui.gamification.formatMilestone
+import `in`.shvms.trackme.domain.home.ClassicHomeCard
+import `in`.shvms.trackme.domain.home.ClassicHomeCards
+import `in`.shvms.trackme.domain.home.ClassicHomeLayout
+import `in`.shvms.trackme.domain.home.ClassicLevelSummary
+import `in`.shvms.trackme.domain.home.ClassicThisWeek
 import `in`.shvms.trackme.domain.home.HomeDashboardSummary
 import `in`.shvms.trackme.domain.home.HomeInsight
 import `in`.shvms.trackme.domain.home.InsightDirection
@@ -141,6 +149,11 @@ internal fun HomeDashboardScreen(
     onShareEarlyRoute: (Long) -> Unit = {},
     rxLiveRide: Boolean = false,
     liveRideState: `in`.shvms.trackme.data.remote.LiveRideState = `in`.shvms.trackme.data.remote.LiveRideState(),
+    classicLayoutOn: Boolean = false,
+    classicWeekGoal: Int = ClassicHomeLayout.DEFAULT_WEEKLY_GOAL,
+    classicRecapReady: Boolean = false,
+    onOpenRecap: (() -> Unit)? = null,
+    onSelectWeekGoal: ((Int) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     // A first Room emission can still be an empty projection while legacy metadata is being
@@ -149,20 +162,21 @@ internal fun HomeDashboardScreen(
     val deckResolved = isSummaryResolved && (!isReconciling || summary.lifetimeActivityCount > 0)
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var showGoalDialog by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(scrollToTopRequest) {
         if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
     }
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().statusBarsPadding().testTag("home_dashboard_lazy_list"),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 16.dp,
             top = 16.dp,
             end = 16.dp,
-            // The radial control is fixed outside this scrolling deck and remains actionable at
-            // every font scale. Cards may scroll behind its reserved dock, never under its touch.
-            bottom = 252.dp,
+            // Classic Start bar sits below the deck container; legacy radial launcher + mode strip
+            // overlay the list bottom directly.
+            bottom = if (classicLayoutOn) 24.dp else 252.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -228,118 +242,407 @@ internal fun HomeDashboardScreen(
                 )
             }
 
-            item {
-                if (rxLiveRide) {
-                    LiveRideHomeCard(
-                        liveRideState = liveRideState,
-                        strings = strings,
-                        onOpenLiveRide = onOpenLiveSharing,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    BoxWithConstraints {
-                        val stacked = LocalDensity.current.fontScale > 1.3f || maxWidth < 300.dp
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (stacked) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    GroupRideCard(
-                                        groupActive = groupActive,
-                                        groupMemberCount = groupMemberCount,
-                                        strings = strings,
-                                        onOpenCommunity = onOpenCommunity,
-                                        onOpenGroupMap = onOpenGroupMap,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    LiveSharingCard(
-                                        liveSharingActive = liveSharingActive,
-                                        strings = strings,
-                                        onOpenLiveSharing = onOpenLiveSharing,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Max),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    GroupRideCard(
-                                        groupActive = groupActive,
-                                        groupMemberCount = groupMemberCount,
-                                        strings = strings,
-                                        onOpenCommunity = onOpenCommunity,
-                                        onOpenGroupMap = onOpenGroupMap,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(),
-                                    )
-                                    LiveSharingCard(
-                                        liveSharingActive = liveSharingActive,
-                                        strings = strings,
-                                        onOpenLiveSharing = onOpenLiveSharing,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(),
-                                    )
-                                }
+            if (classicLayoutOn) {
+                val facts = summary.toGamificationFacts()
+                val snapshot = GamificationEngine.deriveSnapshot(facts)
+                val classicCards = ClassicHomeCards.derive(
+                    summary = summary,
+                    weekGoal = classicWeekGoal,
+                    hasLastTrip = summary.latestActivity != null,
+                    recapReady = classicRecapReady && onOpenRecap != null,
+                    liveRideOn = rxLiveRide,
+                    imperial = imperial,
+                )
+                classicCards.order.forEach { card ->
+                    when (card) {
+                        ClassicHomeCard.THIS_WEEK -> item(key = "classic_this_week") {
+                            ClassicThisWeekCard(
+                                summary = summary,
+                                thisWeek = classicCards.thisWeek,
+                                imperial = imperial,
+                                strings = strings,
+                                onTapGoalRing = if (onSelectWeekGoal != null) {
+                                    { showGoalDialog = true }
+                                } else null,
+                            )
+                        }
+                        ClassicHomeCard.LEVEL -> item(key = "classic_level") {
+                            ProgressCard(
+                                snapshot = snapshot,
+                                strings = strings,
+                                onOpenProgress = onOpenProgress,
+                                classicLevel = classicCards.level,
+                                modifier = Modifier.testTag("home_classic_level_card"),
+                            )
+                        }
+                        ClassicHomeCard.LAST_TRIP -> summary.latestActivity?.let { recent ->
+                            item(key = "classic_last_trip") {
+                                RecentActivityCard(
+                                    summary = summary,
+                                    routePoints = routePoints,
+                                    imperial = imperial,
+                                    strings = strings,
+                                    onOpen = { onOpenRecent(recent.localId, recent.persona) },
+                                    onOpenHistory = onOpenHistory,
+                                    title = strings.classicLastTripTitle,
+                                    dateText = classicCards.lastTripDate,
+                                    modifier = Modifier.testTag("home_classic_last_trip_card"),
+                                )
                             }
-
-                            TrustedWatchersShortcutRow(
+                        }
+                        ClassicHomeCard.RECAP -> if (classicRecapReady && onOpenRecap != null) {
+                            item(key = "classic_recap") {
+                                ClassicRecapCard(strings = strings, onClick = onOpenRecap)
+                            }
+                        }
+                        ClassicHomeCard.LIVE_RIDE -> item(key = "classic_live_ride") {
+                            LiveRideHomeCard(
+                                liveRideState = liveRideState,
+                                strings = strings,
+                                onOpenLiveRide = onOpenLiveSharing,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        ClassicHomeCard.LIVE_SHARE_AND_GROUPS -> item(key = "classic_live_share_and_groups") {
+                            ClassicLiveShareAndGroupsSection(
+                                groupActive = groupActive,
+                                groupMemberCount = groupMemberCount,
+                                liveSharingActive = liveSharingActive,
                                 trustedWatcherCount = trustedWatcherCount,
                                 strings = strings,
+                                onOpenCommunity = onOpenCommunity,
+                                onOpenGroupMap = onOpenGroupMap,
+                                onOpenLiveSharing = onOpenLiveSharing,
                                 onManageWatchers = onManageWatchers,
                             )
                         }
                     }
                 }
-            }
-
-            if (summary.lifetimeActivityCount > 0) {
-                item { WeeklySummaryCard(summary, imperial, strings) }
+                if (isReconciling && summary.lifetimeActivityCount > 0) {
+                    item {
+                        Text(
+                            strings.dashboardLoadingHistory,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             } else {
-                item { EmptyDashboardCard(strings, hasSampleRide = summary.hasSampleRide) }
+                item {
+                    if (rxLiveRide) {
+                        LiveRideHomeCard(
+                            liveRideState = liveRideState,
+                            strings = strings,
+                            onOpenLiveRide = onOpenLiveSharing,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        ClassicLiveShareAndGroupsSection(
+                            groupActive = groupActive,
+                            groupMemberCount = groupMemberCount,
+                            liveSharingActive = liveSharingActive,
+                            trustedWatcherCount = trustedWatcherCount,
+                            strings = strings,
+                            onOpenCommunity = onOpenCommunity,
+                            onOpenGroupMap = onOpenGroupMap,
+                            onOpenLiveSharing = onOpenLiveSharing,
+                            onManageWatchers = onManageWatchers,
+                        )
+                    }
+                }
+
+                if (summary.lifetimeActivityCount > 0) {
+                    item { WeeklySummaryCard(summary, imperial, strings) }
+                } else {
+                    item { EmptyDashboardCard(strings, hasSampleRide = summary.hasSampleRide) }
+                }
+
+                if (isReconciling && summary.lifetimeActivityCount > 0) {
+                    item {
+                        Text(
+                            strings.dashboardLoadingHistory,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                summary.insight?.let { insight ->
+                    item { InsightCard(insight, imperial, strings, onShareEarlyRoute = onShareEarlyRoute) }
+                }
+
+                item {
+                    val facts = summary.toGamificationFacts()
+                    val snapshot = GamificationEngine.deriveSnapshot(facts)
+                    ProgressCard(snapshot = snapshot, strings = strings, onOpenProgress = onOpenProgress)
+                }
+
+                summary.latestActivity?.let { recent ->
+                    item {
+                        RecentActivityCard(
+                            summary = summary,
+                            routePoints = routePoints,
+                            imperial = imperial,
+                            strings = strings,
+                            onOpen = { onOpenRecent(recent.localId, recent.persona) },
+                            onOpenHistory = onOpenHistory,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showGoalDialog && onSelectWeekGoal != null) {
+        AlertDialog(
+            onDismissRequest = { showGoalDialog = false },
+            title = { Text(strings.dashboardThisWeek) },
+            text = {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (n in 1..7) {
+                        FilterChip(
+                            selected = n == classicWeekGoal,
+                            onClick = {
+                                onSelectWeekGoal(n)
+                                showGoalDialog = false
+                            },
+                            label = { Text(n.toString()) },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGoalDialog = false }) { Text(strings.ok) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ClassicLiveShareAndGroupsSection(
+    groupActive: Boolean,
+    groupMemberCount: Int,
+    liveSharingActive: Boolean,
+    trustedWatcherCount: Int,
+    strings: AppStrings,
+    onOpenCommunity: () -> Unit,
+    onOpenGroupMap: () -> Unit,
+    onOpenLiveSharing: () -> Unit,
+    onManageWatchers: () -> Unit,
+) {
+    BoxWithConstraints {
+        val stacked = LocalDensity.current.fontScale > 1.3f || maxWidth < 300.dp
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (stacked) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GroupRideCard(
+                        groupActive = groupActive,
+                        groupMemberCount = groupMemberCount,
+                        strings = strings,
+                        onOpenCommunity = onOpenCommunity,
+                        onOpenGroupMap = onOpenGroupMap,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LiveSharingCard(
+                        liveSharingActive = liveSharingActive,
+                        strings = strings,
+                        onOpenLiveSharing = onOpenLiveSharing,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GroupRideCard(
+                        groupActive = groupActive,
+                        groupMemberCount = groupMemberCount,
+                        strings = strings,
+                        onOpenCommunity = onOpenCommunity,
+                        onOpenGroupMap = onOpenGroupMap,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                    LiveSharingCard(
+                        liveSharingActive = liveSharingActive,
+                        strings = strings,
+                        onOpenLiveSharing = onOpenLiveSharing,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
             }
 
-            if (isReconciling && summary.lifetimeActivityCount > 0) {
-                item {
+            TrustedWatchersShortcutRow(
+                trustedWatcherCount = trustedWatcherCount,
+                strings = strings,
+                onManageWatchers = onManageWatchers,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClassicThisWeekCard(
+    summary: HomeDashboardSummary,
+    thisWeek: ClassicThisWeek,
+    imperial: Boolean,
+    strings: AppStrings,
+    onTapGoalRing: (() -> Unit)?,
+) {
+    val ringColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val goalA11y = String.format(Locale.getDefault(), strings.classicWeeklyGoalRatioA11y, thisWeek.trips, thisWeek.goal)
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("home_classic_this_week_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        strings.dashboardLoadingHistory,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium,
+                        strings.dashboardThisWeek,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        thisWeek.dateRange,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-
-            summary.insight?.let { insight ->
-                item { InsightCard(insight, imperial, strings, onShareEarlyRoute = onShareEarlyRoute) }
-            }
-
-            item {
-                val facts = summary.toGamificationFacts()
-                val snapshot = GamificationEngine.deriveSnapshot(facts)
-                ProgressCard(snapshot = snapshot, strings = strings, onOpenProgress = onOpenProgress)
-            }
-
-            summary.latestActivity?.let { recent ->
-                item {
-                    RecentActivityCard(
-                        summary = summary,
-                        routePoints = routePoints,
-                        imperial = imperial,
-                        strings = strings,
-                        onOpen = { onOpenRecent(recent.localId, recent.persona) },
-                        onOpenHistory = onOpenHistory,
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .then(if (onTapGoalRing != null) Modifier.clickable(onClick = onTapGoalRing) else Modifier)
+                        .semantics { contentDescription = goalA11y },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+                        val strokeWidth = 4.dp.toPx()
+                        drawArc(
+                            color = trackColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                        )
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * thisWeek.ringFraction,
+                            useCenter = false,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                        )
+                    }
+                    Text(
+                        text = thisWeek.ringText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Metric(strings.dashboardActivityCount.format(thisWeek.trips), strings.dashboardThisWeek)
+                Metric(formatDashboardDuration(thisWeek.activeDurationMillis, strings), strings.duration)
+                if (summary.currentWeek.distanceByPersona.isNotEmpty()) {
+                    summary.currentWeek.distanceByPersona.forEach { personaDistance ->
+                        Metric(
+                            UnitFormatter.rideDistance(personaDistance.distanceMeters, imperial),
+                            strings.personaLabel(personaDistance.persona),
+                        )
+                    }
+                } else {
+                    Metric(thisWeek.distanceFormatted, strings.distance)
+                }
+            }
+
+            if (summary.displayStreakWeeks > 1) {
+                Text(
+                    String.format(Locale.getDefault(), strings.dashboardWeeklyStreak, summary.displayStreakWeeks),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            if (summary.lifetimeActivityCount > 0) {
+                WeeklyDurationChart(summary, strings)
+            } else {
+                Text(
+                    text = if (summary.hasSampleRide) strings.dashboardSampleRideOnly else strings.dashboardLocationAfterStart,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClassicRecapCard(
+    strings: AppStrings,
+    onClick: () -> Unit,
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().testTag("home_classic_recap_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Movie,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = strings.classicRecapReadyTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    text = strings.classicRecapReadySubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
         }
     }
 }
@@ -997,14 +1300,17 @@ private fun RecentActivityCard(
     strings: AppStrings,
     onOpen: () -> Unit,
     onOpenHistory: () -> Unit,
+    title: String = strings.dashboardRecentActivity,
+    dateText: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     val recent = summary.latestActivity ?: return
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(strings.dashboardRecentActivity, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DashboardRouteThumbnail(routePoints, Modifier.size(88.dp))
                 Spacer(Modifier.width(14.dp))
@@ -1015,7 +1321,7 @@ private fun RecentActivityCard(
                         Text(strings.personaLabel(recent.persona), fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(recent.startedAtEpochMillis)),
+                        dateText ?: ClassicHomeCards.formatTripDate(recent.startedAtEpochMillis),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1079,7 +1385,13 @@ private fun formatDashboardDuration(millis: Long, strings: AppStrings): String {
 }
 
 @Composable
-private fun ProgressCard(snapshot: GamificationSnapshot, strings: AppStrings, onOpenProgress: () -> Unit) {
+private fun ProgressCard(
+    snapshot: GamificationSnapshot,
+    strings: AppStrings,
+    onOpenProgress: () -> Unit,
+    classicLevel: ClassicLevelSummary? = null,
+    modifier: Modifier = Modifier,
+) {
     // The whole card is the target, not a button inside it. Every part of this card is about one
     // destination, so a button that repeated that in a corner was asking the rider to aim at a
     // quarter of what they were already looking at. The chevron carries the affordance the button
@@ -1087,7 +1399,7 @@ private fun ProgressCard(snapshot: GamificationSnapshot, strings: AppStrings, on
     Card(
         onClick = onOpenProgress,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.semantics { onClick(label = strings.gamificationViewProgress, action = null) },
+        modifier = modifier.semantics { onClick(label = strings.gamificationViewProgress, action = null) },
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1101,8 +1413,21 @@ private fun ProgressCard(snapshot: GamificationSnapshot, strings: AppStrings, on
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(strings.levelName(snapshot.currentLevelId), style = MaterialTheme.typography.titleLarge)
-            val progressRatio = if (snapshot.progressDenominatorMinutes > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(strings.levelName(snapshot.currentLevelId), style = MaterialTheme.typography.titleLarge)
+                classicLevel?.nextLevelId?.let { nextId ->
+                    Text(
+                        String.format(Locale.getDefault(), strings.classicLevelNext, strings.levelName(nextId)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            val progressRatio = classicLevel?.fraction ?: if (snapshot.progressDenominatorMinutes > 0L) {
                 (snapshot.progressNumeratorMinutes.toFloat() / snapshot.progressDenominatorMinutes.toFloat())
                     .coerceIn(0f, 1f)
             } else 1f
@@ -1118,11 +1443,16 @@ private fun ProgressCard(snapshot: GamificationSnapshot, strings: AppStrings, on
                 strings.gamificationMaxProgress,
                 snapshot.currentMinutes.toString(),
             )
-            Column(modifier = Modifier.semantics(mergeDescendants = true) { 
-                contentDescription = progressStr 
+            Column(modifier = Modifier.semantics(mergeDescendants = true) {
+                contentDescription = progressStr
             }) {
                 LinearProgressIndicator(progress = { progressRatio }, modifier = Modifier.fillMaxWidth().height(8.dp), color = MaterialTheme.colorScheme.primary)
-                Text(progressStr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    classicLevel?.minutesLabel ?: progressStr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
 
             snapshot.latestUnlockedMilestoneId?.let { milestone ->
