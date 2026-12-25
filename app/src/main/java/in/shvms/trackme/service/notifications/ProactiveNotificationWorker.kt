@@ -24,6 +24,7 @@ import `in`.shvms.trackme.domain.UnitFormatter
 import `in`.shvms.trackme.domain.notifications.NotificationBudget
 import `in`.shvms.trackme.domain.notifications.WeeklyRecapNotice
 import `in`.shvms.trackme.domain.recap.RecapPeriod
+import `in`.shvms.trackme.domain.recap.RecapPlaceResolver
 import `in`.shvms.trackme.domain.recap.RecapReminderSchedule
 import `in`.shvms.trackme.domain.recap.RecapWindow
 import `in`.shvms.trackme.domain.recap.RecapWindowSelector
@@ -186,16 +187,13 @@ class ProactiveNotificationWorker(
         ) ?: return
         val (tripCount, totalKm) = dueStats ?: return
 
-        val strings = getAppStrings(app.preferencesManager.appLanguage.value)
+        val appLanguage = app.preferencesManager.appLanguage.value
+        val strings = getAppStrings(appLanguage)
+        val locale = RecapPlaceResolver.localeForAppLanguage(appLanguage)
         val imperial = app.preferencesManager.unitSystem.value == "imperial"
-        val periodLabel = when (due.period) {
-            RecapPeriod.WEEK -> strings.recapPeriodWeek
-            RecapPeriod.MONTH -> strings.recapPeriodMonth
-            RecapPeriod.YEAR -> String.format(Locale.getDefault(), strings.recapPeriodYear, due.year)
-        }
-        val title = String.format(Locale.getDefault(), strings.recapNotifTitle, periodLabel)
+        val title = RecapReminderSchedule.formatNotificationTitle(due, strings, locale)
         val body = String.format(
-            Locale.getDefault(),
+            locale,
             strings.recapNotifBody,
             tripCount,
             UnitFormatter.rideDistance(totalKm * 1000.0, imperial),

@@ -1076,7 +1076,9 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val recapSummaryAccessibility: String = s("recapSummaryAccessibility", "%1\$s recap: %2\$s across %3\$d trips")
     val recapRemindersTitle: String = s("recapRemindersTitle", "Recap reminders")
     val recapRemindersDescription: String = s("recapRemindersDescription", "Notify on Monday mornings, the 1st of each month, and year-end when a recap is ready")
-    val recapNotifTitle: String = s("recapNotifTitle", "Your %1\$s recap is ready")
+    val recapNotifTitleWeek: String = s("recapNotifTitleWeek", "Your weekly recap is ready")
+    val recapNotifTitleMonth: String = s("recapNotifTitleMonth", "Your %1\$s recap is ready")
+    val recapNotifTitleYear: String = s("recapNotifTitleYear", "Your %1\$s recap is ready")
     val recapNotifBody: String = s("recapNotifBody", "%1\$d trips mapped · %2\$s. Tap to preview and share.")
     val recapPlayLabel: String = s("recapPlayLabel", "Play")
     val recapPauseLabel: String = s("recapPauseLabel", "Pause")
@@ -2221,7 +2223,9 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "recapSummaryAccessibility" to "Resumen de %1\$s: %2\$s en %3\$d viajes",
             "recapRemindersTitle" to "Recordatorios de resumen",
             "recapRemindersDescription" to "Avisar los lunes por la mañana, el día 1 de cada mes y a fin de año cuando haya un resumen",
-            "recapNotifTitle" to "Tu resumen de %1\$s está listo",
+            "recapNotifTitleWeek" to "Tu resumen semanal está listo",
+            "recapNotifTitleMonth" to "Tu resumen de %1\$s está listo",
+            "recapNotifTitleYear" to "Tu resumen de %1\$s está listo",
             "recapNotifBody" to "%1\$d viajes trazados · %2\$s. Toca para ver y compartir.",
             "recapPlayLabel" to "Reproducir",
             "recapPauseLabel" to "Pausar",
@@ -3224,7 +3228,9 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "recapSummaryAccessibility" to "Récap %1\$s : %2\$s sur %3\$d trajets",
             "recapRemindersTitle" to "Rappels de récap",
             "recapRemindersDescription" to "Notifier le lundi matin, le 1er du mois et en fin d’année quand un récap est prêt",
-            "recapNotifTitle" to "Votre récap %1\$s est prêt",
+            "recapNotifTitleWeek" to "Votre récap de la semaine est prêt",
+            "recapNotifTitleMonth" to "Votre récap mensuel est prêt : %1\$s",
+            "recapNotifTitleYear" to "Votre récap %1\$s est prêt",
             "recapNotifBody" to "%1\$d trajets tracés · %2\$s. Touchez pour voir et partager.",
             "recapPlayLabel" to "Lire",
             "recapPauseLabel" to "Mettre en pause",
@@ -4227,7 +4233,9 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "recapSummaryAccessibility" to "%1\$s-Rückblick: %2\$s über %3\$d Touren",
             "recapRemindersTitle" to "Rückblick-Erinnerungen",
             "recapRemindersDescription" to "Montagmorgens, am 1. des Monats und zum Jahresende benachrichtigen, wenn ein Rückblick bereit ist",
-            "recapNotifTitle" to "Dein %1\$s-Rückblick ist bereit",
+            "recapNotifTitleWeek" to "Dein Wochenrückblick ist fertig",
+            "recapNotifTitleMonth" to "Dein %1\$s-Rückblick ist fertig",
+            "recapNotifTitleYear" to "Dein Rückblick %1\$s ist fertig",
             "recapNotifBody" to "%1\$d Touren kartiert · %2\$s. Tippen für Vorschau und Teilen.",
             "recapPlayLabel" to "Abspielen",
             "recapPauseLabel" to "Anhalten",
@@ -5230,7 +5238,9 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "recapSummaryAccessibility" to "%1\$s रीकैप: %3\$d यात्राओं में %2\$s",
             "recapRemindersTitle" to "रीकैप रिमाइंडर",
             "recapRemindersDescription" to "रीकैप तैयार होने पर सोमवार सुबह, हर महीने की 1 तारीख और साल के अंत में सूचित करें",
-            "recapNotifTitle" to "आपका %1\$s रीकैप तैयार है",
+            "recapNotifTitleWeek" to "आपका साप्ताहिक रीकैप तैयार है",
+            "recapNotifTitleMonth" to "आपका %1\$s का रीकैप तैयार है",
+            "recapNotifTitleYear" to "आपका %1\$s का रीकैप तैयार है",
             "recapNotifBody" to "%1\$d यात्राएँ मैप हुईं · %2\$s। देखने और शेयर करने के लिए टैप करें।",
             "recapPlayLabel" to "चलाएँ",
             "recapPauseLabel" to "रोकें",
@@ -6233,7 +6243,9 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "recapSummaryAccessibility" to "%1\$sリキャップ: %3\$d件で%2\$s",
             "recapRemindersTitle" to "リキャップ通知",
             "recapRemindersDescription" to "リキャップの準備ができたら月曜の朝・毎月1日・年末にお知らせします",
-            "recapNotifTitle" to "%1\$sのリキャップが完成しました",
+            "recapNotifTitleWeek" to "先週のリキャップ動画ができました",
+            "recapNotifTitleMonth" to "%1\$sのリキャップ動画ができました",
+            "recapNotifTitleYear" to "%1\$s年のリキャップ動画ができました",
             "recapNotifBody" to "%1\$d件のルート · %2\$s。タップしてプレビュー・共有。",
             "recapPlayLabel" to "再生",
             "recapPauseLabel" to "一時停止",
@@ -7236,7 +7248,9 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "recapSummaryAccessibility" to "%1\$s 回顾：%3\$d 段行程共 %2\$s",
             "recapRemindersTitle" to "回顾提醒",
             "recapRemindersDescription" to "在周一上午、每月1日和年底回顾就绪时通知我",
-            "recapNotifTitle" to "你的%1\$s回顾已就绪",
+            "recapNotifTitleWeek" to "你的每周回顾已准备好",
+            "recapNotifTitleMonth" to "你的%1\$s回顾已准备好",
+            "recapNotifTitleYear" to "你的%1\$s年回顾已准备好",
             "recapNotifBody" to "已绘制 %1\$d 段行程 · %2\$s。点击预览和分享。",
             "recapPlayLabel" to "播放",
             "recapPauseLabel" to "暂停",

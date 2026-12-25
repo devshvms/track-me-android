@@ -1,8 +1,12 @@
 package `in`.shvms.trackme.domain.recap
 
+import `in`.shvms.trackme.ui.localization.AppStrings
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.Month
 import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
 
 /**
  * Pure schedule rules for local Recap ready notifications (SCOPE_1.9.8 §13):
@@ -38,5 +42,22 @@ object RecapReminderSchedule {
             if (isPeriodEligible(window)) return window
         }
         return null
+    }
+
+    fun formatNotificationTitle(
+        window: RecapWindow,
+        strings: AppStrings,
+        locale: Locale,
+    ): String = when (window.period) {
+        RecapPeriod.WEEK -> strings.recapNotifTitleWeek
+        RecapPeriod.MONTH -> {
+            val monthNumber = (window.monthValue ?: 1).coerceIn(1, 12)
+            val monthName = Month.of(monthNumber).getDisplayName(TextStyle.FULL_STANDALONE, locale)
+            String.format(locale, strings.recapNotifTitleMonth, monthName)
+        }
+        RecapPeriod.YEAR -> {
+            // Plain year digits as string — never locale-grouped ("2,026").
+            String.format(locale, strings.recapNotifTitleYear, window.year.toString())
+        }
     }
 }
