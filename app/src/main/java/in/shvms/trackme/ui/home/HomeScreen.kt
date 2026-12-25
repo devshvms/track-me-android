@@ -57,6 +57,7 @@ import androidx.compose.animation.core.*
 import kotlinx.coroutines.launch
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import `in`.shvms.trackme.ui.home.components.ActiveRideHudPanel
+import `in`.shvms.trackme.ui.home.components.ActiveRideMapStatusColumn
 import `in`.shvms.trackme.ui.home.components.LiveShareBroadcastHudPanel
 import `in`.shvms.trackme.ui.home.components.LiveShareSetupSheet
 import `in`.shvms.trackme.ui.home.components.QuickActivityModeStrip
@@ -80,6 +81,7 @@ import `in`.shvms.trackme.ui.home.components.GroupMapButton
 import `in`.shvms.trackme.ui.home.components.PiPModePolicy
 import `in`.shvms.trackme.ui.home.components.toPiPRideState
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import `in`.shvms.trackme.ui.home.components.MemberMarkerPolicy
 import `in`.shvms.trackme.ui.home.components.rememberMemberAvatarCache
 import `in`.shvms.trackme.ui.home.components.rememberHeadingTailBuffer
@@ -1618,6 +1620,10 @@ fun HomeScreen(
             // the retained position history §5.1.4 forbids.
             val headingTailBuffer = rememberHeadingTailBuffer(groupSession.groupId)
 
+            val hudDensity = LocalDensity.current
+            var activeStatusHeightDp by remember { mutableStateOf(0.dp) }
+            var activeHudHeightDp by remember { mutableStateOf(240.dp) }
+
             run {
                 val groupSyncIntervalSec = groupSession.syncIntervalSec
 
@@ -1639,13 +1645,21 @@ fun HomeScreen(
                 // Google's mark and Google's mark is drawn inside this padding. Two independent
                 // expressions of the same number is how they drifted apart.
                 val isIdleDashboard = presentationMode == HomePresentationMode.IDLE_DASHBOARD
+                val isActiveTrackingMap = presentationMode == HomePresentationMode.ACTIVE_TRACKING_MAP
                 val mapContentPadding = PaddingValues(
-                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 16.dp,
+                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+                        if (isActiveTrackingMap && activeStatusHeightDp > 0.dp) {
+                            12.dp + activeStatusHeightDp + 6.dp
+                        } else {
+                            16.dp
+                        },
                     // TASK-446: on idle Home the marks sit in the clear strip at the map's bottom.
                     // Home already ends above the bottom bar, so the navigation-bar inset below
                     // would lift them out of the strip and under the dashboard's last card.
                     bottom = if (isIdleDashboard) {
                         0.dp
+                    } else if (isActiveTrackingMap) {
+                        activeHudHeightDp + 14.dp
                     } else {
                         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
                             if (uiState.trackingState != TrackingState.IDLE) 88.dp else 0.dp
@@ -1904,6 +1918,7 @@ fun HomeScreen(
             // still in the group had no pill row at all before this, and §2.6 of 1.7.0 is explicit
             // that the person who got a flat tyre is the one the group most needs to see.
             var groupPresencePillShown by remember { mutableStateOf(false) }
+            var activeGroupPresencePill: GroupPresencePolicy.Pill? = null
             var pauseStartedElapsed by remember { mutableLongStateOf(0L) }
             var pauseCause by remember { mutableStateOf("") }
             if (groupSession.isActive && isInteractiveMap) {
@@ -1964,15 +1979,18 @@ fun HomeScreen(
                     }
                 }
 
-                GroupPresenceHost(
-                    pill = presencePill,
-                    strings = strings,
-                    onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
-                    onClearStatus = { app.groupSessionManager.clearStatus() },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = topPadding + 16.dp),
-                )
+                activeGroupPresencePill = presencePill
+                if (presentationMode != HomePresentationMode.ACTIVE_TRACKING_MAP) {
+                    GroupPresenceHost(
+                        pill = presencePill,
+                        strings = strings,
+                        onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
+                        onClearStatus = { app.groupSessionManager.clearStatus() },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topPadding + 16.dp),
+                    )
+                }
             }
 
             if (isInteractiveMap) {
@@ -2103,15 +2121,64 @@ fun HomeScreen(
                     elapsedDurationMillis = uiState.elapsedDurationMillis,
                     distanceMeters = uiState.distanceMeters
                 )
+                val showBroadcastHud = uiState.liveShareState.isLiveSharePrimary &&
+                    (uiState.liveShareState.status == LiveShareStatus.ACTIVE ||
+                        uiState.liveShareState.status == LiveShareStatus.STARTING) &&
+                    !showFullRideHudForPrimaryShare
+
+                if (!showBroadcastHud) {
+                    DisposableEffect(Unit) {
+                        onDispose { activeStatusHeightDp = 0.dp }
+                    }
+                    ActiveRideMapStatusColumn(
+                        trackingState = uiState.trackingState,
+                        gpsAccuracyMeters = uiState.gpsAccuracyMeters,
+                        imperialUnits = uiState.imperialUnits,
+                        timeSinceLastGps = uiState.timeSinceLastGps,
+                        isAutoPaused = uiState.isAutoPaused,
+                        autoPauseEnabled = uiState.autoPauseEnabled,
+                        autoTripChainingEnabled = uiState.autoTripChainingEnabled,
+                        isCurrentRideAutoStarted = uiState.isCurrentRideAutoStarted,
+                        isOffline = isOffline,
+                        groupPresencePillShown = groupPresencePillShown,
+                        pipEligible = PiPModePolicy.isEligible(uiState.trackingState.toPiPRideState(), pipDashboardEnabled),
+                        onEnterPiP = {
+                            (context.findActivity() as? `in`.shvms.trackme.MainActivity)?.enterPiPFromHud()
+                        },
+                        liveRideEnabled = rxLiveRide,
+                        liveRideState = liveRideState,
+                        liveShareState = uiState.liveShareState,
+                        showBackToBroadcastPill = uiState.liveShareState.isLiveSharePrimary &&
+                            uiState.liveShareState.status == LiveShareStatus.ACTIVE,
+                        onOpenLiveRideSheet = { showHomeSharing = true },
+                        onSendShare = { shareLiveShareLink() },
+                        onBackToBroadcastHud = { showFullRideHudForPrimaryShare = false },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = topPadding + 12.dp, start = 12.dp, end = 76.dp)
+                            .onSizeChanged { activeStatusHeightDp = with(hudDensity) { it.height.toDp() } },
+                    )
+                }
+
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         // Same as the idle branch: the ride HUD and its pause/stop controls sit
                         // over a full-bleed map, so they must clear the navigation bar.
                         .navigationBarsPadding()
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .onSizeChanged { activeHudHeightDp = with(hudDensity) { it.height.toDp() } },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    activeGroupPresencePill?.let { presencePill ->
+                        GroupPresenceHost(
+                            pill = presencePill,
+                            strings = strings,
+                            onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
+                            onClearStatus = { app.groupSessionManager.clearStatus() },
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
                     AnimatedVisibility(visible = showRideStartUndo) {
                         OutlinedButton(
                             onClick = {
@@ -2148,11 +2215,6 @@ fun HomeScreen(
                             Text(strings.discardRide)
                         }
                     }
-
-                    val showBroadcastHud = uiState.liveShareState.isLiveSharePrimary &&
-                        (uiState.liveShareState.status == LiveShareStatus.ACTIVE ||
-                            uiState.liveShareState.status == LiveShareStatus.STARTING) &&
-                        !showFullRideHudForPrimaryShare
 
                     if (showBroadcastHud) {
                         LiveShareBroadcastHudPanel(
@@ -2194,7 +2256,10 @@ fun HomeScreen(
                             elapsedDurationText = uiState.elapsedDurationText,
                             elapsedDurationMillis = uiState.elapsedDurationMillis,
                             speedText = uiState.speedText,
+                            avgSpeedText = uiState.avgSpeedText,
                             paceText = uiState.paceText,
+                            avgPaceText = uiState.avgPaceText,
+                            rideStartTimeMillis = uiState.rideStartTimeMillis,
                             v1DistanceMeters = uiState.distanceMeters,
                             v1SpeedMetersPerSecond = uiState.speedMetersPerSecond,
                             selectedPersona = uiState.selectedPersona,

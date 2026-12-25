@@ -1182,6 +1182,12 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveRideStartFailed: String = s("liveRideStartFailed", "Couldn't start live ride. Try again.")
     val liveRideJoinFailed: String = s("liveRideJoinFailed", "Couldn't join this live ride. Try again.")
 
+    // TASK-469 / SCOPE_1.9.8 §15: Ride screen refresh
+    val hudHandsFreePill: String = s("hudHandsFreePill", "Hands-free")
+    val hudStartedAt: String = s("hudStartedAt", "Started %1\$s")
+    val hudSlideToFinish: String = s("hudSlideToFinish", "Slide to finish")
+    val hudResumeLabel: String = s("hudResumeLabel", "Resume")
+
     fun personaLabel(persona: RidePersona): String = when (persona) {
         RidePersona.AUTO -> personaAuto
         RidePersona.WALK -> personaWalk
@@ -2198,6 +2204,10 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "Se creó un enlace de solo lectura; otros no pueden unirse a esta sesión.",
             "liveRideStartFailed" to "No se pudo iniciar la ruta en vivo. Inténtalo de nuevo.",
             "liveRideJoinFailed" to "No se pudo unir a esta ruta en vivo. Inténtalo de nuevo.",
+            "hudHandsFreePill" to "Manos libres",
+            "hudStartedAt" to "Inicio %1\$s",
+            "hudSlideToFinish" to "Desliza para terminar",
+            "hudResumeLabel" to "Reanudar",
         ))
 
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
@@ -3172,6 +3182,10 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "Lien d'observation seule créé : personne ne peut rejoindre cette session.",
             "liveRideStartFailed" to "Impossible de démarrer la sortie en direct. Réessayez.",
             "liveRideJoinFailed" to "Impossible de rejoindre cette sortie en direct. Réessayez.",
+            "hudHandsFreePill" to "Mains libres",
+            "hudStartedAt" to "Début %1\$s",
+            "hudSlideToFinish" to "Glisser pour terminer",
+            "hudResumeLabel" to "Reprendre",
         ))
 
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
@@ -4146,6 +4160,10 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "Nur-Ansehen-Link erstellt — Mitfahren ist in dieser Sitzung nicht möglich.",
             "liveRideStartFailed" to "Live-Fahrt konnte nicht gestartet werden. Erneut versuchen.",
             "liveRideJoinFailed" to "Beitritt zu dieser Live-Fahrt fehlgeschlagen. Erneut versuchen.",
+            "hudHandsFreePill" to "Freihand",
+            "hudStartedAt" to "Gestartet %1\$s",
+            "hudSlideToFinish" to "Zum Beenden wischen",
+            "hudResumeLabel" to "Fortsetzen",
         ))
 
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
@@ -5120,6 +5138,10 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "केवल देखने का लिंक बना — राइडर्स इस सत्र में जुड़ नहीं सकते।",
             "liveRideStartFailed" to "लाइव राइड शुरू नहीं हो सकी। फिर से कोशिश करें।",
             "liveRideJoinFailed" to "इस लाइव राइड में जुड़ नहीं सके। फिर से कोशिश करें।",
+            "hudHandsFreePill" to "हैंड्स-फ़्री",
+            "hudStartedAt" to "शुरू %1\$s",
+            "hudSlideToFinish" to "समाप्त करने के लिए स्लाइड करें",
+            "hudResumeLabel" to "फिर शुरू करें",
         ))
 
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
@@ -6094,6 +6116,10 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "観戦専用リンクを作成しました。このセッションには参加できません。",
             "liveRideStartFailed" to "ライブライドを開始できませんでした。もう一度お試しください。",
             "liveRideJoinFailed" to "このライブライドに参加できませんでした。もう一度お試しください。",
+            "hudHandsFreePill" to "ハンズフリー",
+            "hudStartedAt" to "開始 %1\$s",
+            "hudSlideToFinish" to "スライドして終了",
+            "hudResumeLabel" to "再開",
         ))
 
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
@@ -7068,4 +7094,8 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideWatchOnlyNotice" to "已创建仅观看链接——其他骑行者无法加入此行程。",
             "liveRideStartFailed" to "无法开始实时骑行，请重试。",
             "liveRideJoinFailed" to "无法加入此实时骑行，请重试。",
+            "hudHandsFreePill" to "免提",
+            "hudStartedAt" to "开始 %1\$s",
+            "hudSlideToFinish" to "滑动结束",
+            "hudResumeLabel" to "恢复",
         ))

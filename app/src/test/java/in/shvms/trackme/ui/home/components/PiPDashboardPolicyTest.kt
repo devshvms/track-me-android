@@ -147,9 +147,7 @@ class PiPDashboardPolicyTest {
     }
 
     @Test
-    fun `an imperial rider still gets kilometre pace, labelled as such`() {
-        // PiP shows kilometre-pace in both unit modes to match the active HUD. Labelling that
-        // number "/mi" would be wrong by a factor of 1.6 — the one way this split could lie.
+    fun `an imperial rider gets mile pace, labelled as such`() {
         val metric = PiPDashboardPolicy.build(
             rideState = PiPRideState.RECORDING,
             distanceMeters = 1_609f,
@@ -162,7 +160,27 @@ class PiPDashboardPolicyTest {
         )
 
         assertEquals("mi", metric.distanceUnit)
-        assertEquals("/km", metric.secondaryUnit)
+        assertEquals("8:02", metric.secondaryValue)
+        assertEquals("/mi", metric.secondaryUnit)
+        assertEquals("8:02 /mi", "${metric.secondaryValue} ${metric.secondaryUnit}")
+        assertTrue(metric.accessibilityDescription.contains("8:02 /mi"))
+    }
+
+    @Test
+    fun `imperial pace formats dashed sentinel per mile when stopped`() {
+        val metric = PiPDashboardPolicy.build(
+            rideState = PiPRideState.RECORDING,
+            distanceMeters = 0f,
+            speedMps = 0f,
+            persona = RidePersona.WALK,
+            isAutoPaused = false,
+            imperial = true,
+            alert = null,
+            strings = AppStrings(),
+        )
+
+        assertEquals("--:--", metric.secondaryValue)
+        assertEquals("/mi", metric.secondaryUnit)
     }
 
     @Test
