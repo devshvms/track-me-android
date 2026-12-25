@@ -285,6 +285,7 @@ internal fun HomeDashboardScreen(
                                     onOpen = { onOpenRecent(recent.localId, recent.persona) },
                                     onOpenHistory = onOpenHistory,
                                     title = strings.classicLastTripTitle,
+                                    dateText = classicCards.lastTripDate,
                                     modifier = Modifier.testTag("home_classic_last_trip_card"),
                                 )
                             }
@@ -1300,6 +1301,7 @@ private fun RecentActivityCard(
     onOpen: () -> Unit,
     onOpenHistory: () -> Unit,
     title: String = strings.dashboardRecentActivity,
+    dateText: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val recent = summary.latestActivity ?: return
@@ -1319,7 +1321,7 @@ private fun RecentActivityCard(
                         Text(strings.personaLabel(recent.persona), fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(recent.startedAtEpochMillis)),
+                        dateText ?: ClassicHomeCards.formatTripDate(recent.startedAtEpochMillis),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

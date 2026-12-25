@@ -1,12 +1,22 @@
 package `in`.shvms.trackme.domain.home
 
+import android.icu.text.DateIntervalFormat
+import android.icu.util.DateInterval
+import android.icu.util.TimeZone as IcuTimeZone
+import android.icu.util.ULocale
+import android.text.format.DateFormat as AndroidDateFormat
 import `in`.shvms.trackme.domain.UnitFormatter
 import `in`.shvms.trackme.domain.gamification.GamificationEngine
 import `in`.shvms.trackme.domain.gamification.toGamificationFacts
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 enum class ClassicHomeCard {
     THIS_WEEK,
@@ -40,6 +50,7 @@ data class ClassicHomeCards(
     val order: List<ClassicHomeCard>,
     val thisWeek: ClassicThisWeek,
     val level: ClassicLevelSummary,
+    val lastTripDate: String? = null,
 ) {
     companion object {
         fun order(
@@ -54,15 +65,46 @@ data class ClassicHomeCards(
             add(if (liveRideOn) ClassicHomeCard.LIVE_RIDE else ClassicHomeCard.LIVE_SHARE_AND_GROUPS)
         }
 
-        fun formatWeekDateRange(weekStartEpochDay: Long, locale: Locale = Locale.getDefault()): String {
+        fun formatWeekDateRange(
+            weekStartEpochDay: Long,
+            locale: Locale = Locale.getDefault(),
+            zoneId: ZoneId = ZoneId.systemDefault(),
+            referenceYear: Int = LocalDate.now(zoneId).year,
+        ): String {
             val start = LocalDate.ofEpochDay(weekStartEpochDay)
             val end = start.plusDays(6)
-            val startFmt = DateTimeFormatter.ofPattern(
-                if (start.month == end.month) "EEE d" else "EEE d MMM",
-                locale,
-            )
-            val endFmt = DateTimeFormatter.ofPattern("EEE d MMM", locale)
-            return "${start.format(startFmt)} – ${end.format(endFmt)}"
+            val includeYear = start.year != referenceYear || end.year != referenceYear
+            val skeleton = if (includeYear) "yEEEMMMd" else "EEEMMMd"
+            val startMs = start.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli()
+            val endMs = end.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli()
+            return runCatching {
+                DateIntervalFormat.getInstance(skeleton, ULocale.forLocale(locale)).apply {
+                    timeZone = IcuTimeZone.getTimeZone(zoneId.id)
+                }.format(DateInterval(startMs, endMs))
+            }.getOrElse {
+                val pattern = if (includeYear) "EEE d MMM y" else "EEE d MMM"
+                val fmt = DateTimeFormatter.ofPattern(pattern, locale)
+                "${start.format(fmt)} – ${end.format(fmt)}"
+            }
+        }
+
+        fun formatTripDate(
+            epochMillis: Long,
+            locale: Locale = Locale.getDefault(),
+            zoneId: ZoneId = ZoneId.systemDefault(),
+            referenceYear: Int = LocalDate.now(zoneId).year,
+        ): String {
+            val tripDate = Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate()
+            val includeYear = tripDate.year != referenceYear
+            val skeleton = if (includeYear) "yEEEMMMd" else "EEEMMMd"
+            val bestPattern = runCatching {
+                AndroidDateFormat.getBestDateTimePattern(locale, skeleton)
+            }.getOrElse {
+                if (includeYear) "EEE, MMM d, y" else "EEE, MMM d"
+            }
+            return SimpleDateFormat(bestPattern, locale).apply {
+                timeZone = TimeZone.getTimeZone(zoneId.id)
+            }.format(Date(epochMillis))
         }
 
         fun derive(
@@ -73,13 +115,20 @@ data class ClassicHomeCards(
             liveRideOn: Boolean,
             imperial: Boolean,
             locale: Locale = Locale.getDefault(),
+            zoneId: ZoneId = ZoneId.systemDefault(),
+            referenceYear: Int = LocalDate.now(zoneId).year,
         ): ClassicHomeCards {
             val safeGoal = weekGoal.coerceIn(1, 7)
             val trips = summary.currentWeek.activityCount.coerceAtLeast(0)
             val numbers = NumberFormat.getIntegerInstance(locale)
 
             val thisWeek = ClassicThisWeek(
-                dateRange = formatWeekDateRange(summary.currentWeek.weekStartEpochDay, locale),
+                dateRange = formatWeekDateRange(
+                    weekStartEpochDay = summary.currentWeek.weekStartEpochDay,
+                    locale = locale,
+                    zoneId = zoneId,
+                    referenceYear = referenceYear,
+                ),
                 ringText = "${numbers.format(trips)}/${numbers.format(safeGoal)}",
                 ringFraction = (trips.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f),
                 trips = trips,
@@ -111,6 +160,15 @@ data class ClassicHomeCards(
                 fraction = fraction,
             )
 
+            val lastTripDate = summary.latestActivity?.let { recent ->
+                formatTripDate(
+                    epochMillis = recent.startedAtEpochMillis,
+                    locale = locale,
+                    zoneId = zoneId,
+                    referenceYear = referenceYear,
+                )
+            }
+
             return ClassicHomeCards(
                 order = order(
                     hasLastTrip = hasLastTrip,
@@ -119,6 +177,7 @@ data class ClassicHomeCards(
                 ),
                 thisWeek = thisWeek,
                 level = level,
+                lastTripDate = lastTripDate,
             )
         }
     }

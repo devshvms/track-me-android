@@ -88,7 +88,11 @@ class ClassicHomeScreenTest {
         latestActivity = RecentActivity(
             localId = 42L,
             persona = RidePersona.CYCLING,
-            startedAtEpochMillis = 1_766_400_000_000L,
+            startedAtEpochMillis = LocalDate.of(2026, 12, 22)
+                .atTime(9, 0)
+                .atZone(java.time.ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli(),
             distanceMeters = 12_400.0,
             activeDurationMillis = 36L * 60_000L,
             avgSpeedMps = 5.7,
