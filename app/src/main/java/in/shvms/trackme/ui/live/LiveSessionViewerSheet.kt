@@ -129,6 +129,8 @@ fun LiveSessionViewerSheet(
     repository: LiveSessionViewerRepository,
     imperial: Boolean,
     onDismiss: () -> Unit,
+    liveRideEnabled: Boolean = false,
+    groupSession: `in`.shvms.trackme.data.remote.GroupSessionState? = null,
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -575,6 +577,42 @@ fun LiveSessionViewerSheet(
                                     snapshot?.username
                                 },
                             )
+                        }
+                        if (liveRideEnabled && groupSession != null && groupSession.isActive) {
+                            groupSession.positions.forEach { memberPos ->
+                                Marker(
+                                    state = MarkerState(position = LatLng(memberPos.lat, memberPos.lng)),
+                                    title = memberPos.uid.take(6),
+                                )
+                            }
+                        }
+                    }
+
+                    if (liveRideEnabled) {
+                        val liveMeta = snapshot?.liveRide
+                        val countsText = `in`.shvms.trackme.domain.live.LiveRideCopy.formatCounts(
+                            activity = liveMeta?.activity ?: `in`.shvms.trackme.domain.live.LiveRideActivity.CYCLE,
+                            riders = liveMeta?.counts?.riders ?: if (groupSession?.isActive == true) groupSession.roster.size else null,
+                            watchers = liveMeta?.counts?.watchers,
+                            strings = strings,
+                        )
+                        if (countsText != null && snapshot?.isActive != false) {
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(12.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                                tonalElevation = 4.dp,
+                            ) {
+                                Text(
+                                    text = countsText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
                         }
                     }
 

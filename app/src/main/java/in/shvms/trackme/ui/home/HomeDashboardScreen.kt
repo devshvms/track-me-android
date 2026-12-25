@@ -139,6 +139,8 @@ internal fun HomeDashboardScreen(
     onEnableHandsFree: () -> Unit = {},
     onDismissHandsFreeTip: () -> Unit = {},
     onShareEarlyRoute: (Long) -> Unit = {},
+    rxLiveRide: Boolean = false,
+    liveRideState: `in`.shvms.trackme.data.remote.LiveRideState = `in`.shvms.trackme.data.remote.LiveRideState(),
 ) {
     val strings = LocalAppStrings.current
     // A first Room emission can still be an empty projection while legacy metadata is being
@@ -187,11 +189,19 @@ internal fun HomeDashboardScreen(
 
             if (watcherInboxInvite != null) {
                 item(key = "watcher_inbox_banner") {
-                    WatcherInboxBannerCard(
-                        invite = watcherInboxInvite,
-                        strings = strings,
-                        onWatch = { onWatchLiveInvite(watcherInboxInvite) },
-                    )
+                    if (rxLiveRide) {
+                        `in`.shvms.trackme.ui.live.LiveRideInviteCard(
+                            invite = watcherInboxInvite,
+                            strings = strings,
+                            onWatch = { onWatchLiveInvite(watcherInboxInvite) },
+                        )
+                    } else {
+                        WatcherInboxBannerCard(
+                            invite = watcherInboxInvite,
+                            strings = strings,
+                            onWatch = { onWatchLiveInvite(watcherInboxInvite) },
+                        )
+                    }
                 }
             }
 
@@ -207,7 +217,7 @@ internal fun HomeDashboardScreen(
 
             item {
                 ContextCard(
-                    groupActive = groupActive,
+                    groupActive = if (rxLiveRide) false else groupActive,
                     groupMemberCount = groupMemberCount,
                     syncNeedsAction = syncNeedsAction,
                     isOffline = isOffline,
@@ -219,65 +229,74 @@ internal fun HomeDashboardScreen(
             }
 
             item {
-                BoxWithConstraints {
-                    val stacked = LocalDensity.current.fontScale > 1.3f || maxWidth < 300.dp
-                    Column(
+                if (rxLiveRide) {
+                    LiveRideHomeCard(
+                        liveRideState = liveRideState,
+                        strings = strings,
+                        onOpenLiveRide = onOpenLiveSharing,
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (stacked) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                GroupRideCard(
-                                    groupActive = groupActive,
-                                    groupMemberCount = groupMemberCount,
-                                    strings = strings,
-                                    onOpenCommunity = onOpenCommunity,
-                                    onOpenGroupMap = onOpenGroupMap,
+                    )
+                } else {
+                    BoxWithConstraints {
+                        val stacked = LocalDensity.current.fontScale > 1.3f || maxWidth < 300.dp
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (stacked) {
+                                Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                )
-                                LiveSharingCard(
-                                    liveSharingActive = liveSharingActive,
-                                    strings = strings,
-                                    onOpenLiveSharing = onOpenLiveSharing,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Max),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                GroupRideCard(
-                                    groupActive = groupActive,
-                                    groupMemberCount = groupMemberCount,
-                                    strings = strings,
-                                    onOpenCommunity = onOpenCommunity,
-                                    onOpenGroupMap = onOpenGroupMap,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    GroupRideCard(
+                                        groupActive = groupActive,
+                                        groupMemberCount = groupMemberCount,
+                                        strings = strings,
+                                        onOpenCommunity = onOpenCommunity,
+                                        onOpenGroupMap = onOpenGroupMap,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    LiveSharingCard(
+                                        liveSharingActive = liveSharingActive,
+                                        strings = strings,
+                                        onOpenLiveSharing = onOpenLiveSharing,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            } else {
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                )
-                                LiveSharingCard(
-                                    liveSharingActive = liveSharingActive,
-                                    strings = strings,
-                                    onOpenLiveSharing = onOpenLiveSharing,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                )
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    GroupRideCard(
+                                        groupActive = groupActive,
+                                        groupMemberCount = groupMemberCount,
+                                        strings = strings,
+                                        onOpenCommunity = onOpenCommunity,
+                                        onOpenGroupMap = onOpenGroupMap,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                    )
+                                    LiveSharingCard(
+                                        liveSharingActive = liveSharingActive,
+                                        strings = strings,
+                                        onOpenLiveSharing = onOpenLiveSharing,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                    )
+                                }
                             }
-                        }
 
-                        TrustedWatchersShortcutRow(
-                            trustedWatcherCount = trustedWatcherCount,
-                            strings = strings,
-                            onManageWatchers = onManageWatchers,
-                        )
+                            TrustedWatchersShortcutRow(
+                                trustedWatcherCount = trustedWatcherCount,
+                                strings = strings,
+                                onManageWatchers = onManageWatchers,
+                            )
+                        }
                     }
                 }
             }
@@ -650,6 +669,79 @@ private fun GroupRideCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveRideHomeCard(
+    liveRideState: `in`.shvms.trackme.data.remote.LiveRideState,
+    strings: AppStrings,
+    onOpenLiveRide: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val active = liveRideState.isActive
+    val countsLabel = if (active) {
+        `in`.shvms.trackme.domain.live.LiveRideCopy.formatCounts(
+            activity = liveRideState.activity,
+            riders = liveRideState.ridersCount,
+            watchers = liveRideState.watchersCount,
+            strings = strings,
+        )
+    } else {
+        null
+    }
+    Card(
+        modifier = modifier.testTag("home_live_ride_card"),
+        colors = CardDefaults.cardColors(
+            containerColor = if (active) MaterialTheme.colorScheme.surfaceContainerHigh
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MyLocation,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.liveRideTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = countsLabel ?: strings.liveRideSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onOpenLiveRide,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("home_live_ride_cta"),
+                ) {
+                    Text(
+                        text = if (active) strings.liveRideManageCta else strings.liveRideCardCta,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

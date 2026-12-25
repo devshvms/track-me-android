@@ -202,6 +202,9 @@ fun ActiveRideHudPanel(
     modifier: Modifier = Modifier,
     showBackToBroadcastPill: Boolean = false,
     onBackToBroadcastHud: () -> Unit = {},
+    liveRideEnabled: Boolean = false,
+    liveRideState: `in`.shvms.trackme.data.remote.LiveRideState = `in`.shvms.trackme.data.remote.LiveRideState(),
+    onOpenLiveRideSheet: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val elevation = LocalTrackMeElevation.current
@@ -342,8 +345,31 @@ fun ActiveRideHudPanel(
                 )
             }
 
-            // Live Share Pill (tappable back to Broadcast HUD when flipped from Direct Share Mode)
-            if (liveShareState.status == LiveShareStatus.ACTIVE) {
+            // Live Share / Live Ride Pill (tappable to Share sheet or Broadcast HUD)
+            if (liveRideEnabled && liveRideState.isActive) {
+                val countsLabel = `in`.shvms.trackme.domain.live.LiveRideCopy.formatCounts(
+                    activity = liveRideState.activity,
+                    riders = liveRideState.ridersCount,
+                    watchers = liveRideState.watchersCount,
+                    strings = strings,
+                ) ?: `in`.shvms.trackme.domain.live.LiveRideCopy.liveNoun(liveRideState.activity, strings)
+                HudPill(
+                    text = countsLabel,
+                    icon = Icons.Default.Sensors,
+                    containerColor = CyanBright,
+                    contentColor = Color.Black,
+                    onClick = onOpenLiveRideSheet ?: onSendShare,
+                )
+
+                if (isPowerSaveActive) {
+                    HudPill(
+                        text = strings.hudPowerSavingPill,
+                        icon = Icons.Default.BatteryAlert,
+                        containerColor = Color(0xFFF59E0B),
+                        contentColor = Color.Black,
+                    )
+                }
+            } else if (liveShareState.status == LiveShareStatus.ACTIVE) {
                 val baseText = if (showBackToBroadcastPill) {
                     strings.liveShareBackToBroadcastHud
                 } else {
@@ -498,23 +524,50 @@ fun ActiveRideHudPanel(
                         )
 
                         // Live Location Interactive Share Button (s1 - s5) - 52.dp circle
-                        InteractiveShareLocationButton(
-                            liveShareState = liveShareState,
-                            isAuthenticated = isAuthenticated,
-                            onStartShare = {
-                                if (!isTouchLocked) onStartShare()
-                            },
-                            onStopShare = {
-                                if (!isTouchLocked) onStopShare()
-                            },
-                            onSendShare = {
-                                if (!isTouchLocked) onSendShare()
-                            },
-                            onCopyShare = {
-                                if (!isTouchLocked) onCopyShare()
-                            },
-                            modifier = Modifier.size(52.dp)
-                        )
+                        if (liveRideEnabled && onOpenLiveRideSheet != null) {
+                            val liveButtonActive = liveRideState.isActive
+                            Surface(
+                                onClick = {
+                                    if (!isTouchLocked) onOpenLiveRideSheet()
+                                },
+                                shape = CircleShape,
+                                color = if (liveButtonActive) CyanBright else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = if (liveButtonActive) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                shadowElevation = elevation.mapOverlay,
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .semantics {
+                                        contentDescription = strings.liveRideTitle
+                                        role = Role.Button
+                                    },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            InteractiveShareLocationButton(
+                                liveShareState = liveShareState,
+                                isAuthenticated = isAuthenticated,
+                                onStartShare = {
+                                    if (!isTouchLocked) onStartShare()
+                                },
+                                onStopShare = {
+                                    if (!isTouchLocked) onStopShare()
+                                },
+                                onSendShare = {
+                                    if (!isTouchLocked) onSendShare()
+                                },
+                                onCopyShare = {
+                                    if (!isTouchLocked) onCopyShare()
+                                },
+                                modifier = Modifier.size(52.dp)
+                            )
+                        }
                     }
 
                     if (isTouchLocked) {

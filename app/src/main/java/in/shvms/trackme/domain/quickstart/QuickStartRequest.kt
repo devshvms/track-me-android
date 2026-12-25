@@ -26,7 +26,8 @@ data class QuickStartRequest(
 ) {
     enum class Source(val analyticsValue: String) {
         SHORTCUT("shortcut"),
-        TILE("tile");
+        TILE("tile"),
+        LIVE_INVITE("live_invite");
 
         companion object {
             fun fromStored(value: String?): Source? = entries.firstOrNull { it.name == value }
