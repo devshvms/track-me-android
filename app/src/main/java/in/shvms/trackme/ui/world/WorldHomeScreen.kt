@@ -21,6 +21,7 @@ import `in`.shvms.trackme.domain.home.HomeDashboardSummary
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.selection.selectable
@@ -59,7 +60,26 @@ internal fun WorldHomeScreen(
     val trail = assets.trail
     val bridge = remember(assets) { WorldBridge(trail.checkpoints.map { it.id }.toSet()) }
     val prefs = remember { context.getSharedPreferences(WORLD_PREFS, Context.MODE_PRIVATE) }
+    val postcardStore = remember(context) { PostcardStore(context.applicationContext) }
+    var postcardVersion by remember { mutableIntStateOf(0) }
+    var selectedPostcard by remember { mutableStateOf<PostcardState?>(null) }
     val progress = trail.at(summary.gamificationActiveDurationMillis / 60000.0)
+    val postcardStates = remember(trail, progress.minutes, postcardVersion) {
+        Postcards.derive(
+            trail = trail,
+            progressMinutes = progress.minutes,
+            seenIds = postcardStore.seenIds(),
+            unlockDates = postcardStore.unlockDates(),
+        )
+    }
+    val unseenPostcards = remember(postcardStates) { Postcards.unseenUnlocked(postcardStates) }
+    val missingPostcardSnapshots = remember(postcardStates, postcardVersion) {
+        postcardStates.filter { it.unlocked && !postcardStore.hasCachedImage(it.id) }.map { it.id }
+    }
+    val fallbackBitmap by produceState<android.graphics.Bitmap?>(null, assets) {
+        value = withContext(Dispatchers.IO) { loadFallbackFrameBitmap(context.applicationContext, assets) }
+    }
+    val scope = rememberCoroutineScope()
     var goal by remember { mutableIntStateOf(prefs.getInt("goal", 3).coerceIn(1, 7)) }
     val week = WeekRing(summary.currentWeek.activityCount, goal)
     val level = listOf(strings.gamificationLevel1, strings.gamificationLevel2, strings.gamificationLevel3,
@@ -70,6 +90,7 @@ internal fun WorldHomeScreen(
     val spoken = if (progress.next != null) {
         assets.text("world_a11y_summary", level, region, place, remaining, week.trips, goal)
     } else "$level. $region. $place. " + assets.text("world_n_of_total", week.trips, goal)
+    val badgeSpoken = if (unseenPostcards.isNotEmpty()) "$spoken. ${strings.postcardNew}" else spoken
     val state = when {
         summary.gamificationActivityCount == 0 -> "day0"
         summary.insight is `in`.shvms.trackme.domain.home.HomeInsight.Return -> "lapsed"
@@ -99,9 +120,15 @@ internal fun WorldHomeScreen(
     LaunchedEffect(replayMinutes, resolved, tier != null) {
         if (replayMinutes == null || !resolved || tier == null) return@LaunchedEffect
         val from = (progress.minutes - replayMinutes).coerceAtLeast(0.0)
-        trail.crossings(from, progress.minutes).forEach { point ->
-            worldEvent("checkpoint_reached", "checkpoint_index" to trail.checkpoints.indexOf(point),
-                "is_gate" to (point.gate != null))
+        val crossings = trail.crossings(from, progress.minutes)
+        if (crossings.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            crossings.forEach { point ->
+                postcardStore.recordUnlockIfAbsent(point.id, now)
+                worldEvent("checkpoint_reached", "checkpoint_index" to trail.checkpoints.indexOf(point),
+                    "is_gate" to (point.gate != null))
+            }
+            postcardVersion++
         }
         if (motion && tier != "fallback" && from < progress.minutes) {
             replayFrom = from
@@ -114,20 +141,55 @@ internal fun WorldHomeScreen(
     }
     Box(Modifier.fillMaxSize().background(ink).semantics { isTraversalGroup = true }) {
         key(assets) {
-            WorldSurface(assets, progress, bridge, motion, resolved, { checkpoint = it }, { tier = it })
+            WorldSurface(
+                assets = assets,
+                progress = progress,
+                bridge = bridge,
+                motion = motion,
+                resolved = resolved,
+                onTap = { checkpoint = it },
+                onTier = { tier = it },
+                postcardTargets = missingPostcardSnapshots,
+                onPostcardSnapshot = { id, url ->
+                    scope.launch(Dispatchers.IO) {
+                        if (postcardStore.saveSnapshotDataUrl(id, url)) {
+                            withContext(Dispatchers.Main) { postcardVersion++ }
+                        }
+                    }
+                },
+            )
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(onClick = { open("progress", onProgress) }, color = ink, contentColor = Color.White,
+                Surface(onClick = {
+                    val newest = unseenPostcards.lastOrNull()
+                    if (newest != null) selectedPostcard = newest else open("progress", onProgress)
+                }, color = ink, contentColor = Color.White,
                     shape = RoundedCornerShape(20.dp), modifier = Modifier.weight(1f).semantics {
                         traversalIndex = -1f
-                        contentDescription = spoken
+                        contentDescription = badgeSpoken
                     }) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        Text(level, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(level, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                            if (unseenPostcards.isNotEmpty()) {
+                                Spacer(Modifier.width(6.dp))
+                                Box(Modifier.size(8.dp).background(glow, androidx.compose.foundation.shape.CircleShape))
+                            }
+                        }
                         Text("$region · " + assets.text("world_n_of_total", progress.done, trail.checkpoints.size),
                             style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (unseenPostcards.isNotEmpty()) {
+                            Text(
+                                strings.postcardNew,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glow,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 if (onSelectWorld != null) ViewSwitch(true, onSelectWorld)
@@ -233,6 +295,19 @@ internal fun WorldHomeScreen(
         AlertDialog(onDismissRequest = { checkpoint = null }, title = { Text(assets.text("world_place_$id")) },
             text = { Text(assets.text("world_min_to_go", ceil(point.at - progress.minutes).toInt().coerceAtLeast(0))) },
             confirmButton = { TextButton(onClick = { checkpoint = null }) { Text(strings.done) } })
+    }
+    selectedPostcard?.let { card ->
+        PostcardDetailDialog(
+            state = card,
+            total = postcardStates.size,
+            strings = strings,
+            store = postcardStore,
+            fallbackBitmap = fallbackBitmap,
+            passedPersona = summary.latestActivity?.persona,
+            showPassedLine = true,
+            onSeenMarked = { postcardVersion++ },
+            onDismiss = { selectedPostcard = null },
+        )
     }
 }
 

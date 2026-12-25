@@ -399,9 +399,12 @@ fun MainNavigation() {
                                 snapshot = snapshot,
                                 achievements = s.levelAchievements,
                                 strings = strings,
+                                imperial = imperial,
                                 onOpenRunWalk = if (runWalkSections.isNullOrEmpty()) null else {
                                     { navController.navigate("progress_run_walk") }
                                 },
+                                latestPersona = s.latestActivity?.persona,
+                                progressMinutes = s.gamificationActiveDurationMillis / 60_000.0,
                                 onNavigateBack = { navController.navigateUp() }
                             )
                         }

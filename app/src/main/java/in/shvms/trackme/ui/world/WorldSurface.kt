@@ -21,10 +21,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import `in`.shvms.trackme.R
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.graphics.asImageBitmap
 import android.graphics.BitmapFactory
 import java.io.File
@@ -49,8 +51,18 @@ internal fun fallbackFrame(data: JSONObject, country: String, month: Int, hour: 
         data.getJSONObject("frames").getJSONObject(season).getString(if (day) "day" else "night")
     }.getOrNull()
 
-private fun worldCountry() =
+internal fun worldCountry() =
     android.content.res.Resources.getSystem().configuration.locales.get(0)?.country.orEmpty()
+
+internal fun loadFallbackFrameBitmap(context: Context, assets: WorldAssets): android.graphics.Bitmap? =
+    runCatching {
+        val now = Calendar.getInstance()
+        val hour = now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60.0
+        val name = assets.fallbackManifest?.let {
+            fallbackFrame(it, worldCountry(), now.get(Calendar.MONTH), hour)
+        } ?: return@runCatching null
+        context.assets.open("world/fallback/$name").use { BitmapFactory.decodeStream(it) }
+    }.getOrNull()
 
 internal class WorldAssets(context: Context, language: String) {
     private fun read(context: Context, name: String) = context.assets.open("world/$name.json")
@@ -103,6 +115,8 @@ private fun localPage(context: Context, bridge: WorldBridge, loaded: () -> Unit,
 internal fun WorldSurface(
     assets: WorldAssets, progress: WorldProgress, bridge: WorldBridge, motion: Boolean, resolved: Boolean,
     onTap: (String) -> Unit, onTier: (String) -> Unit,
+    postcardTargets: List<String> = emptyList(),
+    onPostcardSnapshot: (id: String, url: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -134,14 +148,7 @@ internal fun WorldSurface(
             val cached = if (fallback == null && cache.isFile) {
                 runCatching { BitmapFactory.decodeFile(cache.path) }.getOrNull()
             } else null
-            cached ?: runCatching {
-                val now = Calendar.getInstance()
-                val hour = now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60.0
-                val name = assets.fallbackManifest?.let {
-                    fallbackFrame(it, worldCountry(), now.get(Calendar.MONTH), hour)
-                } ?: return@runCatching null
-                context.assets.open("world/fallback/$name").use { BitmapFactory.decodeStream(it) }
-            }.getOrNull()
+            cached ?: loadFallbackFrameBitmap(context, assets)
         }
     }
     @Composable fun cover(opacity: Float = 1f) {
@@ -174,6 +181,9 @@ internal fun WorldSurface(
     }
     val latestTap by rememberUpdatedState(onTap)
     val latestTier by rememberUpdatedState(onTier)
+    val latestPostcardSnapshot by rememberUpdatedState(onPostcardSnapshot)
+    var inFlightPostcard by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
+    val attemptedPostcards = remember(bridge) { mutableSetOf<String>() }
     LaunchedEffect(bridge) {
         var tier = "medium"
         bridge.events.collect { event ->
@@ -198,20 +208,55 @@ internal fun WorldSurface(
                 WorldEvent.Failed -> failure = "no_webgl"
                 WorldEvent.Lost -> lost = true
                 WorldEvent.Restored -> lost = false
-                is WorldEvent.Snapshot -> launch(Dispatchers.IO) {
-                    runCatching {
-                        val png = android.util.Base64.decode(event.url.substringAfter(','), android.util.Base64.DEFAULT)
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
-                        if (bounds.outWidth == 540 && bounds.outHeight == 960) {
-                            val temp = File.createTempFile("world-", ".tmp", cache.parentFile)
-                            try { temp.writeBytes(png); temp.renameTo(cache) } finally { temp.delete() }
+                is WorldEvent.SnapshotFailed -> {
+                    val pending = inFlightPostcard
+                    if (pending != null && (event.checkpoint == null || event.checkpoint == pending.first)) {
+                        pending.second.complete(false)
+                    }
+                }
+                is WorldEvent.Snapshot -> {
+                    val cp = event.checkpoint
+                    if (cp != null) {
+                        latestPostcardSnapshot(cp, event.url)
+                        val pending = inFlightPostcard
+                        if (pending != null && pending.first == cp) {
+                            pending.second.complete(true)
+                        }
+                    } else {
+                        launch(Dispatchers.IO) {
+                            runCatching {
+                                val png = android.util.Base64.decode(event.url.substringAfter(','), android.util.Base64.DEFAULT)
+                                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+                                if (bounds.outWidth == 540 && bounds.outHeight == 960) {
+                                    val temp = File.createTempFile("world-", ".tmp", cache.parentFile)
+                                    try { temp.writeBytes(png); temp.renameTo(cache) } finally { temp.delete() }
+                                }
+                            }
+                            Unit
                         }
                     }
-                    Unit
                 }
                 else -> Unit
             }
+        }
+    }
+    LaunchedEffect(loaded, rendered, resolved, hostFrame, lost, running, postcardTargets) {
+        if (!loaded || !rendered || !resolved || !hostFrame || lost || !running || postcardTargets.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val targets = postcardTargets.filterNot { it in attemptedPostcards }
+        if (targets.isEmpty()) return@LaunchedEffect
+        // Let the live world settle before capturing postcard thumbnails sequentially.
+        delay(600L)
+        for (id in targets) {
+            if (!running || lost) break
+            attemptedPostcards.add(id)
+            val done = CompletableDeferred<Boolean>()
+            inFlightPostcard = id to done
+            bridge.snapshot(POSTCARD_SNAPSHOT_WIDTH, POSTCARD_SNAPSHOT_HEIGHT, id)
+            withTimeoutOrNull(4_000L) { done.await() }
+            if (inFlightPostcard?.second === done) inFlightPostcard = null
         }
     }
     val web = remember(bridge) {

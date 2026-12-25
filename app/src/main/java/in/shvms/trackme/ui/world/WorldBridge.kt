@@ -19,6 +19,7 @@ internal sealed interface WorldEvent {
     data object Restored : WorldEvent
     data object Failed : WorldEvent
     data class Snapshot(val url: String, val checkpoint: String? = null) : WorldEvent
+    data class SnapshotFailed(val checkpoint: String? = null) : WorldEvent
 }
 
 /** Only installed on the bundled page. The JS thread can enqueue events, never drive navigation. */
@@ -60,6 +61,9 @@ internal class WorldBridge(private val ids: Set<String>) {
                     url = data.getString("url").also {
                         require(it.startsWith("data:image/png;base64,"))
                     },
+                    checkpoint = data.optString("checkpoint").takeIf { it.isNotEmpty() }?.let(::checkpoint),
+                )
+                "snapshotFailed" -> WorldEvent.SnapshotFailed(
                     checkpoint = data.optString("checkpoint").takeIf { it.isNotEmpty() }?.let(::checkpoint),
                 )
                 else -> WorldEvent.Failed
@@ -108,7 +112,8 @@ internal class WorldBridge(private val ids: Set<String>) {
         }
         view?.evaluateJavascript(
             "window.TrackMeWorld.snapshot($args).then(url=>" +
-                "TrackMeHost.postMessage(JSON.stringify({type:'snapshotResult',url,checkpoint:$cpJson}))).catch(()=>{})",
+                "TrackMeHost.postMessage(JSON.stringify({type:'snapshotResult',url,checkpoint:$cpJson})))" +
+                ".catch(()=>TrackMeHost.postMessage(JSON.stringify({type:'snapshotFailed',checkpoint:$cpJson})))",
             null,
         )
     }
