@@ -1,10 +1,21 @@
 package `in`.shvms.trackme.domain.home
 
+import `in`.shvms.trackme.data.local.dao.ClassicRecapRideRow
 import `in`.shvms.trackme.data.local.dao.HistoryRideSummary
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 
 enum class ClassicRecapPeriod(val key: String) {
     WEEK("week"),
@@ -23,17 +34,95 @@ object ClassicRecapAvailability {
     private const val LAUNCH_YEAR = 2026
     private const val WEEK_READY_HOUR_LOCAL = 9
 
-    fun readyPeriod(
+    /** Only query the DB when Classic Home is enabled, `rx_recap` is on, and Home is visible. */
+    fun shouldObserve(
+        classicLayoutOn: Boolean,
         rxRecapEnabled: Boolean,
-        summaries: List<HistoryRideSummary>,
+        currentRoute: String?,
+    ): Boolean = classicLayoutOn && rxRecapEnabled && currentRoute == "home"
+
+    /**
+     * Observes the currently ready recap period without subscribing to Room when [shouldQuery] is
+     * false. Re-evaluates automatically on [resumeTicks] and at the next period boundary
+     * (Monday 09:00 local, 1st of month, Dec 31) without requiring a DB write.
+     */
+    fun observeReadyPeriod(
+        shouldQuery: Boolean,
+        rowsFlowProvider: () -> Flow<List<ClassicRecapRideRow>>,
+        clockMillis: () -> Long = System::currentTimeMillis,
+        zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
+        resumeTicks: Flow<Unit> = emptyFlow(),
+    ): Flow<ClassicRecapPeriod?> {
+        if (!shouldQuery) return flowOf(null)
+        val timeTicks = flow {
+            emit(clockMillis())
+            while (true) {
+                val now = clockMillis()
+                val next = nextRefreshBoundaryMillis(now, zoneIdProvider())
+                delay((next - now).coerceAtLeast(1L))
+                emit(clockMillis())
+            }
+        }
+        val nowTicks = merge(timeTicks, resumeTicks.map { clockMillis() })
+        return combine(rowsFlowProvider(), nowTicks) { rows, now ->
+            readyPeriodFromRows(
+                rxRecapEnabled = true,
+                rows = rows,
+                nowMillis = now,
+                zoneId = zoneIdProvider(),
+            )
+        }.distinctUntilChanged()
+    }
+
+    /** Earliest future local boundary where recap readiness can change without a DB write. */
+    internal fun nextRefreshBoundaryMillis(
+        nowMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long {
+        val localDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
+        val thisMonday = localDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val thisMondayReady = thisMonday.atTime(WEEK_READY_HOUR_LOCAL, 0)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
+        val nextWeekReady = if (thisMondayReady > nowMillis) {
+            thisMondayReady
+        } else {
+            thisMonday.plusWeeks(1).atTime(WEEK_READY_HOUR_LOCAL, 0)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        }
+        val nextMonthStart = localDate.withDayOfMonth(1).plusMonths(1)
+            .atStartOfDay(zoneId)
+            .toInstant()
+            .toEpochMilli()
+        val dec31ThisYear = LocalDate.of(localDate.year, 12, 31)
+            .atStartOfDay(zoneId)
+            .toInstant()
+            .toEpochMilli()
+        val nextYearBoundary = if (dec31ThisYear > nowMillis) {
+            dec31ThisYear
+        } else {
+            LocalDate.of(localDate.year + 1, 12, 31)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        }
+        return minOf(nextWeekReady, nextMonthStart, nextYearBoundary)
+    }
+
+    fun readyPeriodFromRows(
+        rxRecapEnabled: Boolean,
+        rows: List<ClassicRecapRideRow>,
         nowMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): ClassicRecapPeriod? {
         if (!rxRecapEnabled) return null
-        val eligibleSummaries = summaries.filter {
+        val eligibleRows = rows.filter {
             !it.isSample && !it.pendingDelete && (it.endTime ?: 0L) > 0L && (it.distance ?: 0.0) > 0.0
         }
-        if (eligibleSummaries.size < MIN_TRIPS) return null
+        if (eligibleRows.size < MIN_TRIPS) return null
 
         val priority = listOf(
             ClassicRecapPeriod.YEAR,
@@ -42,7 +131,7 @@ object ClassicRecapAvailability {
         )
         for (period in priority) {
             val range = latestReadyBounds(period, nowMillis, zoneId) ?: continue
-            val matching = eligibleSummaries.filter { it.startTime in range }
+            val matching = eligibleRows.filter { it.startTime in range }
             val totalKm = matching.sumOf { (it.distance ?: 0.0) / 1000.0 }
             if (matching.size >= MIN_TRIPS && totalKm >= MIN_TOTAL_KM) {
                 return period
@@ -50,6 +139,26 @@ object ClassicRecapAvailability {
         }
         return null
     }
+
+    fun readyPeriod(
+        rxRecapEnabled: Boolean,
+        summaries: List<HistoryRideSummary>,
+        nowMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): ClassicRecapPeriod? = readyPeriodFromRows(
+        rxRecapEnabled = rxRecapEnabled,
+        rows = summaries.map {
+            ClassicRecapRideRow(
+                startTime = it.startTime,
+                endTime = it.endTime,
+                isSample = it.isSample,
+                pendingDelete = it.pendingDelete,
+                distance = it.distance,
+            )
+        },
+        nowMillis = nowMillis,
+        zoneId = zoneId,
+    )
 
     internal fun resolveOpenAction(
         rxRecapEnabled: Boolean,
@@ -99,7 +208,7 @@ object ClassicRecapAvailability {
                         (localDate.dayOfMonth == 31 || localDate.year == LAUNCH_YEAR) -> localDate.year
                     else -> return null
                 }
-                val startDay = java.time.LocalDate.of(targetYear, 1, 1)
+                val startDay = LocalDate.of(targetYear, 1, 1)
                 val start = startDay.atStartOfDay(zoneId).toInstant().toEpochMilli()
                 val end = startDay.plusYears(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
                 start..end

@@ -5,12 +5,20 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import `in`.shvms.trackme.data.local.AppDatabase
+import `in`.shvms.trackme.data.local.dao.ClassicRecapRideRow
 import `in`.shvms.trackme.data.local.entity.PostRideCalculation
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.data.remote.FeatureFlag
 import `in`.shvms.trackme.data.remote.FeatureFlagsManager
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -183,6 +191,136 @@ class ClassicRecapAvailabilityTest {
             ClassicRecapPeriod.WEEK,
             ClassicRecapAvailability.readyPeriod(true, lastWeekOnly, nov16At9Utc, ZoneOffset.UTC),
         )
+    }
+
+    @Test
+    fun `flag off or non-Home route never invokes the Room query`() = runBlocking {
+        assertFalse(ClassicRecapAvailability.shouldObserve(classicLayoutOn = false, rxRecapEnabled = false, currentRoute = "home"))
+        assertFalse(ClassicRecapAvailability.shouldObserve(classicLayoutOn = true, rxRecapEnabled = false, currentRoute = "home"))
+        assertFalse(ClassicRecapAvailability.shouldObserve(classicLayoutOn = false, rxRecapEnabled = true, currentRoute = "home"))
+        assertFalse(ClassicRecapAvailability.shouldObserve(classicLayoutOn = true, rxRecapEnabled = true, currentRoute = "history"))
+        assertTrue(ClassicRecapAvailability.shouldObserve(classicLayoutOn = true, rxRecapEnabled = true, currentRoute = "home"))
+
+        var queryInvocations = 0
+        val value = ClassicRecapAvailability.observeReadyPeriod(
+            shouldQuery = false,
+            rowsFlowProvider = {
+                queryInvocations++
+                MutableStateFlow(emptyList())
+            },
+        ).first()
+        assertNull(value)
+        assertEquals(0, queryInvocations)
+    }
+
+    @Test
+    fun `minimal projection excludes sample, pendingDelete, and zero-distance rows`() = runBlocking {
+        val nov9Utc = LocalDate.of(2026, 11, 9).atTime(8, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        db.rideDao().insertRide(
+            RideEntity(
+                startTime = nov9Utc,
+                endTime = nov9Utc + 900_000L,
+                persona = "CYCLING",
+                postRideCalculation = PostRideCalculation(maxSpeed = 6f, distance = 6_000.0, avgSpeed = 4f, pauseDuration = 0L),
+            ),
+        )
+        db.rideDao().insertRide(
+            RideEntity(
+                startTime = nov9Utc + 1_000L,
+                endTime = nov9Utc + 900_000L,
+                persona = "WALK",
+                isSample = true,
+                postRideCalculation = PostRideCalculation(maxSpeed = 2f, distance = 4_000.0, avgSpeed = 1.5f, pauseDuration = 0L),
+            ),
+        )
+        db.rideDao().insertRide(
+            RideEntity(
+                startTime = nov9Utc + 2_000L,
+                endTime = nov9Utc + 900_000L,
+                persona = "WALK",
+                pendingDelete = true,
+                postRideCalculation = PostRideCalculation(maxSpeed = 2f, distance = 4_000.0, avgSpeed = 1.5f, pauseDuration = 0L),
+            ),
+        )
+        db.rideDao().insertRide(
+            RideEntity(
+                startTime = nov9Utc + 3_000L,
+                endTime = nov9Utc + 900_000L,
+                persona = "WALK",
+                postRideCalculation = PostRideCalculation(maxSpeed = 0f, distance = 0.0, avgSpeed = 0f, pauseDuration = 0L),
+            ),
+        )
+        val rows = db.rideDao().getClassicRecapEligibleRows().first()
+        assertEquals(1, rows.size)
+        assertEquals(nov9Utc, rows.single().startTime)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `boundary change and resume refresh readiness without a DB write`() = runTest {
+        val nov9Utc = LocalDate.of(2026, 11, 9).atTime(9, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val nov11Utc = LocalDate.of(2026, 11, 11).atTime(9, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val mon859Utc = LocalDate.of(2026, 11, 16).atTime(8, 59).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val mon900Utc = LocalDate.of(2026, 11, 16).atTime(9, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+
+        var nowMs = mon859Utc
+        val rowsFlow = MutableStateFlow(
+            listOf(
+                ClassicRecapRideRow(nov9Utc, nov9Utc + 900_000L, false, false, 3_000.0),
+                ClassicRecapRideRow(nov11Utc, nov11Utc + 900_000L, false, false, 3_000.0),
+            ),
+        )
+        val emissions = mutableListOf<ClassicRecapPeriod?>()
+        val job = launch {
+            ClassicRecapAvailability.observeReadyPeriod(
+                shouldQuery = true,
+                rowsFlowProvider = { rowsFlow },
+                clockMillis = { nowMs },
+                zoneIdProvider = { ZoneOffset.UTC },
+            ).collect { emissions.add(it) }
+        }
+        runCurrent()
+        assertEquals(listOf<ClassicRecapPeriod?>(null), emissions)
+
+        // Advance across Monday 09:00 boundary with no DB write -> emits WEEK automatically.
+        nowMs = mon900Utc
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(listOf(null, ClassicRecapPeriod.WEEK), emissions)
+        job.cancel()
+
+        // Resume tick also picks up a month boundary jump without a DB write.
+        val oct10Utc = LocalDate.of(2026, 10, 10).atTime(9, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val nov30Utc = LocalDate.of(2026, 11, 30).atTime(23, 59).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val dec1Utc = LocalDate.of(2026, 12, 1).atTime(0, 1).toInstant(ZoneOffset.UTC).toEpochMilli()
+        var resumeNowMs = nov30Utc
+        val resumeTicks = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val octNovRows = MutableStateFlow(
+            listOf(
+                ClassicRecapRideRow(oct10Utc, oct10Utc + 900_000L, false, false, 3_500.0),
+                ClassicRecapRideRow(oct10Utc + 3_600_000L, oct10Utc + 4_500_000L, false, false, 2_500.0),
+                ClassicRecapRideRow(nov9Utc, nov9Utc + 900_000L, false, false, 3_000.0),
+                ClassicRecapRideRow(nov11Utc, nov11Utc + 900_000L, false, false, 3_000.0),
+            ),
+        )
+        val resumeEmissions = mutableListOf<ClassicRecapPeriod?>()
+        val resumeJob = launch {
+            ClassicRecapAvailability.observeReadyPeriod(
+                shouldQuery = true,
+                rowsFlowProvider = { octNovRows },
+                clockMillis = { resumeNowMs },
+                zoneIdProvider = { ZoneOffset.UTC },
+                resumeTicks = resumeTicks,
+            ).collect { resumeEmissions.add(it) }
+        }
+        runCurrent()
+        assertEquals(listOf<ClassicRecapPeriod?>(ClassicRecapPeriod.MONTH), resumeEmissions)
+
+        resumeNowMs = dec1Utc
+        resumeTicks.emit(Unit)
+        runCurrent()
+        assertEquals(listOf<ClassicRecapPeriod?>(ClassicRecapPeriod.MONTH, ClassicRecapPeriod.YEAR), resumeEmissions)
+        resumeJob.cancel()
     }
 
     private fun summary(id: Long, startMs: Long, distanceMeters: Double) =

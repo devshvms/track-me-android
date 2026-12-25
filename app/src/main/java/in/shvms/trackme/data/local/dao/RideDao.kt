@@ -33,6 +33,15 @@ data class RideHistoryRow(
     val persona: String,
 )
 
+/** TASK-470: minimal columns Classic Home's recap readiness check reads (excludes route polylines). */
+data class ClassicRecapRideRow(
+    val startTime: Long,
+    val endTime: Long?,
+    val isSample: Boolean,
+    val pendingDelete: Boolean,
+    val distance: Double?,
+)
+
 /** History-list projection. Deliberately excludes the relation to gps_points. */
 data class HistoryRideSummary(
     val id: Long,
@@ -106,6 +115,19 @@ interface RideDao {
     @Transaction
     @Query("SELECT * FROM rides WHERE endTime IS NOT NULL AND endTime > 0 ORDER BY startTime DESC")
     fun getAllCompletedRidesWithPoints(): Flow<List<RideWithPoints>>
+
+    @Query(
+        """
+        SELECT startTime, endTime, isSample, pendingDelete, distance
+        FROM rides
+        WHERE endTime IS NOT NULL AND endTime > 0
+          AND isSample = 0
+          AND pendingDelete = 0
+          AND distance IS NOT NULL AND distance > 0
+        ORDER BY startTime DESC
+        """
+    )
+    fun getClassicRecapEligibleRows(): Flow<List<ClassicRecapRideRow>>
 
     @Query(
         """

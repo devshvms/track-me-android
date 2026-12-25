@@ -224,6 +224,7 @@ class GPSProcessorTest {
         override fun getAllRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
         override suspend fun getAllRidesWithPointsSync(): List<RideWithPoints> = emptyList()
         override fun getAllCompletedRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
+        override fun getClassicRecapEligibleRows(): Flow<List<`in`.shvms.trackme.data.local.dao.ClassicRecapRideRow>> = flowOf(emptyList())
         override fun getAllCompletedRideSummaries(): Flow<List<HistoryRideSummary>> = flowOf(emptyList())
         override fun getGroupRideSummaries(): Flow<List<HistoryRideSummary>> = flowOf(emptyList())
         override suspend fun getUncompletedRides(): List<RideEntity> = emptyList()

@@ -356,16 +356,29 @@ class ClassicHomeScreenTest {
             )
 
             var openedPeriod: ClassicRecapPeriod? = null
+            var queryInvocations = 0
             composeRule.setContent {
                 val flagsState by flags.flags.collectAsState()
-                val summaries by db.rideDao().getAllCompletedRideSummaries().collectAsState(initial = emptyList())
-                val (ready, openAction) = ClassicRecapAvailability.resolveOpenAction(
+                val shouldObserve = `in`.shvms.trackme.domain.home.ClassicRecapAvailability.shouldObserve(
+                    classicLayoutOn = true,
                     rxRecapEnabled = flagsState[FeatureFlag.RX_RECAP] == true,
-                    summaries = summaries,
-                    onNavigateToRecap = { openedPeriod = it },
-                    nowMillis = dec21Utc,
-                    zoneId = java.time.ZoneOffset.UTC,
+                    currentRoute = "home",
                 )
+                val readyPeriod by androidx.compose.runtime.remember(shouldObserve) {
+                    ClassicRecapAvailability.observeReadyPeriod(
+                        shouldQuery = shouldObserve,
+                        rowsFlowProvider = {
+                            queryInvocations++
+                            db.rideDao().getClassicRecapEligibleRows()
+                        },
+                        clockMillis = { dec21Utc },
+                        zoneIdProvider = { java.time.ZoneOffset.UTC },
+                    )
+                }.collectAsState(initial = null)
+                val ready = readyPeriod != null
+                val openAction: (() -> Unit)? = readyPeriod?.let { period ->
+                    { openedPeriod = period }
+                }
                 CompositionLocalProvider(LocalAppStrings provides strings) {
                     TrackMeTheme(themeMode = 1) {
                         HomeDashboardScreen(
@@ -398,13 +411,15 @@ class ClassicHomeScreenTest {
                 }
             }
 
-            // 1. Disabled (`rx_recap = false`) -> card hidden even with eligible DB rides.
+            // 1. Disabled (`rx_recap = false`) -> card hidden without querying Room.
             composeRule.waitForIdle()
+            assertEquals(0, queryInvocations)
             composeRule.onNodeWithTag("home_classic_recap_card").assertDoesNotExist()
 
-            // 2. Ready (`rx_recap = true` + eligible DB rides) -> card shown and clickable.
+            // 2. Ready (`rx_recap = true` + eligible DB rides) -> queries minimal projection once, card shown and clickable.
             flags.applyRemoteDocument(mapOf(FeatureFlag.RX_RECAP.key to true))
             composeRule.waitForIdle()
+            assertEquals(1, queryInvocations)
             composeRule.onNodeWithTag("home_dashboard_lazy_list")
                 .performScrollToNode(hasTestTag("home_classic_recap_card"))
             composeRule.onNodeWithTag("home_classic_recap_card").assertIsDisplayed().performClick()

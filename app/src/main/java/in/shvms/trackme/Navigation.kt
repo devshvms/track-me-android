@@ -25,7 +25,12 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import `in`.shvms.trackme.ui.home.HomeScreen
 import `in`.shvms.trackme.ui.history.HistoryScreen
 import `in`.shvms.trackme.ui.history.RideDetailScreen
@@ -143,18 +148,36 @@ fun MainNavigation() {
             navController.popBackStack(route, inclusive = false)
         }
     }
-    val completedRides by remember(app) {
-        app.database.rideDao().getAllCompletedRideSummaries()
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val (classicRecapReady, openClassicRecap) = remember(rxRecap, completedRides) {
-        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.resolveOpenAction(
-            rxRecapEnabled = rxRecap,
-            summaries = completedRides,
-            onNavigateToRecap = {
-                // Pending #87 merge: route to History now; after #87 lands, invoke requestOpenRecapVideo.
-                navigateToTab("history")
-            },
+    val shouldObserveRecap = `in`.shvms.trackme.domain.home.ClassicRecapAvailability.shouldObserve(
+        classicLayoutOn = classicLayoutOn,
+        rxRecapEnabled = rxRecap,
+        currentRoute = currentRoute,
+    )
+    val navLifecycleOwner = LocalLifecycleOwner.current
+    val recapResumeTicks = remember(navLifecycleOwner) {
+        callbackFlow {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    trySend(Unit)
+                }
+            }
+            navLifecycleOwner.lifecycle.addObserver(observer)
+            awaitClose { navLifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
+    val classicRecapPeriod by remember(app, shouldObserveRecap, recapResumeTicks) {
+        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyPeriod(
+            shouldQuery = shouldObserveRecap,
+            rowsFlowProvider = { app.database.rideDao().getClassicRecapEligibleRows() },
+            resumeTicks = recapResumeTicks,
         )
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val classicRecapReady = classicRecapPeriod != null
+    val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { _ ->
+        {
+            // Pending #87 merge into feat/1.9.8: invoke app.requestOpenRecapVideo(period) once #87 lands.
+            navigateToTab("history")
+        }
     }
 
     var currentScreenStartTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
