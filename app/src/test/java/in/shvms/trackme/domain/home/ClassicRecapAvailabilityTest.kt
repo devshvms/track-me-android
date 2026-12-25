@@ -323,6 +323,13 @@ class ClassicRecapAvailabilityTest {
         resumeJob.cancel()
     }
 
+    @Test
+    fun `classic recap periods map 1 to 1 to RecapPeriod`() {
+        assertEquals(`in`.shvms.trackme.domain.recap.RecapPeriod.WEEK, ClassicRecapPeriod.WEEK.toRecapPeriod())
+        assertEquals(`in`.shvms.trackme.domain.recap.RecapPeriod.MONTH, ClassicRecapPeriod.MONTH.toRecapPeriod())
+        assertEquals(`in`.shvms.trackme.domain.recap.RecapPeriod.YEAR, ClassicRecapPeriod.YEAR.toRecapPeriod())
+    }
+
     private fun summary(id: Long, startMs: Long, distanceMeters: Double) =
         `in`.shvms.trackme.data.local.dao.HistoryRideSummary(
             id = id,

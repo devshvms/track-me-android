@@ -355,7 +355,7 @@ class ClassicHomeScreenTest {
                 ),
             )
 
-            var openedPeriod: ClassicRecapPeriod? = null
+            val recapOpenState = `in`.shvms.trackme.domain.recap.RecapOpenState()
             var queryInvocations = 0
             composeRule.setContent {
                 val flagsState by flags.flags.collectAsState()
@@ -377,7 +377,12 @@ class ClassicHomeScreenTest {
                 }.collectAsState(initial = null)
                 val ready = readyPeriod != null
                 val openAction: (() -> Unit)? = readyPeriod?.let { period ->
-                    { openedPeriod = period }
+                    {
+                        ClassicRecapAvailability.openSelectedRecap(
+                            period = period,
+                            requestOpenRecapVideo = recapOpenState::request,
+                        )
+                    }
                 }
                 CompositionLocalProvider(LocalAppStrings provides strings) {
                     TrackMeTheme(themeMode = 1) {
@@ -423,13 +428,123 @@ class ClassicHomeScreenTest {
             composeRule.onNodeWithTag("home_dashboard_lazy_list")
                 .performScrollToNode(hasTestTag("home_classic_recap_card"))
             composeRule.onNodeWithTag("home_classic_recap_card").assertIsDisplayed().performClick()
-            assertEquals(ClassicRecapPeriod.YEAR, openedPeriod)
+            assertEquals(`in`.shvms.trackme.domain.recap.RecapPeriod.YEAR, recapOpenState.pendingPeriod.value)
+            assertEquals(
+                `in`.shvms.trackme.domain.recap.PendingRecapRequest(
+                    `in`.shvms.trackme.domain.recap.RecapPeriod.YEAR,
+                    `in`.shvms.trackme.domain.recap.PendingRecapRequest.SOURCE_HISTORY,
+                ),
+                recapOpenState.consume(),
+            )
+            assertEquals(null, recapOpenState.pendingPeriod.value)
 
             // 3. Ineligible (clear rides -> 0 qualifying trips) -> card disappears again.
             db.rideDao().deleteAllRides()
             assertTrue(db.rideDao().getAllCompletedRideSummaries().first().isEmpty())
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home_classic_recap_card").assertDoesNotExist()
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `tapping real Classic recap card for weekly rides requests RecapPeriod WEEK and resets on consume`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = context.getSharedPreferences("test_classic_home_week_flags", android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val flags = FeatureFlagsManager(prefs)
+        flags.applyRemoteDocument(mapOf(FeatureFlag.RX_RECAP.key to true))
+
+        val prevWeekMonUtc = LocalDate.of(2026, 11, 9).atTime(9, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        val prevWeekWedUtc = LocalDate.of(2026, 11, 11).atTime(9, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        val monNov16Utc = LocalDate.of(2026, 11, 16).atTime(10, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+
+        try {
+            db.rideDao().insertRide(
+                RideEntity(
+                    startTime = prevWeekMonUtc,
+                    endTime = prevWeekMonUtc + 900_000L,
+                    persona = "CYCLING",
+                    postRideCalculation = PostRideCalculation(maxSpeed = 6f, distance = 3_200.0, avgSpeed = 4f, pauseDuration = 0L),
+                ),
+            )
+            db.rideDao().insertRide(
+                RideEntity(
+                    startTime = prevWeekWedUtc,
+                    endTime = prevWeekWedUtc + 900_000L,
+                    persona = "RUN",
+                    postRideCalculation = PostRideCalculation(maxSpeed = 4f, distance = 2_400.0, avgSpeed = 3f, pauseDuration = 0L),
+                ),
+            )
+
+            val recapOpenState = `in`.shvms.trackme.domain.recap.RecapOpenState()
+            composeRule.setContent {
+                val readyPeriod by androidx.compose.runtime.remember {
+                    ClassicRecapAvailability.observeReadyPeriod(
+                        shouldQuery = true,
+                        rowsFlowProvider = { db.rideDao().getClassicRecapEligibleRows() },
+                        clockMillis = { monNov16Utc },
+                        zoneIdProvider = { java.time.ZoneOffset.UTC },
+                    )
+                }.collectAsState(initial = null)
+                val ready = readyPeriod != null
+                val openAction: (() -> Unit)? = readyPeriod?.let { period ->
+                    {
+                        ClassicRecapAvailability.openSelectedRecap(
+                            period = period,
+                            requestOpenRecapVideo = recapOpenState::request,
+                        )
+                    }
+                }
+                CompositionLocalProvider(LocalAppStrings provides strings) {
+                    TrackMeTheme(themeMode = 1) {
+                        HomeDashboardScreen(
+                            summary = sampleSummary(),
+                            routePoints = emptyList(),
+                            isSummaryResolved = true,
+                            isReconciling = false,
+                            groupActive = false,
+                            groupMemberCount = 0,
+                            syncNeedsAction = false,
+                            isOffline = false,
+                            locationPermissionRevoked = false,
+                            imperial = false,
+                            onOpenRecent = { _, _ -> },
+                            onOpenHistory = {},
+                            onOpenCommunity = {},
+                            onOpenProgress = {},
+                            onOpenGroupMap = {},
+                            onCreateGroup = {},
+                            onJoinGroup = {},
+                            onOpenSettings = {},
+                            onDismissPermissionNotice = {},
+                            rxLiveRide = true,
+                            classicLayoutOn = true,
+                            classicWeekGoal = 3,
+                            classicRecapReady = ready,
+                            onOpenRecap = openAction,
+                        )
+                    }
+                }
+            }
+
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home_dashboard_lazy_list")
+                .performScrollToNode(hasTestTag("home_classic_recap_card"))
+            composeRule.onNodeWithTag("home_classic_recap_card").assertIsDisplayed().performClick()
+            assertEquals(`in`.shvms.trackme.domain.recap.RecapPeriod.WEEK, recapOpenState.pendingPeriod.value)
+            assertEquals(
+                `in`.shvms.trackme.domain.recap.PendingRecapRequest(
+                    `in`.shvms.trackme.domain.recap.RecapPeriod.WEEK,
+                    `in`.shvms.trackme.domain.recap.PendingRecapRequest.SOURCE_HISTORY,
+                ),
+                recapOpenState.consume(),
+            )
+            assertEquals(null, recapOpenState.pendingPeriod.value)
         } finally {
             db.close()
         }

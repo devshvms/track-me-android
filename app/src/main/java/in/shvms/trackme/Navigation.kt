@@ -173,10 +173,12 @@ fun MainNavigation() {
         )
     }.collectAsStateWithLifecycle(initialValue = null)
     val classicRecapReady = classicRecapPeriod != null
-    val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { _ ->
+    val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { period ->
         {
-            // Pending #87 merge into feat/1.9.8: invoke app.requestOpenRecapVideo(period) once #87 lands.
-            navigateToTab("history")
+            `in`.shvms.trackme.domain.home.ClassicRecapAvailability.openSelectedRecap(
+                period = period,
+                requestOpenRecapVideo = app::requestOpenRecapVideo,
+            )
         }
     }
 

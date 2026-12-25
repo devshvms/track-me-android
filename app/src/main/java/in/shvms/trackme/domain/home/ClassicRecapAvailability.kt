@@ -2,6 +2,8 @@ package `in`.shvms.trackme.domain.home
 
 import `in`.shvms.trackme.data.local.dao.ClassicRecapRideRow
 import `in`.shvms.trackme.data.local.dao.HistoryRideSummary
+import `in`.shvms.trackme.domain.recap.PendingRecapRequest
+import `in`.shvms.trackme.domain.recap.RecapPeriod
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -21,6 +23,13 @@ enum class ClassicRecapPeriod(val key: String) {
     WEEK("week"),
     MONTH("month"),
     YEAR("year"),
+    ;
+
+    fun toRecapPeriod(): RecapPeriod = when (this) {
+        WEEK -> RecapPeriod.WEEK
+        MONTH -> RecapPeriod.MONTH
+        YEAR -> RecapPeriod.YEAR
+    }
 }
 
 /**
@@ -33,6 +42,13 @@ object ClassicRecapAvailability {
     private const val MIN_TOTAL_KM = 5.0
     private const val LAUNCH_YEAR = 2026
     private const val WEEK_READY_HOUR_LOCAL = 9
+
+    fun openSelectedRecap(
+        period: ClassicRecapPeriod,
+        requestOpenRecapVideo: (RecapPeriod, String) -> Unit,
+    ) {
+        requestOpenRecapVideo(period.toRecapPeriod(), PendingRecapRequest.SOURCE_HISTORY)
+    }
 
     /** Only query the DB when Classic Home is enabled, `rx_recap` is on, and Home is visible. */
     fun shouldObserve(
