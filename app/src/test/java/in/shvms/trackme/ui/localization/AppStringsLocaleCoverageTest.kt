@@ -88,8 +88,12 @@ class AppStringsLocaleCoverageTest {
      * Raised to 51 on 2026-12-20 for `de:unknownPauseLabel` and `fr:unknownPauseLabel`
      * (TASK-419). Both German and French legitimately use `"Pause"` — identical spelling to English,
      * while es/hi/ja/zh carry distinct translations.
+     * Raised to 55 on 2026-12-26 for `de:checkpointCanyon`, `fr:checkpointCanyon`,
+     * `fr:checkpointGlacier`, and `fr:checkpointMesa` (TASK-458 / STRINGS_1.9.8_POSTCARDS.md).
+     * German and French genuinely spell "Canyon" identically to English, and French genuinely
+     * spells "Glacier" and "Mesa" identically to English.
      */
-    private val maxEntriesIdenticalToEnglish = 51
+    private val maxEntriesIdenticalToEnglish = 55
 
     /** Every `val x: String = s("x", …)` field on the base class, derived from its getters. */
     private fun declaredStringKeys(): Set<String> =

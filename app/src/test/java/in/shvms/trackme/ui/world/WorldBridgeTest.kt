@@ -21,6 +21,14 @@ class WorldBridgeTest {
             receive("""{"type":"tier","tier":"low","fpsMedian":19.5,"reason":"low_fps"}"""))
         assertEquals(WorldEvent.Tap("gate"), receive("""{"type":"checkpointTap","id":"gate"}"""))
         assertEquals(WorldEvent.Crossed(listOf("gate")), receive("""{"type":"crossed","ids":["gate"]}"""))
+        assertEquals(
+            WorldEvent.Snapshot("data:image/png;base64,AAA=", checkpoint = null),
+            receive("""{"type":"snapshotResult","url":"data:image/png;base64,AAA="}"""),
+        )
+        assertEquals(
+            WorldEvent.Snapshot("data:image/png;base64,BBB=", checkpoint = "gate"),
+            receive("""{"type":"snapshotResult","url":"data:image/png;base64,BBB=","checkpoint":"gate"}"""),
+        )
         assertEquals(WorldEvent.Lost, receive("""{"type":"contextLost"}"""))
         assertEquals(WorldEvent.Restored, receive("""{"type":"contextRestored"}"""))
     }
@@ -29,7 +37,8 @@ class WorldBridgeTest {
         for (payload in listOf(null, "bad", """{"type":"error","code":"webgl"}""",
             """{"type":"startRide"}""", """{"type":"checkpointTap","id":"unknown"}""",
             """{"type":"ready","tier":"arbitrary","firstFrameMs":1}""",
-            """{"type":"snapshotResult","url":"https://invalid.example"}""")) {
+            """{"type":"snapshotResult","url":"https://invalid.example"}""",
+            """{"type":"snapshotResult","url":"data:image/png;base64,BBB=","checkpoint":"unknown"}""")) {
             assertEquals(WorldEvent.Failed, receive(payload))
         }
     }
