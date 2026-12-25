@@ -1,0 +1,293 @@
+package `in`.shvms.trackme.ui.world
+
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.util.Base64
+import androidx.core.content.FileProvider
+import `in`.shvms.trackme.domain.model.RidePersona
+import `in`.shvms.trackme.ui.localization.AppStrings
+import java.io.File
+import java.io.FileOutputStream
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.ceil
+
+internal const val POSTCARD_PREFS = "trackme_postcards"
+internal const val POSTCARD_SHARE_LINK = "https://trackme.shvms.in/get?utm_campaign=postcard"
+internal const val POSTCARD_SNAPSHOT_WIDTH = 720
+internal const val POSTCARD_SNAPSHOT_HEIGHT = 900
+
+/**
+ * TASK-458 / SCOPE_1.9.8 §16: derived postcard state for a single TrackMe World checkpoint.
+ * Unlocks are always computed from progress; only `seen`, optional local unlock date, and cached
+ * PNG pictures live on disk.
+ */
+internal data class PostcardState(
+    val index: Int,
+    val id: String,
+    val thresholdMinutes: Int,
+    val unlocked: Boolean,
+    val seen: Boolean,
+    val unlockDateMillis: Long?,
+    val isNext: Boolean,
+    val minutesToGo: Int,
+    val progressToNext: Float,
+)
+
+internal object Postcards {
+    const val TOTAL_CHECKPOINTS = 23
+
+    fun derive(
+        trail: WorldTrail,
+        progressMinutes: Double,
+        seenIds: Set<String>,
+        unlockDates: Map<String, Long> = emptyMap(),
+    ): List<PostcardState> {
+        val m = progressMinutes.takeIf { it.isFinite() && it > 0 } ?: 0.0
+        val checkpoints = trail.checkpoints
+        val nextIdx = checkpoints.indexOfFirst { it.at > m }
+        val prevThreshold = if (nextIdx > 0) checkpoints[nextIdx - 1].at else 0
+
+        return checkpoints.mapIndexed { idx, cp ->
+            val unlocked = cp.at <= m
+            val isNext = idx == nextIdx
+            val span = (cp.at - prevThreshold).coerceAtLeast(1)
+            val pct = if (unlocked) 1f else if (isNext) ((m - prevThreshold) / span).toFloat().coerceIn(0f, 1f) else 0f
+            val toGo = if (unlocked) 0 else ceil(cp.at - m).toInt().coerceAtLeast(0)
+            // Marina (index 0, 0 min) counts as unlocked from day 0 without raising a phantom "New postcard" dot.
+            val seen = seenIds.contains(cp.id) || (idx == 0 && cp.at == 0)
+            PostcardState(
+                index = idx,
+                id = cp.id,
+                thresholdMinutes = cp.at,
+                unlocked = unlocked,
+                seen = seen,
+                unlockDateMillis = if (unlocked) unlockDates[cp.id] else null,
+                isNext = isNext,
+                minutesToGo = toGo,
+                progressToNext = pct,
+            )
+        }
+    }
+
+    fun unseenUnlocked(states: List<PostcardState>): List<PostcardState> =
+        states.filter { it.unlocked && !it.seen }
+
+    fun checkpointName(id: String, strings: AppStrings): String = when (id) {
+        "marina" -> strings.checkpointMarina
+        "lighthouse" -> strings.checkpointLighthouse
+        "park" -> strings.checkpointPark
+        "oldtown" -> strings.checkpointOldtown
+        "gate" -> strings.checkpointGate
+        "sunflower" -> strings.checkpointSunflower
+        "windmill" -> strings.checkpointWindmill
+        "orchard" -> strings.checkpointOrchard
+        "bridge" -> strings.checkpointBridge
+        "millpond" -> strings.checkpointMillpond
+        "pines" -> strings.checkpointPines
+        "waterfall" -> strings.checkpointWaterfall
+        "fort" -> strings.checkpointFort
+        "canyon" -> strings.checkpointCanyon
+        "desertgate" -> strings.checkpointDesertgate
+        "mesa" -> strings.checkpointMesa
+        "dryfalls" -> strings.checkpointDryfalls
+        "camp" -> strings.checkpointCamp
+        "switchback" -> strings.checkpointSwitchback
+        "eagle" -> strings.checkpointEagle
+        "glacier" -> strings.checkpointGlacier
+        "ridge" -> strings.checkpointRidge
+        "summit" -> strings.checkpointSummit
+        "launch" -> strings.checkpointLaunch
+        else -> id
+    }
+
+    /** Exact activity wording from STRINGS_1.9.8_POSTCARDS.md (Walk/Run/Ride/Drive). */
+    fun passedText(persona: RidePersona, checkpointName: String, strings: AppStrings, locale: Locale = Locale.getDefault()): String {
+        val template = when (persona) {
+            RidePersona.WALK -> strings.postcardPassedWalk
+            RidePersona.RUN -> strings.postcardPassedRun
+            RidePersona.CAR_DRIVE -> strings.postcardPassedDrive
+            RidePersona.CYCLING, RidePersona.BIKE_DRIVE, RidePersona.AUTO -> strings.postcardPassedRide
+        }
+        return String.format(locale, template, checkpointName)
+    }
+
+    fun countLabel(state: PostcardState, total: Int, strings: AppStrings, locale: Locale = Locale.getDefault()): String =
+        String.format(locale, strings.postcardCount, state.index + 1, total)
+
+    fun lockedA11yLabel(state: PostcardState, strings: AppStrings, locale: Locale = Locale.getDefault()): String =
+        String.format(locale, strings.postcardLockedA11y, state.index + 1)
+
+    /**
+     * Renders a framed postcard bitmap (white border, picture center-cropped, checkpoint name,
+     * "Postcard X of Y", locale-formatted unlock date, and "TrackMe World" mark).
+     * Never draws rider name, coordinates, or real place names.
+     */
+    fun renderFramedBitmap(
+        photo: Bitmap?,
+        title: String,
+        countText: String,
+        unlockDateMillis: Long?,
+        locale: Locale = Locale.getDefault(),
+        width: Int = 1080,
+        height: Int = 1350,
+    ): Bitmap {
+        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val pad = (width * 0.055f)
+        val bottomArea = height * 0.18f
+
+        // White postcard border.
+        canvas.drawColor(Color.WHITE)
+
+        // Inner picture frame.
+        val imageRect = RectF(pad, pad, width - pad, height - bottomArea)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#10293D") }
+        canvas.drawRect(imageRect, bgPaint)
+
+        if (photo != null && photo.width > 0 && photo.height > 0) {
+            val scale = maxOf(imageRect.width() / photo.width, imageRect.height() / photo.height)
+            val srcW = imageRect.width() / scale
+            val srcH = imageRect.height() / scale
+            val srcLeft = ((photo.width - srcW) * 0.5f).toInt().coerceAtLeast(0)
+            val srcTop = ((photo.height - srcH) * 0.5f).toInt().coerceAtLeast(0)
+            val src = Rect(
+                srcLeft,
+                srcTop,
+                (srcLeft + srcW).toInt().coerceAtMost(photo.width),
+                (srcTop + srcH).toInt().coerceAtMost(photo.height),
+            )
+            canvas.drawBitmap(photo, src, imageRect, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+
+        // Caption block below picture.
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#10293D")
+            textSize = width * 0.062f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4B5B6B")
+            textSize = width * 0.031f
+        }
+        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0E7490")
+            textSize = width * 0.03f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+        }
+
+        val textTop = imageRect.bottom + height * 0.062f
+        canvas.drawText(title, pad, textTop, titlePaint)
+
+        val datePart = unlockDateMillis?.let {
+            DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(it))
+        }
+        val metaLine = if (datePart != null) "$countText · $datePart" else countText
+        canvas.drawText(metaLine, pad, textTop + height * 0.045f, metaPaint)
+        canvas.drawText("TrackMe World", width - pad, textTop + height * 0.045f, brandPaint)
+        return out
+    }
+}
+
+internal class PostcardStore(
+    private val prefs: SharedPreferences,
+    private val cacheDir: File,
+) {
+    constructor(context: Context) : this(
+        prefs = context.getSharedPreferences(POSTCARD_PREFS, Context.MODE_PRIVATE),
+        cacheDir = File(context.cacheDir, "postcards"),
+    )
+
+    fun seenIds(): Set<String> = prefs.getStringSet(KEY_SEEN, emptySet())?.toSet().orEmpty()
+
+    fun markSeen(id: String) {
+        val next = seenIds() + id
+        prefs.edit().putStringSet(KEY_SEEN, next).apply()
+    }
+
+    fun unlockDates(): Map<String, Long> {
+        val result = mutableMapOf<String, Long>()
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(KEY_DATE_PREFIX) && value is Long && value > 0L) {
+                result[key.removePrefix(KEY_DATE_PREFIX)] = value
+            }
+        }
+        return result
+    }
+
+    fun recordUnlockIfAbsent(id: String, timestampMillis: Long) {
+        val key = "$KEY_DATE_PREFIX$id"
+        if (!prefs.contains(key) && timestampMillis > 0L) {
+            prefs.edit().putLong(key, timestampMillis).apply()
+        }
+    }
+
+    fun cachedImageFile(id: String): File = File(cacheDir, "$id.png")
+
+    fun hasCachedImage(id: String): Boolean = cachedImageFile(id).isFile
+
+    fun saveSnapshotDataUrl(id: String, dataUrl: String): Boolean {
+        if (!dataUrl.startsWith("data:image/png;base64,")) return false
+        return runCatching {
+            val bytes = Base64.decode(dataUrl.substringAfter(','), Base64.DEFAULT)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+            cacheDir.mkdirs()
+            val target = cachedImageFile(id)
+            val tmp = File.createTempFile("postcard-$id-", ".tmp", cacheDir)
+            try {
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(target)) {
+                    target.writeBytes(bytes)
+                }
+            } finally {
+                tmp.delete()
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun loadCachedBitmap(id: String): Bitmap? {
+        val file = cachedImageFile(id)
+        if (!file.isFile) return null
+        return runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
+    }
+
+    fun sharePostcardIntent(
+        context: Context,
+        state: PostcardState,
+        framedBitmap: Bitmap,
+        chooserTitle: String,
+    ): Intent {
+        val shareDir = File(cacheDir, "share").apply { mkdirs() }
+        val file = File(shareDir, "postcard_${state.id}.png")
+        FileOutputStream(file).use { out ->
+            framedBitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, POSTCARD_SHARE_LINK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(send, chooserTitle)
+    }
+
+    companion object {
+        private const val KEY_SEEN = "seen_ids"
+        private const val KEY_DATE_PREFIX = "date_"
+    }
+}

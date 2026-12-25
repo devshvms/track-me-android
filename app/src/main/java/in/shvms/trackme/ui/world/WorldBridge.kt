@@ -18,7 +18,7 @@ internal sealed interface WorldEvent {
     data object Lost : WorldEvent
     data object Restored : WorldEvent
     data object Failed : WorldEvent
-    data class Snapshot(val url: String) : WorldEvent
+    data class Snapshot(val url: String, val checkpoint: String? = null) : WorldEvent
 }
 
 /** Only installed on the bundled page. The JS thread can enqueue events, never drive navigation. */
@@ -56,9 +56,12 @@ internal class WorldBridge(private val ids: Set<String>) {
                 }
                 "contextLost" -> WorldEvent.Lost
                 "contextRestored" -> WorldEvent.Restored
-                "snapshotResult" -> WorldEvent.Snapshot(data.getString("url").also {
-                    require(it.startsWith("data:image/png;base64,"))
-                })
+                "snapshotResult" -> WorldEvent.Snapshot(
+                    url = data.getString("url").also {
+                        require(it.startsWith("data:image/png;base64,"))
+                    },
+                    checkpoint = data.optString("checkpoint").takeIf { it.isNotEmpty() }?.let(::checkpoint),
+                )
                 else -> WorldEvent.Failed
             }
         }.getOrDefault(WorldEvent.Failed)
@@ -93,11 +96,20 @@ internal class WorldBridge(private val ids: Set<String>) {
     fun replayTrip(from: Double, to: Double) =
         call("replayTrip", JSONObject().put("fromMinutes", from).put("toMinutes", to))
 
-    fun snapshot(width: Int, height: Int) {
+    fun snapshot(width: Int, height: Int, checkpoint: String? = null) {
         require(width in 1..1536 && height in 1..1536)
+        val args = JSONObject().put("w", width).put("h", height)
+        val cpJson = if (checkpoint != null) {
+            require(checkpoint in ids)
+            args.put("checkpoint", checkpoint)
+            JSONObject.quote(checkpoint)
+        } else {
+            "null"
+        }
         view?.evaluateJavascript(
-            "window.TrackMeWorld.snapshot({w:$width,h:$height}).then(url=>" +
-                "TrackMeHost.postMessage(JSON.stringify({type:'snapshotResult',url}))).catch(()=>{})", null
+            "window.TrackMeWorld.snapshot($args).then(url=>" +
+                "TrackMeHost.postMessage(JSON.stringify({type:'snapshotResult',url,checkpoint:$cpJson}))).catch(()=>{})",
+            null,
         )
     }
 }
