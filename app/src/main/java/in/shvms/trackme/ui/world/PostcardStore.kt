@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.Base64
 import androidx.core.content.FileProvider
+import `in`.shvms.trackme.config.AppConfig
 import `in`.shvms.trackme.domain.model.RidePersona
 import `in`.shvms.trackme.ui.localization.AppStrings
 import java.io.File
@@ -271,7 +272,7 @@ internal class PostcardStore(
         framedBitmap: Bitmap,
         chooserTitle: String,
     ): Intent {
-        val shareDir = File(cacheDir, "share").apply { mkdirs() }
+        val shareDir = File(context.cacheDir, AppConfig.EXPORT_DIR_NAME).apply { mkdirs() }
         val file = File(shareDir, "postcard_${state.id}.png")
         FileOutputStream(file).use { out ->
             framedBitmap.compress(Bitmap.CompressFormat.PNG, 95, out)

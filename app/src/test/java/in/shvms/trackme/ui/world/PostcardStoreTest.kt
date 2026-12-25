@@ -2,8 +2,12 @@ package `in`.shvms.trackme.ui.world
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import `in`.shvms.trackme.config.AppConfig
 import `in`.shvms.trackme.domain.model.RidePersona
 import `in`.shvms.trackme.ui.localization.SUPPORTED_LANGUAGE_CODES
 import `in`.shvms.trackme.ui.localization.getAppStrings
@@ -148,5 +152,51 @@ class PostcardStoreTest {
         assertTrue(store.saveSnapshotDataUrl("lighthouse", encoded))
         assertTrue(store.hasCachedImage("lighthouse"))
         assertNotNull(store.loadCachedBitmap("lighthouse"))
+    }
+
+    @Test
+    fun `sharePostcardIntent writes to configured export dir and returns chooser with content uri`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("test_postcards_share_prefs", Context.MODE_PRIVATE)
+        val dir = File(app.cacheDir, "test_postcards_share").apply { deleteRecursively() }
+        val store = PostcardStore(prefs, dir)
+        val state = PostcardState(
+            index = 1,
+            id = "lighthouse",
+            thresholdMinutes = 10,
+            unlocked = true,
+            seen = true,
+            unlockDateMillis = 1_766_700_000_000L,
+            isNext = false,
+            minutesToGo = 0,
+            progressToNext = 1f,
+        )
+        val bmp = Bitmap.createBitmap(108, 135, Bitmap.Config.ARGB_8888)
+
+        val chooser = store.sharePostcardIntent(app, state, bmp, "Share postcard")
+
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        assertEquals("Share postcard", chooser.getCharSequenceExtra(Intent.EXTRA_TITLE)?.toString())
+        val send = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        }
+        assertNotNull(send)
+        assertEquals(Intent.ACTION_SEND, send!!.action)
+        assertEquals("image/png", send.type)
+        assertEquals(POSTCARD_SHARE_LINK, send.getStringExtra(Intent.EXTRA_TEXT))
+        assertTrue((send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+        val stream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        }
+        assertNotNull(stream)
+        assertEquals("content", stream!!.scheme)
+        assertEquals("${app.packageName}.provider", stream.authority)
+        assertTrue(File(File(app.cacheDir, AppConfig.EXPORT_DIR_NAME), "postcard_lighthouse.png").isFile)
     }
 }
