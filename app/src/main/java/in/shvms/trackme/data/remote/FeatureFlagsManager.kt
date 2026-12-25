@@ -31,6 +31,7 @@ enum class FeatureFlag(val key: String, val bakedInDefault: Boolean) {
     RX_SHARE_STUDIO("rx_share_studio", false),
     RX_ACHIEVEMENTS("rx_achievements", false),
     RX_PROGRESS_TRAIL("rx_progress_trail", false),
+    RX_HOME_WORLD("rx_home_world", false),
     RX_ROUTE_MARKERS("rx_route_markers", false),
     RX_HIDDEN_MAP_WORK("rx_hidden_map_work", false),
     RX_LIVE_CONTROLS_V2("rx_live_controls_v2", false),

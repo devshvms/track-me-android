@@ -19,6 +19,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Group
@@ -53,20 +54,30 @@ fun MainNavigation() {
     val app = LocalContext.current.applicationContext as TrackMeApp
     val featureFlags by app.featureFlagsManager.flags.collectAsStateWithLifecycle()
     val rxLiveRide = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE] == true
-    val items = if (rxLiveRide) {
-        listOf(strings.navHome, strings.navHistory, strings.navSettings)
-    } else {
-        listOf(strings.navHome, strings.navHistory, strings.navCommunity, strings.navSettings)
+    val rxHomeWorld = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_HOME_WORLD] == true
+    val classicLayoutOn = `in`.shvms.trackme.domain.home.ClassicHomeLayout.isOn(
+        homeWorldFlagOn = rxHomeWorld,
+        forcedHomeView = `in`.shvms.trackme.domain.home.ClassicHomeLayout.readForcedHomeView(app),
+    )
+    val tabs = `in`.shvms.trackme.domain.home.ClassicHomeLayout.tabs(rxLiveRide)
+    val routes = tabs.map { it.route }
+    val items = tabs.map { tab ->
+        when (tab) {
+            `in`.shvms.trackme.domain.home.AppTab.HOME -> strings.navHome
+            `in`.shvms.trackme.domain.home.AppTab.HISTORY -> strings.navHistory
+            `in`.shvms.trackme.domain.home.AppTab.COMMUNITY -> strings.navCommunity
+            `in`.shvms.trackme.domain.home.AppTab.SETTINGS ->
+                if (classicLayoutOn) strings.navYou else strings.navSettings
+        }
     }
-    val routes = if (rxLiveRide) {
-        listOf("home", "history", "settings")
-    } else {
-        listOf("home", "history", "community", "settings")
-    }
-    val icons = if (rxLiveRide) {
-        listOf(Icons.Default.Home, Icons.Default.History, Icons.Default.Settings)
-    } else {
-        listOf(Icons.Default.Home, Icons.Default.History, Icons.Default.Group, Icons.Default.Settings)
+    val icons = tabs.map { tab ->
+        when (tab) {
+            `in`.shvms.trackme.domain.home.AppTab.HOME -> Icons.Default.Home
+            `in`.shvms.trackme.domain.home.AppTab.HISTORY -> Icons.Default.History
+            `in`.shvms.trackme.domain.home.AppTab.COMMUNITY -> Icons.Default.Group
+            `in`.shvms.trackme.domain.home.AppTab.SETTINGS ->
+                if (classicLayoutOn) Icons.Default.Person else Icons.Default.Settings
+        }
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -294,6 +305,7 @@ fun MainNavigation() {
                 ) {
                     composable("home") {
                         HomeScreen(
+                            classicLayoutOn = classicLayoutOn,
                             onOpenCommunity = { navigateToTab("community") },
                             onOpenHistory = { navigateToTab("history") },
                             onOpenProgress = { navController.navigate("gamification_progress") },
