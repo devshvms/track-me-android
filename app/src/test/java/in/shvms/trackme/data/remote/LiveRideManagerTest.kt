@@ -12,6 +12,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -28,7 +29,10 @@ import org.robolectric.annotation.Config
 import java.net.InetSocketAddress
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class, sdk = [34])
@@ -731,6 +735,221 @@ class LiveRideManagerTest {
             val err = disabled.exceptionOrNull() as? LiveShareHttpException
             assertEquals(409, err?.statusCode)
             assertEquals("LIVE_RIDE_DISABLED", err?.errorCode)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `offline stop preserves handle for reconnect without affecting new live ride or emitting premature leave telemetry`() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val failFirstStop = AtomicInteger(1)
+        val sessionCounter = AtomicInteger(0)
+        val stopHits = CopyOnWriteArrayList<String>()
+        val reportedLeaves = CopyOnWriteArrayList<LiveRideLeaveReason>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/") { exchange ->
+            val path = exchange.requestURI.path
+            exchange.requestBody.readBytes()
+            when {
+                path == "/api/track/start" -> {
+                    val idx = sessionCounter.incrementAndGet()
+                    val sid = "sess-ride-$idx"
+                    val gid = "grp-ride-$idx"
+                    val ok = """{"sessionId":"$sid","groupId":"$gid","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/$sid","expiresAt":"$expiresAtIso","notifiedWatchersCount":1}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, ok.size.toLong())
+                    exchange.responseBody.use { it.write(ok) }
+                }
+                path == "/api/track/sess-ride-1/stop" && failFirstStop.get() == 1 -> {
+                    val err = """{"error":"offline"}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(503, err.size.toLong())
+                    exchange.responseBody.use { it.write(err) }
+                }
+                path.startsWith("/api/track/") && path.endsWith("/stop") -> {
+                    stopHits.add(path.removePrefix("/api/track/").removeSuffix("/stop"))
+                    val ok = """{"success":true}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, ok.size.toLong())
+                    exchange.responseBody.use { it.write(ok) }
+                }
+                else -> exchange.sendResponseHeaders(404, 0)
+            }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val store = SharedPreferencesPendingLiveShareStopStore(context).apply {
+                loadAll().forEach { remove(it.sessionId) }
+            }
+            val liveShareManager = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                pendingStopStore = store,
+            ).apply {
+                stopConflictBackoff = {}
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            val groupStore = GroupSessionStore(context).apply { clear() }
+            val groupManager = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val backend = PairedLiveRideBackend(liveShareManager, groupManager) { "uid-host" }
+            val manager = LiveRideManager(
+                liveShareManager = liveShareManager,
+                groupSessionManager = groupManager,
+                backend = backend,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                leaveReporter = { reason, _, _ -> reportedLeaves.add(reason) },
+            )
+
+            // 1. Start Ride 1, then stop while offline -> failure returned, no leave telemetry, pending stop persisted.
+            assertTrue(manager.startAsHost(LiveRideActivity.CYCLE, 60, LiveRideStartSource.START_SHEET, "Alex", null).isSuccess)
+            val offlineStop = manager.stopOrLeave(LiveRideLeaveReason.RIDER_STOPPED)
+            assertTrue(offlineStop.isFailure)
+            assertFalse(manager.state.value.isActive)
+            assertFalse(groupManager.state.value.isActive)
+            assertTrue(reportedLeaves.isEmpty())
+            assertTrue(liveShareManager.hasPendingStop("sess-ride-1"))
+
+            // 2. Simulating restart with persisted pending stop store + starting a new Ride 2.
+            val restartedShare = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                pendingStopStore = SharedPreferencesPendingLiveShareStopStore(context),
+            ).apply {
+                stopConflictBackoff = {}
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            assertTrue(restartedShare.hasPendingStop("sess-ride-1"))
+
+            assertTrue(manager.startAsHost(LiveRideActivity.RUN, 60, LiveRideStartSource.START_SHEET, "Alex", null).isSuccess)
+            assertEquals("sess-ride-2", manager.state.value.sessionId)
+            assertTrue(groupManager.state.value.isActive)
+
+            // 3. Reconnect -> retryPendingStops acknowledges sess-ride-1; leaveReporter fires once,
+            // while Ride 2 ("sess-ride-2") + its group stay untouched and ACTIVE.
+            failFirstStop.set(0)
+            assertTrue(manager.retryPendingStops().isSuccess)
+            assertEquals(listOf("sess-ride-1"), stopHits.toList())
+            assertEquals(listOf(LiveRideLeaveReason.RIDER_STOPPED), reportedLeaves.toList())
+            assertFalse(liveShareManager.hasPendingStop("sess-ride-1"))
+            assertTrue(manager.state.value.isActive)
+            assertEquals("sess-ride-2", manager.state.value.sessionId)
+            assertTrue(groupManager.state.value.isActive)
+            assertEquals("grp-ride-2", groupManager.state.value.groupId)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `410 followed by failed stop defers leave telemetry until reconnect and late response after restart ignores new ride`() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val failStop = AtomicInteger(1)
+        val firstStopStarted = CountDownLatch(1)
+        val releaseSlowStop = CountDownLatch(1)
+        val reportedLeaves = CopyOnWriteArrayList<LiveRideLeaveReason>()
+        val seq = AtomicInteger(0)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/") { exchange ->
+            val path = exchange.requestURI.path
+            exchange.requestBody.readBytes()
+            when {
+                path == "/api/track/start" -> {
+                    val i = seq.incrementAndGet()
+                    val ok = """{"sessionId":"sess-l-$i","groupId":"grp-l-$i","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/sess-l-$i","expiresAt":"$expiresAtIso"}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, ok.size.toLong())
+                    exchange.responseBody.use { it.write(ok) }
+                }
+                path == "/api/track/sess-l-1/location" -> {
+                    val gone = """{"code":"LIVE_GROUP_GONE"}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(410, gone.size.toLong())
+                    exchange.responseBody.use { it.write(gone) }
+                }
+                path == "/api/track/sess-l-1/stop" -> {
+                    if (failStop.get() == 1) {
+                        firstStopStarted.countDown()
+                        releaseSlowStop.await(2, TimeUnit.SECONDS)
+                        val err = """{"error":"timeout-sim"}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(500, err.size.toLong())
+                        exchange.responseBody.use { it.write(err) }
+                    } else {
+                        val ok = """{"success":true}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(200, ok.size.toLong())
+                        exchange.responseBody.use { it.write(ok) }
+                    }
+                }
+                else -> exchange.sendResponseHeaders(200, 0)
+            }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val liveShareManager = LiveShareManager(baseUrl = baseUrl, tokenProvider = { "tok" }).apply {
+                stopConflictBackoff = {}
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            val groupManager = GroupSessionManager(
+                store = GroupSessionStore(context).apply { clear() },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val backend = PairedLiveRideBackend(liveShareManager, groupManager) { "uid-host" }
+            val manager = LiveRideManager(
+                liveShareManager = liveShareManager,
+                groupSessionManager = groupManager,
+                backend = backend,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                leaveReporter = { reason, _, _ -> reportedLeaves.add(reason) },
+            )
+
+            assertTrue(manager.startAsHost(LiveRideActivity.CYCLE, 60, LiveRideStartSource.START_SHEET, "Alex", null).isSuccess)
+            val pushJob = async(Dispatchers.IO) {
+                liveShareManager.pushLocation(12.97, 77.59, 80, 10f, 90f)
+            }
+            assertTrue(firstStopStarted.await(2, TimeUnit.SECONDS))
+
+            // 410 already ended local sharing -> start Ride 2 while sess-l-1 /stop is still in flight.
+            assertFalse(manager.state.value.isActive)
+            assertTrue(reportedLeaves.isEmpty())
+            assertTrue(manager.startAsHost(LiveRideActivity.WALK, 60, LiveRideStartSource.START_SHEET, "Alex", null).isSuccess)
+            assertEquals("sess-l-2", manager.state.value.sessionId)
+
+            // Late 500 response for sess-l-1 finishes AFTER sess-l-2 started: must NOT touch sess-l-2.
+            releaseSlowStop.countDown()
+            assertTrue(pushJob.await().isFailure)
+            assertEquals(LiveRideStatus.ACTIVE, manager.state.value.status)
+            assertEquals("sess-l-2", manager.state.value.sessionId)
+            assertTrue(liveShareManager.hasPendingStop("sess-l-1"))
+            assertTrue(reportedLeaves.isEmpty())
+
+            // Reconnect resolves sess-l-1, emits leaveReporter once, leaves sess-l-2 ACTIVE.
+            failStop.set(0)
+            assertTrue(manager.retryPendingStops().isSuccess)
+            assertEquals(listOf(LiveRideLeaveReason.HOST_ENDED), reportedLeaves.toList())
+            assertEquals(LiveRideStatus.ACTIVE, manager.state.value.status)
+            assertEquals("sess-l-2", manager.state.value.sessionId)
         } finally {
             server.stop(0)
         }

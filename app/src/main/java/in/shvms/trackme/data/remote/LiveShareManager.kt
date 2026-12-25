@@ -1,9 +1,12 @@
 package `in`.shvms.trackme.data.remote
 
+import `in`.shvms.trackme.analytics.AnalyticsManager
 import `in`.shvms.trackme.config.AppConfig
 import `in`.shvms.trackme.domain.live.LiveRideActivity
 import `in`.shvms.trackme.ui.localization.AppStrings
+import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +23,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
 enum class LiveShareStatus {
@@ -82,6 +87,157 @@ internal data class PairedLocationHint(
     val syncRiders: Boolean?,
 )
 
+internal data class PendingLiveShareStop(
+    val sessionId: String,
+    val reason: String?,
+    val stopKind: LiveShareStopKind,
+    val notifyWatchersOnEnd: Boolean,
+    val distanceKm: Double?,
+    val durationSecs: Long,
+    val notifiedWatchersCount: Int,
+    val expiresAtMillis: Long,
+)
+
+internal interface PendingLiveShareStopStore {
+    fun loadAll(nowMillis: Long = System.currentTimeMillis()): List<PendingLiveShareStop>
+    fun upsert(stop: PendingLiveShareStop)
+    fun remove(sessionId: String)
+    fun contains(sessionId: String): Boolean = loadAll().any { it.sessionId == sessionId }
+}
+
+internal class InMemoryPendingLiveShareStopStore : PendingLiveShareStopStore {
+    private val entries = LinkedHashMap<String, PendingLiveShareStop>()
+
+    @Synchronized
+    override fun loadAll(nowMillis: Long): List<PendingLiveShareStop> {
+        val expiredKeys = entries.values
+            .filter { nowMillis > it.expiresAtMillis + MAX_PENDING_STOP_RETENTION_MS }
+            .map { it.sessionId }
+        expiredKeys.forEach { entries.remove(it) }
+        return entries.values.toList()
+    }
+
+    @Synchronized
+    override fun upsert(stop: PendingLiveShareStop) {
+        entries[stop.sessionId] = stop
+    }
+
+    @Synchronized
+    override fun remove(sessionId: String) {
+        entries.remove(sessionId)
+    }
+
+    @Synchronized
+    override fun contains(sessionId: String): Boolean = entries.containsKey(sessionId)
+
+    private companion object {
+        const val MAX_PENDING_STOP_RETENTION_MS = 86_400_000L
+    }
+}
+
+internal class SharedPreferencesPendingLiveShareStopStore(
+    context: Context,
+) : PendingLiveShareStopStore {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    @Synchronized
+    override fun loadAll(nowMillis: Long): List<PendingLiveShareStop> {
+        val raw = prefs.getString(KEY_PENDING_STOPS, null) ?: return emptyList()
+        val parsed = runCatching { JSONArray(raw) }.getOrNull() ?: run {
+            prefs.edit().remove(KEY_PENDING_STOPS).commit()
+            return emptyList()
+        }
+        val kept = mutableListOf<PendingLiveShareStop>()
+        var changed = false
+        for (i in 0 until parsed.length()) {
+            val obj = parsed.optJSONObject(i) ?: continue
+            val item = fromJson(obj)
+            if (item == null || nowMillis > item.expiresAtMillis + MAX_PENDING_STOP_RETENTION_MS) {
+                changed = true
+                continue
+            }
+            kept += item
+        }
+        if (changed) {
+            writeAll(kept)
+        }
+        return kept
+    }
+
+    @Synchronized
+    override fun upsert(stop: PendingLiveShareStop) {
+        val list = loadAll().filterNot { it.sessionId == stop.sessionId }.toMutableList()
+        list.add(stop)
+        writeAll(list)
+    }
+
+    @Synchronized
+    override fun remove(sessionId: String) {
+        val list = loadAll()
+        val filtered = list.filterNot { it.sessionId == sessionId }
+        if (filtered.size != list.size) {
+            writeAll(filtered)
+        }
+    }
+
+    private fun writeAll(stops: List<PendingLiveShareStop>) {
+        if (stops.isEmpty()) {
+            prefs.edit().remove(KEY_PENDING_STOPS).commit()
+            return
+        }
+        val array = JSONArray()
+        stops.forEach { stop ->
+            array.put(
+                JSONObject().apply {
+                    put("sessionId", stop.sessionId)
+                    if (stop.reason != null) put("reason", stop.reason)
+                    put("stopKind", stop.stopKind.wireValue)
+                    put("notifyWatchersOnEnd", stop.notifyWatchersOnEnd)
+                    if (stop.distanceKm != null) put("distanceKm", stop.distanceKm)
+                    put("durationSecs", stop.durationSecs)
+                    put("notifiedWatchersCount", stop.notifiedWatchersCount)
+                    put("expiresAtMillis", stop.expiresAtMillis)
+                },
+            )
+        }
+        prefs.edit().putString(KEY_PENDING_STOPS, array.toString()).commit()
+    }
+
+    private fun fromJson(obj: JSONObject): PendingLiveShareStop? {
+        val sid = obj.optString("sessionId").takeIf { it.isNotBlank() } ?: return null
+        val rawKind = obj.optString("stopKind")
+        val kind = LiveShareStopKind.entries.firstOrNull { it.wireValue == rawKind }
+            ?: LiveShareStopKind.RIDER_CONFIRMED
+        val distanceKm = if (obj.has("distanceKm") && !obj.isNull("distanceKm")) {
+            obj.optDouble("distanceKm", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+        } else {
+            null
+        }
+        return PendingLiveShareStop(
+            sessionId = sid,
+            reason = obj.optString("reason").takeIf { obj.has("reason") && !obj.isNull("reason") },
+            stopKind = kind,
+            notifyWatchersOnEnd = obj.optBoolean("notifyWatchersOnEnd", false),
+            distanceKm = distanceKm,
+            durationSecs = obj.optLong("durationSecs", 0L).coerceAtLeast(0L),
+            notifiedWatchersCount = obj.optInt("notifiedWatchersCount", 0).coerceAtLeast(0),
+            expiresAtMillis = obj.optLong("expiresAtMillis", 0L),
+        )
+    }
+
+    private companion object {
+        const val PREFS_NAME = "trackme_live_share_pending_stops"
+        const val KEY_PENDING_STOPS = "pending"
+        const val MAX_PENDING_STOP_RETENTION_MS = 86_400_000L
+    }
+}
+
+private data class LatestLocationAttempt(
+    val generation: Long,
+    val seq: Long,
+    val bodyJson: String,
+)
+
 private data class PostResponse(
     val statusCode: Int,
     val body: String,
@@ -101,7 +257,20 @@ internal data class ParsedLiveShareStartResponse(
 class LiveShareManager internal constructor(
     private val baseUrl: String,
     private val tokenProvider: suspend (Boolean) -> String,
+    private val pendingStopStore: PendingLiveShareStopStore = InMemoryPendingLiveShareStopStore(),
 ) {
+    constructor(context: Context) : this(
+        baseUrl = AppConfig.LIVE_SHARE_BASE_URL,
+        tokenProvider = { forceRefresh ->
+            FirebaseAuth.getInstance().currentUser
+                ?.getIdToken(forceRefresh)
+                ?.await()
+                ?.token
+                ?: throw Exception("You must be signed in to start live sharing.")
+        },
+        pendingStopStore = SharedPreferencesPendingLiveShareStopStore(context),
+    )
+
     constructor() : this(
         baseUrl = AppConfig.LIVE_SHARE_BASE_URL,
         tokenProvider = { forceRefresh ->
@@ -111,6 +280,7 @@ class LiveShareManager internal constructor(
                 ?.token
                 ?: throw Exception("You must be signed in to start live sharing.")
         },
+        pendingStopStore = InMemoryPendingLiveShareStopStore(),
     )
 
     private val _state = MutableStateFlow(LiveShareState())
@@ -129,8 +299,40 @@ class LiveShareManager internal constructor(
         presence?.takeIf { sessionId != null && it.first == sessionId }?.second ?: PresenceTrack()
     val state: StateFlow<LiveShareState> = _state.asStateFlow()
     private val stopMutex = Mutex()
+    private val pendingRetryMutex = Mutex()
     private val activeSessionGeneration = AtomicLong(0L)
+    private val locationSequence = AtomicLong(0L)
+    private val locationSyncLock = Any()
+    @Volatile private var latestAttempt: LatestLocationAttempt? = null
+    @Volatile private var latestSucceededLocation: Pair<Long, Long>? = null
+    private val inFlightStops = ConcurrentHashMap<String, CompletableDeferred<Result<Unit>>>()
+    @Volatile private var lastStoppedSessionId: String? = null
+    private val stopAckListeners = CopyOnWriteArrayList<(String) -> Unit>()
+
     internal var stopConflictBackoff: suspend (Int) -> Unit = { attempt -> delay(100L * (1 shl attempt)) }
+    internal var locationConflictBackoff: suspend (Int) -> Unit = { attempt -> delay(100L * (1 shl attempt)) }
+    internal var onSessionStartedTelemetry: (String, Int) -> Unit = { sid, count ->
+        AnalyticsManager.trackLiveShareStarted(sid, count)
+    }
+    internal var onTripAssuranceEnabledTelemetry: (Int) -> Unit = { count ->
+        AnalyticsManager.trackTripAssuranceEnabled(count)
+    }
+    internal var onSessionEndedTelemetry: (String, Long) -> Unit = { sid, durationSecs ->
+        AnalyticsManager.trackLiveShareEnded(sid, durationSecs)
+    }
+    internal var onTripAssuranceEndSentTelemetry: (String, Int) -> Unit = { kind, count ->
+        AnalyticsManager.trackTripAssuranceEndSent(stopKind = kind, watcherCount = count)
+    }
+
+    internal fun addStopAckListener(listener: (String) -> Unit) {
+        stopAckListeners.add(listener)
+    }
+
+    internal fun hasPendingStop(sessionId: String?): Boolean =
+        !sessionId.isNullOrBlank() && pendingStopStore.contains(sessionId)
+
+    internal fun pendingStopSessionIds(): List<String> =
+        pendingStopStore.loadAll().map { it.sessionId }
 
     private suspend fun firebaseIdToken(forceRefresh: Boolean = false): String {
         return tokenProvider(forceRefresh)
@@ -207,9 +409,9 @@ class LiveShareManager internal constructor(
                 )
                 _state.value = newState
 
-                `in`.shvms.trackme.analytics.AnalyticsManager.trackLiveShareStarted(parsed.sessionId, 0)
+                onSessionStartedTelemetry(parsed.sessionId, 0)
                 if (notifyWatchersOnEnd && parsed.notifiedWatchersCount > 0) {
-                    `in`.shvms.trackme.analytics.AnalyticsManager.trackTripAssuranceEnabled(parsed.notifiedWatchersCount)
+                    onTripAssuranceEnabledTelemetry(parsed.notifiedWatchersCount)
                 }
 
                 Result.success(newState)
@@ -264,14 +466,18 @@ class LiveShareManager internal constructor(
         }
 
         if (currentState.expiresAt != null && Instant.now().isAfter(currentState.expiresAt)) {
+            val requestGeneration = activeSessionGeneration.get()
             stopSession(
                 reason = "Max ride duration reached, stopping.",
                 stopKind = LiveShareStopKind.EXPIRED,
+                expectedSessionId = activeSessionId,
+                expectedGeneration = requestGeneration,
             )
             return@withContext Result.failure(Exception("Session expired"))
         }
 
         val requestGeneration = activeSessionGeneration.get()
+        val mySeq = locationSequence.incrementAndGet()
         val effectivePowerSave = isEffectivePowerSave(powerSaveMode, batteryLevel)
 
         try {
@@ -286,6 +492,16 @@ class LiveShareManager internal constructor(
                 pauseReason = pauseReason,
                 sampledAtMs = sampledAtMs,
             ).toString()
+            synchronized(locationSyncLock) {
+                val prev = latestAttempt
+                if (prev == null || prev.generation != requestGeneration || mySeq >= prev.seq) {
+                    latestAttempt = LatestLocationAttempt(
+                        generation = requestGeneration,
+                        seq = mySeq,
+                        bodyJson = requestBody,
+                    )
+                }
+            }
 
             val endpoint = String.format(AppConfig.LIVE_SHARE_LOCATION_ENDPOINT_TEMPLATE, activeSessionId)
             val fullUrl = baseUrl + endpoint
@@ -295,85 +511,99 @@ class LiveShareManager internal constructor(
                 token = firebaseIdToken(forceRefresh = true)
                 response = executePost(fullUrl, token, requestBody)
             }
+
+            var conflictAttempt = 0
+            while (response.statusCode == HTTP_CONFLICT &&
+                parseErrorCode(response.body) == "LIVE_SESSION_CHANGED" &&
+                conflictAttempt < MAX_LOCATION_CONFLICT_RETRIES
+            ) {
+                if (!isGenerationStillActive(activeSessionId, requestGeneration)) {
+                    return@withContext Result.failure(
+                        LiveShareHttpException(HTTP_CONFLICT, errorCode = "LIVE_SESSION_CHANGED"),
+                    )
+                }
+                val newerFixSucceeded = synchronized(locationSyncLock) {
+                    latestSucceededLocation?.let { (gen, seq) ->
+                        gen == requestGeneration && seq > mySeq
+                    } == true
+                }
+                if (newerFixSucceeded) {
+                    return@withContext Result.success(Unit)
+                }
+                locationConflictBackoff(conflictAttempt)
+                conflictAttempt++
+                if (!isGenerationStillActive(activeSessionId, requestGeneration)) {
+                    return@withContext Result.failure(
+                        LiveShareHttpException(HTTP_CONFLICT, errorCode = "LIVE_SESSION_CHANGED"),
+                    )
+                }
+                val retryBody = synchronized(locationSyncLock) {
+                    latestAttempt
+                        ?.takeIf { it.generation == requestGeneration }
+                        ?.bodyJson
+                        ?: requestBody
+                }
+                response = executePost(fullUrl, token, retryBody)
+                if (response.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                    token = firebaseIdToken(forceRefresh = true)
+                    response = executePost(fullUrl, token, retryBody)
+                }
+            }
+
             val statusCode = response.statusCode
             val body = response.body
 
             when (statusCode) {
                 HttpURLConnection.HTTP_OK -> {
-                    val viewers = parseActiveViewers(body, fallback = currentState.activeViewers)
-                    val hostHint = parseLiveRideHostHint(body)
-                    val latest = _state.value
-                    if (latest.status == LiveShareStatus.ACTIVE &&
-                        latest.sessionId == activeSessionId &&
-                        activeSessionGeneration.get() == requestGeneration
-                    ) {
-                        presence = activeSessionId to presenceTrack(activeSessionId)
-                            .after(LivePresence.parse(body, elapsedClock()))
-                        val nowMs = System.currentTimeMillis()
-                        val nextSyncRiders = hostHint?.syncRiders ?: latest.liveRideSyncRiders
-                        val nextRiders = hostHint?.riders ?: latest.liveRideRiders
-                        val nextZeroSince = if (viewers > 0 || nextSyncRiders == true) {
-                            null
-                        } else {
-                            latest.zeroViewersSinceEpochMs ?: latest.startedAt?.toEpochMilli() ?: nowMs
-                        }
-                        val hibernation = evaluateZeroViewerHibernation(
-                            activeViewers = resolveEffectiveViewerCount(viewers, nextSyncRiders == true || (nextRiders ?: 1) > 1),
-                            zeroViewersSinceEpochMs = nextZeroSince,
-                            nowEpochMs = nowMs,
-                        )
-                        if (latest.activeViewers != viewers ||
-                            latest.zeroViewersSinceEpochMs != hibernation.zeroViewersSinceEpochMs ||
-                            latest.isZeroViewerHibernating != hibernation.isHibernating ||
-                            latest.liveRideRiders != nextRiders ||
-                            latest.liveRideSyncRiders != nextSyncRiders
-                        ) {
-                            _state.value = latest.copy(
-                                activeViewers = viewers,
-                                zeroViewersSinceEpochMs = hibernation.zeroViewersSinceEpochMs,
-                                isZeroViewerHibernating = hibernation.isHibernating,
-                                liveRideRiders = nextRiders,
-                                liveRideSyncRiders = nextSyncRiders,
-                            )
+                    synchronized(locationSyncLock) {
+                        val currentLatest = latestSucceededLocation
+                        if (currentLatest == null || currentLatest.first != requestGeneration || mySeq > currentLatest.second) {
+                            latestSucceededLocation = requestGeneration to mySeq
                         }
                     }
+                    applySuccessfulLocationBody(activeSessionId, requestGeneration, currentState, body)
                     Result.success(Unit)
                 }
                 HttpURLConnection.HTTP_GONE -> {
                     val code = parseErrorCode(body) ?: "LIVE_GROUP_GONE"
-                    if (_state.value.sessionId == activeSessionId && activeSessionGeneration.get() == requestGeneration) {
+                    if (isGenerationStillActive(activeSessionId, requestGeneration)) {
                         stopSession(
                             reason = "Paired group relay unavailable, stopping live sharing.",
                             stopKind = LiveShareStopKind.RIDER_CONFIRMED,
                             notifyWatchersOnEndOverride = false,
-                        )
-                        _state.value = LiveShareState(
-                            status = LiveShareStatus.IDLE,
-                            pairedRelayGone = true,
+                            expectedSessionId = activeSessionId,
+                            expectedGeneration = requestGeneration,
+                            markPairedRelayGone = true,
                         )
                     }
                     Result.failure(LiveShareHttpException(statusCode, errorCode = code))
                 }
                 HTTP_CONFLICT -> {
                     val code = parseErrorCode(body)
-                    if (code == "LIVE_SESSION_CHANGED" &&
-                        _state.value.sessionId == activeSessionId &&
-                        activeSessionGeneration.get() == requestGeneration
-                    ) {
-                        activeSessionGeneration.incrementAndGet()
-                        _state.value = LiveShareState(
-                            status = LiveShareStatus.IDLE,
-                            pairedRelayGone = true,
+                    if (code == "LIVE_SESSION_CHANGED" && isGenerationStillActive(activeSessionId, requestGeneration)) {
+                        reconcileSessionAfterLocationConflict(
+                            sessionId = activeSessionId,
+                            requestGeneration = requestGeneration,
+                            fallbackState = currentState,
+                            fullUrl = fullUrl,
+                            initialToken = token,
                         )
+                    } else {
+                        Result.failure(LiveShareHttpException(statusCode, errorCode = code))
                     }
-                    Result.failure(LiveShareHttpException(statusCode, errorCode = code))
                 }
                 HttpURLConnection.HTTP_NOT_FOUND -> {
-                    _state.value = _state.value.copy(status = LiveShareStatus.EXPIRED)
+                    if (isGenerationStillActive(activeSessionId, requestGeneration)) {
+                        activeSessionGeneration.incrementAndGet()
+                        clearPresenceIfSession(activeSessionId)
+                        _state.value = _state.value.copy(status = LiveShareStatus.EXPIRED)
+                    }
                     Result.failure(Exception("Session not found or expired (404)"))
                 }
                 HttpURLConnection.HTTP_UNAUTHORIZED -> {
-                    _state.value = _state.value.copy(status = LiveShareStatus.ERROR)
+                    if (isGenerationStillActive(activeSessionId, requestGeneration)) {
+                        _state.value = _state.value.copy(status = LiveShareStatus.ERROR)
+                    }
                     Result.failure(LiveShareHttpException(statusCode))
                 }
                 else -> Result.failure(Exception("Failed to push location: $statusCode"))
@@ -381,6 +611,127 @@ class LiveShareManager internal constructor(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun isGenerationStillActive(sessionId: String, requestGeneration: Long): Boolean {
+        val current = _state.value
+        return current.status == LiveShareStatus.ACTIVE &&
+            current.sessionId == sessionId &&
+            activeSessionGeneration.get() == requestGeneration
+    }
+
+    private fun clearPresenceIfSession(sessionId: String) {
+        if (presence?.first == sessionId) {
+            presence = null
+        }
+    }
+
+    private fun applySuccessfulLocationBody(
+        activeSessionId: String,
+        requestGeneration: Long,
+        fallbackState: LiveShareState,
+        body: String,
+    ) {
+        val viewers = parseActiveViewers(body, fallback = fallbackState.activeViewers)
+        val hostHint = parseLiveRideHostHint(body)
+        val latest = _state.value
+        if (latest.status == LiveShareStatus.ACTIVE &&
+            latest.sessionId == activeSessionId &&
+            activeSessionGeneration.get() == requestGeneration
+        ) {
+            presence = activeSessionId to presenceTrack(activeSessionId)
+                .after(LivePresence.parse(body, elapsedClock()))
+            val nowMs = System.currentTimeMillis()
+            val nextSyncRiders = hostHint?.syncRiders ?: latest.liveRideSyncRiders
+            val nextRiders = hostHint?.riders ?: latest.liveRideRiders
+            val nextZeroSince = if (viewers > 0 || nextSyncRiders == true) {
+                null
+            } else {
+                latest.zeroViewersSinceEpochMs ?: latest.startedAt?.toEpochMilli() ?: nowMs
+            }
+            val hibernation = evaluateZeroViewerHibernation(
+                activeViewers = resolveEffectiveViewerCount(viewers, nextSyncRiders == true || (nextRiders ?: 1) > 1),
+                zeroViewersSinceEpochMs = nextZeroSince,
+                nowEpochMs = nowMs,
+            )
+            if (latest.activeViewers != viewers ||
+                latest.zeroViewersSinceEpochMs != hibernation.zeroViewersSinceEpochMs ||
+                latest.isZeroViewerHibernating != hibernation.isHibernating ||
+                latest.liveRideRiders != nextRiders ||
+                latest.liveRideSyncRiders != nextSyncRiders
+            ) {
+                _state.value = latest.copy(
+                    activeViewers = viewers,
+                    zeroViewersSinceEpochMs = hibernation.zeroViewersSinceEpochMs,
+                    isZeroViewerHibernating = hibernation.isHibernating,
+                    liveRideRiders = nextRiders,
+                    liveRideSyncRiders = nextSyncRiders,
+                )
+            }
+        }
+    }
+
+    private suspend fun reconcileSessionAfterLocationConflict(
+        sessionId: String,
+        requestGeneration: Long,
+        fallbackState: LiveShareState,
+        fullUrl: String,
+        initialToken: String,
+    ): Result<Unit> {
+        val getResp = runCatching {
+            var resp = executeGet(fullUrl, initialToken)
+            if (resp.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                val refreshed = firebaseIdToken(forceRefresh = true)
+                resp = executeGet(fullUrl, refreshed)
+            }
+            resp
+        }.getOrNull()
+
+        if (!isGenerationStillActive(sessionId, requestGeneration)) {
+            return Result.failure(LiveShareHttpException(HTTP_CONFLICT, errorCode = "LIVE_SESSION_CHANGED"))
+        }
+
+        when (getResp?.statusCode) {
+            HttpURLConnection.HTTP_OK -> {
+                val json = runCatching { JSONObject(getResp.body) }.getOrNull()
+                val serverStatus = json?.optString("status")?.trim()?.lowercase()
+                when (serverStatus) {
+                    "stopped", "ended" -> {
+                        activeSessionGeneration.incrementAndGet()
+                        clearPresenceIfSession(sessionId)
+                        val isPaired = _state.value.pairedGroupId != null || fallbackState.pairedGroupId != null
+                        _state.value = LiveShareState(
+                            status = LiveShareStatus.IDLE,
+                            pairedRelayGone = isPaired,
+                        )
+                    }
+                    "active" -> {
+                        val lr = json.optJSONObject("liveRide")
+                        val watchers = if (lr != null && lr.has("watchers") && !lr.isNull("watchers")) {
+                            lr.optInt("watchers", -1).takeIf { it >= 0 }
+                        } else null
+                        val riders = if (lr != null && lr.has("riders") && !lr.isNull("riders")) {
+                            lr.optInt("riders", -1).takeIf { it >= 1 }
+                        } else null
+                        val latest = _state.value
+                        if (isGenerationStillActive(sessionId, requestGeneration) &&
+                            (watchers != null || riders != null)
+                        ) {
+                            _state.value = latest.copy(
+                                activeViewers = watchers ?: latest.activeViewers,
+                                liveRideRiders = riders ?: latest.liveRideRiders,
+                            )
+                        }
+                    }
+                }
+            }
+            HttpURLConnection.HTTP_NOT_FOUND -> {
+                activeSessionGeneration.incrementAndGet()
+                clearPresenceIfSession(sessionId)
+                _state.value = _state.value.copy(status = LiveShareStatus.EXPIRED)
+            }
+        }
+        return Result.failure(LiveShareHttpException(HTTP_CONFLICT, errorCode = "LIVE_SESSION_CHANGED"))
     }
 
     internal fun syncZeroViewerHibernation(
@@ -417,81 +768,181 @@ class LiveShareManager internal constructor(
         stopKind: LiveShareStopKind = LiveShareStopKind.RIDER_CONFIRMED,
         notifyWatchersOnEndOverride: Boolean? = null,
         distanceKm: Double? = null,
+        expectedSessionId: String? = null,
+        expectedGeneration: Long? = null,
+        markPairedRelayGone: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        stopMutex.withLock {
+        var inFlightForPrevious: CompletableDeferred<Result<Unit>>? = null
+        val pending = stopMutex.withLock {
             val currentState = _state.value
-            if (currentState.status != LiveShareStatus.ACTIVE || currentState.sessionId == null) {
-                _state.value = LiveShareState(status = LiveShareStatus.IDLE)
-                return@withLock Result.success(Unit)
+            if (expectedSessionId != null && currentState.sessionId != expectedSessionId) {
+                return@withContext Result.failure(IllegalStateException("Stale session"))
+            }
+            if (expectedGeneration != null && activeSessionGeneration.get() != expectedGeneration) {
+                return@withContext Result.failure(IllegalStateException("Stale session generation"))
+            }
+            val activeSessionId = currentState.sessionId
+            if (activeSessionId == null ||
+                (currentState.status != LiveShareStatus.ACTIVE && currentState.status != LiveShareStatus.ERROR)
+            ) {
+                inFlightForPrevious = lastStoppedSessionId?.let { inFlightStops[it] }
+                _state.value = LiveShareState(
+                    status = LiveShareStatus.IDLE,
+                    pairedRelayGone = markPairedRelayGone || currentState.pairedRelayGone,
+                )
+                return@withLock null
             }
 
             val effectiveNotifyOnEnd = (notifyWatchersOnEndOverride ?: currentState.notifyWatchersOnEnd) &&
                 stopKind == LiveShareStopKind.RIDER_CONFIRMED
+            val durationSecs = currentState.startedAt?.let {
+                java.time.Duration.between(it, Instant.now()).seconds.coerceAtLeast(0L)
+            } ?: 0L
+            val expiresAtMillis = currentState.expiresAt?.toEpochMilli()
+                ?: (System.currentTimeMillis() + 86_400_000L)
 
+            val created = PendingLiveShareStop(
+                sessionId = activeSessionId,
+                reason = reason,
+                stopKind = stopKind,
+                notifyWatchersOnEnd = effectiveNotifyOnEnd,
+                distanceKm = distanceKm,
+                durationSecs = durationSecs,
+                notifiedWatchersCount = currentState.notifiedWatchersCount,
+                expiresAtMillis = expiresAtMillis,
+            )
+            // Stop local uploads and persist the stop handle immediately so network failure,
+            // late responses, or a subsequent new ride never drop the original session's stop path.
             activeSessionGeneration.incrementAndGet()
-            try {
-                val token = firebaseIdToken(forceRefresh = false)
-                val endpoint = String.format(AppConfig.LIVE_SHARE_STOP_ENDPOINT_TEMPLATE, currentState.sessionId)
-                val requestBody = buildStopRequestBody(
-                    reason = reason,
-                    stopKind = stopKind,
-                    notifyWatchersOnEnd = effectiveNotifyOnEnd,
-                    distanceKm = distanceKm,
-                ).toString()
-                var response = executePost(baseUrl + endpoint, token, requestBody)
-                var conflictAttempt = 0
-                while (response.statusCode == HTTP_CONFLICT &&
-                    parseErrorCode(response.body) == "LIVE_SESSION_CHANGED" &&
-                    conflictAttempt < MAX_STOP_CONFLICT_RETRIES
-                ) {
-                    stopConflictBackoff(conflictAttempt)
-                    conflictAttempt++
-                    response = executePost(baseUrl + endpoint, token, requestBody)
+            clearPresenceIfSession(activeSessionId)
+            pendingStopStore.upsert(created)
+            lastStoppedSessionId = activeSessionId
+            _state.value = LiveShareState(
+                status = LiveShareStatus.IDLE,
+                pairedRelayGone = markPairedRelayGone,
+            )
+            created
+        }
+
+        if (pending == null) {
+            return@withContext inFlightForPrevious?.await() ?: Result.success(Unit)
+        }
+        executeStopWithDeduplication(pending)
+    }
+
+    suspend fun retryPendingStops(): Result<Unit> = withContext(Dispatchers.IO) {
+        pendingRetryMutex.withLock {
+            val pendingList = pendingStopStore.loadAll()
+            if (pendingList.isEmpty()) return@withContext Result.success(Unit)
+            var firstFailure: Throwable? = null
+            for (pending in pendingList) {
+                val activeNow = _state.value
+                if (activeNow.status == LiveShareStatus.ACTIVE && activeNow.sessionId == pending.sessionId) {
+                    continue
                 }
-                val statusCode = response.statusCode
-
-                val durationSecs = currentState.startedAt?.let {
-                    java.time.Duration.between(it, Instant.now()).seconds
-                } ?: 0L
-
-                `in`.shvms.trackme.analytics.AnalyticsManager.trackLiveShareEnded(currentState.sessionId, durationSecs)
-                if (effectiveNotifyOnEnd && currentState.notifiedWatchersCount > 0) {
-                    `in`.shvms.trackme.analytics.AnalyticsManager.trackTripAssuranceEndSent(
-                        stopKind = stopKind.wireValue,
-                        watcherCount = currentState.notifiedWatchersCount,
-                    )
+                val res = executeStopWithDeduplication(pending)
+                if (res.isFailure && firstFailure == null) {
+                    firstFailure = res.exceptionOrNull()
                 }
-
-                // Regardless of backend response, we stop it locally
-                _state.value = LiveShareState(status = LiveShareStatus.IDLE)
-
-                when (statusCode) {
-                    HttpURLConnection.HTTP_OK -> Result.success(Unit)
-                    HttpURLConnection.HTTP_UNAUTHORIZED -> Result.failure(LiveShareHttpException(statusCode))
-                    HTTP_CONFLICT -> Result.failure(
-                        LiveShareHttpException(statusCode, errorCode = parseErrorCode(response.body)),
-                    )
-                    else -> Result.failure(Exception("Failed to stop session on server: $statusCode"))
-                }
-            } catch (e: Exception) {
-                _state.value = LiveShareState(status = LiveShareStatus.IDLE)
-                Result.failure(Exception(formatGracefulError(e)))
             }
+            firstFailure?.let { Result.failure(it) } ?: Result.success(Unit)
         }
     }
 
-    private fun executePost(url: String, token: String, jsonBody: String): PostResponse {
+    private suspend fun executeStopWithDeduplication(pending: PendingLiveShareStop): Result<Unit> {
+        val existing = inFlightStops[pending.sessionId]
+        if (existing != null) {
+            return existing.await()
+        }
+        val deferred = CompletableDeferred<Result<Unit>>()
+        val prior = inFlightStops.putIfAbsent(pending.sessionId, deferred)
+        if (prior != null) {
+            return prior.await()
+        }
+        val result = try {
+            executePendingStop(pending)
+        } catch (t: Throwable) {
+            Result.failure(Exception(formatGracefulError(t as? Exception ?: Exception(t))))
+        } finally {
+            inFlightStops.remove(pending.sessionId, deferred)
+        }
+        deferred.complete(result)
+        return result
+    }
+
+    private suspend fun executePendingStop(pending: PendingLiveShareStop): Result<Unit> {
+        try {
+            val token = firebaseIdToken(forceRefresh = false)
+            val endpoint = String.format(AppConfig.LIVE_SHARE_STOP_ENDPOINT_TEMPLATE, pending.sessionId)
+            val requestBody = buildStopRequestBody(
+                reason = pending.reason,
+                stopKind = pending.stopKind,
+                notifyWatchersOnEnd = pending.notifyWatchersOnEnd,
+                distanceKm = pending.distanceKm,
+            ).toString()
+            var response = executePost(baseUrl + endpoint, token, requestBody)
+            var conflictAttempt = 0
+            while (response.statusCode == HTTP_CONFLICT &&
+                parseErrorCode(response.body) == "LIVE_SESSION_CHANGED" &&
+                conflictAttempt < MAX_STOP_CONFLICT_RETRIES
+            ) {
+                stopConflictBackoff(conflictAttempt)
+                conflictAttempt++
+                response = executePost(baseUrl + endpoint, token, requestBody)
+            }
+            val statusCode = response.statusCode
+            return when (statusCode) {
+                HttpURLConnection.HTTP_OK -> {
+                    pendingStopStore.remove(pending.sessionId)
+                    onSessionEndedTelemetry(pending.sessionId, pending.durationSecs)
+                    if (pending.notifyWatchersOnEnd && pending.notifiedWatchersCount > 0) {
+                        onTripAssuranceEndSentTelemetry(
+                            pending.stopKind.wireValue,
+                            pending.notifiedWatchersCount,
+                        )
+                    }
+                    stopAckListeners.forEach { it(pending.sessionId) }
+                    Result.success(Unit)
+                }
+                HttpURLConnection.HTTP_NOT_FOUND -> {
+                    pendingStopStore.remove(pending.sessionId)
+                    Result.failure(LiveShareHttpException(statusCode))
+                }
+                HttpURLConnection.HTTP_UNAUTHORIZED -> Result.failure(LiveShareHttpException(statusCode))
+                HTTP_CONFLICT -> Result.failure(
+                    LiveShareHttpException(statusCode, errorCode = parseErrorCode(response.body)),
+                )
+                else -> Result.failure(Exception("Failed to stop session on server: $statusCode"))
+            }
+        } catch (e: Exception) {
+            return Result.failure(Exception(formatGracefulError(e)))
+        }
+    }
+
+    private fun executeGet(url: String, token: String): PostResponse =
+        executeRequest(method = "GET", url = url, token = token, jsonBody = null)
+
+    private fun executePost(url: String, token: String, jsonBody: String): PostResponse =
+        executeRequest(method = "POST", url = url, token = token, jsonBody = jsonBody)
+
+    private fun executeRequest(
+        method: String,
+        url: String,
+        token: String,
+        jsonBody: String?,
+    ): PostResponse {
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
             conn.connectTimeout = 15_000
             conn.readTimeout = 15_000
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
+            conn.requestMethod = method
             conn.setBearerToken(token)
-            conn.doOutput = true
-
-            OutputStreamWriter(conn.outputStream).use { writer ->
-                writer.write(jsonBody)
+            if (jsonBody != null) {
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.doOutput = true
+                OutputStreamWriter(conn.outputStream).use { writer ->
+                    writer.write(jsonBody)
+                }
             }
 
             val code = conn.responseCode
@@ -509,6 +960,7 @@ class LiveShareManager internal constructor(
         const val HTTP_TOO_MANY_REQUESTS = 429
         const val HTTP_CONFLICT = 409
         const val MAX_STOP_CONFLICT_RETRIES = 3
+        const val MAX_LOCATION_CONFLICT_RETRIES = 2
 
         internal fun buildStartRequestBody(
             durationMinutes: Int,

@@ -97,7 +97,44 @@ fun LiveRideJoinSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
-        Column(
+        LiveRideJoinSheetContent(
+            invite = invite,
+            activity = activity,
+            snapshot = snapshot,
+            countsLabel = countsLabel,
+            watchersCount = watchersCount,
+            isFetchingPreview = isFetchingPreview,
+            sessionEndedOrMissing = sessionEndedOrMissing,
+            isAuthenticated = isAuthenticated,
+            isJoining = isJoining,
+            errorMessage = errorMessage,
+            onDismiss = onDismiss,
+            onWatch = onWatch,
+            onJoin = onJoin,
+            onSignIn = onSignIn,
+        )
+    }
+}
+
+@Composable
+internal fun LiveRideJoinSheetContent(
+    invite: LiveRideDeepLink,
+    activity: LiveRideActivity,
+    snapshot: LiveSessionSnapshot?,
+    countsLabel: String?,
+    watchersCount: Int?,
+    isFetchingPreview: Boolean,
+    sessionEndedOrMissing: Boolean,
+    isAuthenticated: Boolean,
+    isJoining: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onWatch: (sessionId: String) -> Unit,
+    onJoin: (activity: LiveRideActivity, watchersCount: Int?) -> Unit,
+    onSignIn: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
@@ -254,7 +291,6 @@ fun LiveRideJoinSheet(
                 }
             }
         }
-    }
 }
 
 private fun activityIcon(activity: LiveRideActivity): ImageVector = when (activity) {

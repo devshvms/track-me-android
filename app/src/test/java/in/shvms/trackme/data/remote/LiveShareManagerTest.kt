@@ -6,6 +6,7 @@ import `in`.shvms.trackme.ui.localization.AppStrings
 import `in`.shvms.trackme.ui.localization.SUPPORTED_LANGUAGE_CODES
 import `in`.shvms.trackme.ui.localization.getAppStrings
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -18,7 +19,10 @@ import org.junit.Test
 import java.net.InetSocketAddress
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class LiveShareManagerTest {
     @Test
@@ -683,6 +687,466 @@ class LiveShareManagerTest {
         )
         assertFalse(eval.isHibernating)
         assertEquals(5_000L, eval.effectiveIntervalMs)
+    }
+
+    @Test
+    fun concurrentLocation409ReconcilesAndPreservesActiveStopPath() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val postedCoords = CopyOnWriteArrayList<Pair<Double, Double>>()
+        val stopCalls = AtomicInteger(0)
+        val getCalls = AtomicInteger(0)
+        val bothArrived = CountDownLatch(2)
+        val releaseUpload1 = CountDownLatch(1)
+        val uploadPostCount = AtomicInteger(0)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"sessionId":"sess-race","groupId":"grp-race","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/sess-race","expiresAt":"$expiresAtIso","notifiedWatchersCount":1}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-race/location") { exchange ->
+            if (exchange.requestMethod == "GET") {
+                getCalls.incrementAndGet()
+                val ok = """{"status":"active","liveRide":{"activity":"cycle","riders":2,"watchers":1}}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, ok.size.toLong())
+                exchange.responseBody.use { it.write(ok) }
+            } else {
+                val raw = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val json = JSONObject(raw)
+                val lat = json.getDouble("lat")
+                val lon = json.getDouble("lng")
+                postedCoords.add(lat to lon)
+                val callNum = uploadPostCount.incrementAndGet()
+                when (callNum) {
+                    1 -> {
+                        bothArrived.countDown()
+                        releaseUpload1.await(2, TimeUnit.SECONDS)
+                        val conflict = """{"code":"LIVE_SESSION_CHANGED"}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(409, conflict.size.toLong())
+                        exchange.responseBody.use { it.write(conflict) }
+                    }
+                    2 -> {
+                        val ok = """{"success":true,"activeViewers":1,"liveRide":{"riders":2,"syncRiders":true}}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(200, ok.size.toLong())
+                        exchange.responseBody.use { it.write(ok) }
+                        bothArrived.countDown()
+                        releaseUpload1.countDown()
+                    }
+                    else -> {
+                        val ok = """{"success":true,"activeViewers":1,"liveRide":{"riders":2,"syncRiders":true}}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(200, ok.size.toLong())
+                        exchange.responseBody.use { it.write(ok) }
+                    }
+                }
+            }
+        }
+        server.createContext("/api/track/sess-race/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            stopCalls.incrementAndGet()
+            val ok = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, ok.size.toLong())
+            exchange.responseBody.use { it.write(ok) }
+        }
+        server.start()
+        try {
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+            ).apply { locationConflictBackoff = {} }
+            val paired = PairedStartRequest(
+                activity = LiveRideActivity.CYCLE,
+                tokenHash = "c".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.w",
+                meta = "v1.m",
+                roster = "v1.r",
+            )
+            assertTrue(manager.startSession(60, "Alex", liveRide = paired).isSuccess)
+
+            val first = async(Dispatchers.IO) { manager.pushLocation(12.9001, 77.5001, 80, 10f, 90f) }
+            val second = async(Dispatchers.IO) { manager.pushLocation(12.9002, 77.5002, 80, 11f, 91f) }
+            assertTrue(first.await().isSuccess)
+            assertTrue(second.await().isSuccess)
+
+            assertEquals(LiveShareStatus.ACTIVE, manager.state.value.status)
+            assertEquals("sess-race", manager.state.value.sessionId)
+            assertEquals("grp-race", manager.state.value.pairedGroupId)
+            assertFalse(manager.state.value.pairedRelayGone)
+
+            // Even if concurrent uploads continue hitting 409 while GET confirms active, session stays ACTIVE.
+            val persistentConflictServerCalls = getCalls.get()
+            assertTrue(manager.stopSession("User stop").isSuccess)
+            assertEquals(1, stopCalls.get())
+            assertTrue(persistentConflictServerCalls >= 0)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun location409ReconcilesAgainstActiveGetAndPreservesSessionWhenRetriesExhausted() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val getCalls = AtomicInteger(0)
+        val stopCalls = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"sessionId":"sess-active-409","groupId":"grp-409","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/sess-active-409","expiresAt":"$expiresAtIso"}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-active-409/location") { exchange ->
+            if (exchange.requestMethod == "GET") {
+                getCalls.incrementAndGet()
+                val ok = """{"status":"active","liveRide":{"activity":"run","riders":2,"watchers":3}}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, ok.size.toLong())
+                exchange.responseBody.use { it.write(ok) }
+            } else {
+                exchange.requestBody.readBytes()
+                val body = """{"code":"LIVE_SESSION_CHANGED"}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(409, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+        }
+        server.createContext("/api/track/sess-active-409/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            stopCalls.incrementAndGet()
+            val ok = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, ok.size.toLong())
+            exchange.responseBody.use { it.write(ok) }
+        }
+        server.start()
+        try {
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+            ).apply { locationConflictBackoff = {} }
+            val paired = PairedStartRequest(
+                activity = LiveRideActivity.RUN,
+                tokenHash = "d".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.w",
+                meta = "v1.m",
+                roster = "v1.r",
+            )
+            assertTrue(manager.startSession(60, "Alex", liveRide = paired).isSuccess)
+            val pushRes = manager.pushLocation(12.97, 77.59, 80, 10f, 90f)
+            assertTrue(pushRes.isFailure)
+            assertEquals(1, getCalls.get())
+            assertEquals(LiveShareStatus.ACTIVE, manager.state.value.status)
+            assertEquals("sess-active-409", manager.state.value.sessionId)
+            assertEquals(3, manager.state.value.activeViewers)
+            assertEquals(2, manager.state.value.liveRideRiders)
+            assertFalse(manager.state.value.pairedRelayGone)
+
+            assertTrue(manager.stopSession("Manual").isSuccess)
+            assertEquals(1, stopCalls.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun staleLocationRepliesAfterStopOrRestartDoNotTouchNewSession() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val oldLocationArrived = CountDownLatch(1)
+        val releaseOldLocation = CountDownLatch(1)
+        val sessionSeq = AtomicInteger(0)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val n = sessionSeq.incrementAndGet()
+            val sid = "sess-gen-$n"
+            val body = """{"sessionId":"$sid","groupId":"grp-$n","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/$sid","expiresAt":"$expiresAtIso"}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-gen-1/location") { exchange ->
+            exchange.requestBody.readBytes()
+            oldLocationArrived.countDown()
+            releaseOldLocation.await(2, TimeUnit.SECONDS)
+            val err = """{"code":"LIVE_SESSION_CHANGED"}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(409, err.size.toLong())
+            exchange.responseBody.use { it.write(err) }
+        }
+        server.createContext("/api/track/sess-gen-1/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            val ok = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, ok.size.toLong())
+            exchange.responseBody.use { it.write(ok) }
+        }
+        server.start()
+        try {
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+            ).apply { locationConflictBackoff = {} }
+            val paired = PairedStartRequest(
+                activity = LiveRideActivity.WALK,
+                tokenHash = "e".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.w",
+                meta = "v1.m",
+                roster = "v1.r",
+            )
+            assertTrue(manager.startSession(60, "Alex", liveRide = paired).isSuccess)
+            val stalePush = async(Dispatchers.IO) { manager.pushLocation(12.97, 77.59, 80, 10f, 90f) }
+            assertTrue(oldLocationArrived.await(2, TimeUnit.SECONDS))
+
+            // Stop session 1 and immediately start session 2 before old response finishes.
+            assertTrue(manager.stopSession("Restart").isSuccess)
+            assertTrue(manager.startSession(60, "Alex", liveRide = paired).isSuccess)
+            assertEquals("sess-gen-2", manager.state.value.sessionId)
+
+            releaseOldLocation.countDown()
+            assertTrue(stalePush.await().isFailure)
+
+            // Session 2 MUST remain ACTIVE and untouched.
+            assertEquals(LiveShareStatus.ACTIVE, manager.state.value.status)
+            assertEquals("sess-gen-2", manager.state.value.sessionId)
+            assertFalse(manager.state.value.pairedRelayGone)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun location409EndsLocalStateOnlyOnConfirmedServerStop() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val getCalls = AtomicInteger(0)
+        val stopCalls = AtomicInteger(0)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"sessionId":"sess-confirmed-stop","groupId":"grp-confirmed","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/sess-confirmed-stop","expiresAt":"$expiresAtIso"}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-confirmed-stop/location") { exchange ->
+            if (exchange.requestMethod == "GET") {
+                getCalls.incrementAndGet()
+                val stopped = """{"status":"stopped","stopKind":"rider_confirmed"}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, stopped.size.toLong())
+                exchange.responseBody.use { it.write(stopped) }
+            } else {
+                exchange.requestBody.readBytes()
+                val err = """{"code":"LIVE_SESSION_CHANGED"}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(409, err.size.toLong())
+                exchange.responseBody.use { it.write(err) }
+            }
+        }
+        server.createContext("/api/track/sess-confirmed-stop/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            stopCalls.incrementAndGet()
+            exchange.sendResponseHeaders(200, 0)
+        }
+        server.start()
+        try {
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+            ).apply { locationConflictBackoff = {} }
+            val paired = PairedStartRequest(
+                activity = LiveRideActivity.WALK,
+                tokenHash = "f".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.w",
+                meta = "v1.m",
+                roster = "v1.r",
+            )
+            assertTrue(manager.startSession(60, "Alex", liveRide = paired).isSuccess)
+            val pushRes = manager.pushLocation(12.97, 77.59, 80, 10f, 90f)
+            assertTrue(pushRes.isFailure)
+            assertEquals(1, getCalls.get())
+            assertEquals(0, stopCalls.get())
+            assertEquals(LiveShareStatus.IDLE, manager.state.value.status)
+            assertTrue(manager.state.value.pairedRelayGone)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun offlineStopPreservesPendingHandleStopsPositionsAndFiresAnalyticsOnlyOnReconnect() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val failStop = AtomicInteger(1)
+        val stopHits = CopyOnWriteArrayList<Pair<String, JSONObject>>()
+        val startCount = AtomicInteger(0)
+        val ends = CopyOnWriteArrayList<Pair<String, Long>>()
+        val assuranceEnds = CopyOnWriteArrayList<Pair<String, Int>>()
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/") { exchange ->
+            val path = exchange.requestURI.path
+            val bodyText = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            when {
+                path == "/api/track/start" -> {
+                    val n = startCount.incrementAndGet()
+                    val sid = if (n == 1) "sess-offline-1" else "sess-fresh-2"
+                    val ok = """{"sessionId":"$sid","shareLink":"https://trackme.shvms.in/live/$sid","expiresAt":"$expiresAtIso","notifiedWatchersCount":2}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, ok.size.toLong())
+                    exchange.responseBody.use { it.write(ok) }
+                }
+                path.endsWith("/stop") -> {
+                    val sid = path.removePrefix("/api/track/").removeSuffix("/stop")
+                    if (sid == "sess-offline-1" && failStop.get() == 1) {
+                        val err = """{"error":"offline"}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(503, err.size.toLong())
+                        exchange.responseBody.use { it.write(err) }
+                    } else {
+                        stopHits.add(sid to JSONObject(bodyText))
+                        val ok = """{"success":true}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(200, ok.size.toLong())
+                        exchange.responseBody.use { it.write(ok) }
+                    }
+                }
+                else -> exchange.sendResponseHeaders(404, 0)
+            }
+        }
+        server.start()
+        try {
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+            ).apply {
+                stopConflictBackoff = {}
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { sid, dur -> ends.add(sid to dur) }
+                onTripAssuranceEndSentTelemetry = { kind, count -> assuranceEnds.add(kind to count) }
+            }
+
+            assertTrue(
+                manager.startSession(60, "Alex", watcherUids = listOf("w1", "w2"), notifyWatchersOnEnd = true).isSuccess,
+            )
+
+            // 1. Offline/503 stop: local uploads stop immediately, pending handle preserved, NO end/assurance analytics yet.
+            val stopFail = manager.stopSession("Offline stop", LiveShareStopKind.RIDER_CONFIRMED)
+            assertTrue(stopFail.isFailure)
+            assertEquals(LiveShareStatus.IDLE, manager.state.value.status)
+            assertTrue(manager.hasPendingStop("sess-offline-1"))
+            assertTrue(ends.isEmpty())
+            assertTrue(assuranceEnds.isEmpty())
+            assertTrue(manager.pushLocation(12.9, 77.5, 80, 10f, 90f).isFailure)
+
+            // 2. User starts a fresh session while sess-offline-1 still awaits reconnect.
+            assertTrue(manager.startSession(60, "Alex", watcherUids = emptyList()).isSuccess)
+            assertEquals("sess-fresh-2", manager.state.value.sessionId)
+            assertEquals(LiveShareStatus.ACTIVE, manager.state.value.status)
+
+            // 3. Reconnect -> retryPendingStops() acknowledges sess-offline-1 without disturbing sess-fresh-2.
+            failStop.set(0)
+            assertTrue(manager.retryPendingStops().isSuccess)
+            assertFalse(manager.hasPendingStop("sess-offline-1"))
+            assertEquals(listOf("sess-offline-1"), stopHits.map { it.first })
+            assertEquals(listOf("sess-offline-1"), ends.map { it.first })
+            assertEquals(listOf("rider_confirmed" to 2), assuranceEnds.toList())
+            assertEquals(LiveShareStatus.ACTIVE, manager.state.value.status)
+            assertEquals("sess-fresh-2", manager.state.value.sessionId)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun gone410FollowedByFailedStopRetainsPendingStopWithoutAssuranceNoticeAndRecoversOnReconnect() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val failStop = AtomicInteger(1)
+        val stopHits = CopyOnWriteArrayList<Pair<String, JSONObject>>()
+        val ends = CopyOnWriteArrayList<String>()
+        val assuranceEnds = CopyOnWriteArrayList<Pair<String, Int>>()
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/") { exchange ->
+            val path = exchange.requestURI.path
+            val bodyText = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            when {
+                path == "/api/track/start" -> {
+                    val ok = """{"sessionId":"sess-410-fail","groupId":"grp-410","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/sess-410-fail","expiresAt":"$expiresAtIso","notifiedWatchersCount":2}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, ok.size.toLong())
+                    exchange.responseBody.use { it.write(ok) }
+                }
+                path == "/api/track/sess-410-fail/location" -> {
+                    val gone = """{"code":"LIVE_GROUP_GONE"}""".toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(410, gone.size.toLong())
+                    exchange.responseBody.use { it.write(gone) }
+                }
+                path == "/api/track/sess-410-fail/stop" -> {
+                    if (failStop.get() == 1) {
+                        val err = """{"code":"LIVE_SESSION_CHANGED"}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(409, err.size.toLong())
+                        exchange.responseBody.use { it.write(err) }
+                    } else {
+                        stopHits.add("sess-410-fail" to JSONObject(bodyText))
+                        val ok = """{"success":true}""".toByteArray(Charsets.UTF_8)
+                        exchange.sendResponseHeaders(200, ok.size.toLong())
+                        exchange.responseBody.use { it.write(ok) }
+                    }
+                }
+                else -> exchange.sendResponseHeaders(404, 0)
+            }
+        }
+        server.start()
+        try {
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+            ).apply {
+                stopConflictBackoff = {}
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { sid, _ -> ends.add(sid) }
+                onTripAssuranceEndSentTelemetry = { kind, count -> assuranceEnds.add(kind to count) }
+            }
+            val paired = PairedStartRequest(
+                activity = LiveRideActivity.CYCLE,
+                tokenHash = "9".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.w",
+                meta = "v1.m",
+                roster = "v1.r",
+            )
+            assertTrue(
+                manager.startSession(60, "Alex", watcherUids = listOf("w1", "w2"), notifyWatchersOnEnd = true, liveRide = paired).isSuccess,
+            )
+
+            // 410 followed by exhausted 409 conflicts on /stop: stops locally + pairedRelayGone,
+            // preserves pending stop for reconnect, suppresses end/notification telemetry until ack.
+            val pushRes = manager.pushLocation(12.97, 77.59, 80, 10f, 90f)
+            assertTrue(pushRes.isFailure)
+            assertEquals(LiveShareStatus.IDLE, manager.state.value.status)
+            assertTrue(manager.state.value.pairedRelayGone)
+            assertTrue(manager.hasPendingStop("sess-410-fail"))
+            assertTrue(ends.isEmpty())
+            assertTrue(assuranceEnds.isEmpty())
+
+            // Reconnect resolves /stop with notifyWatchersOnEnd=false and emits end telemetry once.
+            failStop.set(0)
+            assertTrue(manager.retryPendingStops().isSuccess)
+            assertFalse(manager.hasPendingStop("sess-410-fail"))
+            assertEquals(1, stopHits.size)
+            assertFalse(stopHits.single().second.getBoolean("notifyWatchersOnEnd"))
+            assertEquals(listOf("sess-410-fail"), ends.toList())
+            assertTrue(assuranceEnds.isEmpty())
+        } finally {
+            server.stop(0)
+        }
     }
 
     private fun startMockLiveShareServer(

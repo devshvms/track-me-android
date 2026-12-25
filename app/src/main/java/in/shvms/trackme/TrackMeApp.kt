@@ -310,7 +310,7 @@ class TrackMeApp : Application() {
         trackingManager = TrackingManager()
         pipAlertStore = `in`.shvms.trackme.ui.home.components.PiPAlertStore(applicationScope)
         authManager = AuthManager()
-        liveShareManager = LiveShareManager()
+        liveShareManager = LiveShareManager(this)
         trustedWatchersRepository = `in`.shvms.trackme.data.remote.TrustedWatchersRepository()
         trustedWatchersRepository.bindToAuth(authManager, applicationScope)
         liveSessionViewerRepository = `in`.shvms.trackme.data.remote.LiveSessionViewerRepository()
@@ -322,6 +322,7 @@ class TrackMeApp : Application() {
         groupSessionManager.restore()
         observeGroupPresence()
         observeLiveRideTermination()
+        observeNetworkReconnectForPendingStops()
 
         // Wire up AuthManager state changes to ErrorLogger
         authManager.currentUser.onEach { user ->
@@ -671,6 +672,37 @@ class TrackMeApp : Application() {
         }
     }
 
+
+    private fun observeNetworkReconnectForPendingStops() {
+        val connectivityManager =
+            getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                applicationScope.launch(Dispatchers.IO) {
+                    runCatching { liveRideManager.retryPendingStops() }
+                }
+            }
+
+            override fun onCapabilitiesChanged(
+                network: android.net.Network,
+                networkCapabilities: android.net.NetworkCapabilities,
+            ) {
+                val validated =
+                    networkCapabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        networkCapabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (validated) {
+                    applicationScope.launch(Dispatchers.IO) {
+                        runCatching { liveRideManager.retryPendingStops() }
+                    }
+                }
+            }
+        }
+        try {
+            connectivityManager.registerDefaultNetworkCallback(callback)
+        } catch (_: Exception) {
+            // Safe when network callback registration is unavailable.
+        }
+    }
 
     private fun observeLiveRideTermination() {
         applicationScope.launch {

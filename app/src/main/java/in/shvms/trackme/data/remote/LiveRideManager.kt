@@ -312,10 +312,14 @@ class PairedLiveRideBackend(
     }
 
     override suspend fun stopHostSession(reason: String, stopKind: LiveShareStopKind): Result<Unit> {
-        val shareStop = if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE) {
-            liveShareManager.stopSession(reason = reason, stopKind = stopKind)
-        } else {
-            Result.success(Unit)
+        val activeState = liveShareManager.state.value
+        val activeSessionId = activeState.sessionId
+        val shareStop = when {
+            activeState.status == LiveShareStatus.ACTIVE || activeState.status == LiveShareStatus.ERROR ->
+                liveShareManager.stopSession(reason = reason, stopKind = stopKind)
+            activeSessionId != null && liveShareManager.hasPendingStop(activeSessionId) ->
+                liveShareManager.retryPendingStops()
+            else -> Result.success(Unit)
         }
         // /api/track/<id>/stop atomically deletes paired group keys on the server; clear locally
         // instead of issuing a second /api/group/state call that would race or 404.
@@ -348,11 +352,33 @@ class LiveRideManager(
         AnalyticsManager.trackLiveRideLeft(reason, riders, watchers)
     },
 ) {
+    private data class PendingHostLeave(
+        val reason: LiveRideLeaveReason,
+        val ridersCount: Int?,
+        val watchersCount: Int?,
+    )
+
     private val localState = MutableStateFlow(LiveRideState())
     private val _state = MutableStateFlow(LiveRideState())
     val state: StateFlow<LiveRideState> = _state.asStateFlow()
+    private val leaveSyncLock = Any()
+    private val pendingHostLeaves = LinkedHashMap<String, PendingHostLeave>()
+    private val acknowledgedStopIds = LinkedHashSet<String>()
 
     init {
+        liveShareManager.addStopAckListener { ackSessionId ->
+            val pending = synchronized(leaveSyncLock) {
+                acknowledgedStopIds.add(ackSessionId)
+                if (acknowledgedStopIds.size > 32) {
+                    val oldest = acknowledgedStopIds.firstOrNull()
+                    if (oldest != null) acknowledgedStopIds.remove(oldest)
+                }
+                pendingHostLeaves.remove(ackSessionId)
+            }
+            if (pending != null) {
+                leaveReporter(pending.reason, pending.ridersCount, pending.watchersCount)
+            }
+        }
         scope.launch {
             combine(
                 localState,
@@ -383,11 +409,42 @@ class LiveRideManager(
                     }
                     if (localState.compareAndSet(snap.local, LiveRideState())) {
                         val reason = resolveRelayLeaveReason(snap.local, snap.liveShare, snap.endNotice)
-                        leaveReporter(reason, snap.local.ridersCount, snap.local.watchersCount)
+                        reportOrDeferHostLeave(
+                            sessionId = snap.local.sessionId,
+                            role = snap.local.role,
+                            reason = reason,
+                            ridersCount = snap.local.ridersCount,
+                            watchersCount = snap.local.watchersCount,
+                        )
                     }
                 }
                 _state.value = merged
             }
+        }
+    }
+
+    private fun reportOrDeferHostLeave(
+        sessionId: String?,
+        role: LiveRideRole,
+        reason: LiveRideLeaveReason,
+        ridersCount: Int?,
+        watchersCount: Int?,
+    ) {
+        if (!backend.tracksLocalRelays || role != LiveRideRole.HOST || sessionId.isNullOrBlank()) {
+            leaveReporter(reason, ridersCount, watchersCount)
+            return
+        }
+        val shouldEmitNow = synchronized(leaveSyncLock) {
+            if (acknowledgedStopIds.contains(sessionId) || !liveShareManager.hasPendingStop(sessionId)) {
+                pendingHostLeaves.remove(sessionId)
+                true
+            } else {
+                pendingHostLeaves[sessionId] = PendingHostLeave(reason, ridersCount, watchersCount)
+                false
+            }
+        }
+        if (shouldEmitNow) {
+            leaveReporter(reason, ridersCount, watchersCount)
         }
     }
 
@@ -613,11 +670,16 @@ class LiveRideManager(
     ): Result<Unit> {
         val current = state.value
         if (!current.isActive && current.role == LiveRideRole.NONE) {
-            return Result.success(Unit)
+            return if (backend.tracksLocalRelays && liveShareManager.pendingStopSessionIds().isNotEmpty()) {
+                liveShareManager.retryPendingStops()
+            } else {
+                Result.success(Unit)
+            }
         }
         val riders = current.ridersCount
         val watchers = current.watchersCount
         val role = current.role
+        val sessionId = current.sessionId
         updateLocalState(LiveRideState())
         val result = when (role) {
             LiveRideRole.HOST -> backend.stopHostSession(
@@ -627,9 +689,25 @@ class LiveRideManager(
             LiveRideRole.JOINED_RIDER -> backend.leaveJoinedSession()
             LiveRideRole.NONE -> Result.success(Unit)
         }
-        leaveReporter(reason, riders, watchers)
+        if (result.isSuccess) {
+            synchronized(leaveSyncLock) {
+                if (!sessionId.isNullOrBlank()) {
+                    acknowledgedStopIds.add(sessionId)
+                    pendingHostLeaves.remove(sessionId)
+                }
+            }
+            leaveReporter(reason, riders, watchers)
+        } else if (role == LiveRideRole.HOST && !sessionId.isNullOrBlank() && liveShareManager.hasPendingStop(sessionId)) {
+            synchronized(leaveSyncLock) {
+                if (!acknowledgedStopIds.contains(sessionId)) {
+                    pendingHostLeaves[sessionId] = PendingHostLeave(reason, riders, watchers)
+                }
+            }
+        }
         return result
     }
+
+    suspend fun retryPendingStops(): Result<Unit> = liveShareManager.retryPendingStops()
 }
 
 internal fun formatLiveRideErrorMessage(
