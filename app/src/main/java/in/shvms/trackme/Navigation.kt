@@ -55,6 +55,7 @@ fun MainNavigation() {
     val featureFlags by app.featureFlagsManager.flags.collectAsStateWithLifecycle()
     val rxLiveRide = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE] == true
     val rxHomeWorld = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_HOME_WORLD] == true
+    val rxRecap = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_RECAP] == true
     val classicLayoutOn = `in`.shvms.trackme.domain.home.ClassicHomeLayout.isOn(
         homeWorldFlagOn = rxHomeWorld,
         forcedHomeView = `in`.shvms.trackme.domain.home.ClassicHomeLayout.readForcedHomeView(app),
@@ -142,6 +143,20 @@ fun MainNavigation() {
             navController.popBackStack(route, inclusive = false)
         }
     }
+    val completedRides by remember(app) {
+        app.database.rideDao().getAllCompletedRideSummaries()
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val (classicRecapReady, openClassicRecap) = remember(rxRecap, completedRides) {
+        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.resolveOpenAction(
+            rxRecapEnabled = rxRecap,
+            summaries = completedRides,
+            onNavigateToRecap = {
+                // Pending #87 merge: route to History now; after #87 lands, invoke requestOpenRecapVideo.
+                navigateToTab("history")
+            },
+        )
+    }
+
     var currentScreenStartTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var currentScreenName by remember { mutableStateOf("") }
 
@@ -305,13 +320,15 @@ fun MainNavigation() {
                 ) {
                     composable("home") {
                         HomeScreen(
-                            classicLayoutOn = classicLayoutOn,
                             onOpenCommunity = { navigateToTab("community") },
                             onOpenHistory = { navigateToTab("history") },
                             onOpenProgress = { navController.navigate("gamification_progress") },
                             onOpenRideDetail = { id -> navController.navigate("ride_detail/$id") },
                             onOpenRideDetailWithExport = { id -> navController.navigate("ride_detail/$id?export=true") },
                             scrollToTopRequest = tabScrollToTopRequest,
+                            classicLayoutOn = classicLayoutOn,
+                            classicRecapReady = classicRecapReady,
+                            onOpenRecap = openClassicRecap,
                         )
                     }
                     composable("gamification_progress") {

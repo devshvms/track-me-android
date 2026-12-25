@@ -1,0 +1,109 @@
+package `in`.shvms.trackme.domain.home
+
+import `in`.shvms.trackme.data.local.dao.HistoryRideSummary
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
+
+enum class ClassicRecapPeriod(val key: String) {
+    WEEK("week"),
+    MONTH("month"),
+    YEAR("year"),
+}
+
+/**
+ * TASK-470 / SCOPE_1.9.8 §6 & §13: determines whether Classic Home's `Recap ready` card should
+ * appear for completed periods using the §13 eligibility rule (`>= 2` rides and `>= 5.0` km in the
+ * latest ready completed Year, Month, or Week window) while `rx_recap` is enabled.
+ */
+object ClassicRecapAvailability {
+    private const val MIN_TRIPS = 2
+    private const val MIN_TOTAL_KM = 5.0
+    private const val LAUNCH_YEAR = 2026
+    private const val WEEK_READY_HOUR_LOCAL = 9
+
+    fun readyPeriod(
+        rxRecapEnabled: Boolean,
+        summaries: List<HistoryRideSummary>,
+        nowMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): ClassicRecapPeriod? {
+        if (!rxRecapEnabled) return null
+        val eligibleSummaries = summaries.filter {
+            !it.isSample && !it.pendingDelete && (it.endTime ?: 0L) > 0L && (it.distance ?: 0.0) > 0.0
+        }
+        if (eligibleSummaries.size < MIN_TRIPS) return null
+
+        val priority = listOf(
+            ClassicRecapPeriod.YEAR,
+            ClassicRecapPeriod.MONTH,
+            ClassicRecapPeriod.WEEK,
+        )
+        for (period in priority) {
+            val range = latestReadyBounds(period, nowMillis, zoneId) ?: continue
+            val matching = eligibleSummaries.filter { it.startTime in range }
+            val totalKm = matching.sumOf { (it.distance ?: 0.0) / 1000.0 }
+            if (matching.size >= MIN_TRIPS && totalKm >= MIN_TOTAL_KM) {
+                return period
+            }
+        }
+        return null
+    }
+
+    internal fun resolveOpenAction(
+        rxRecapEnabled: Boolean,
+        summaries: List<HistoryRideSummary>,
+        onNavigateToRecap: (ClassicRecapPeriod) -> Unit,
+        nowMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Pair<Boolean, (() -> Unit)?> {
+        val period = readyPeriod(
+            rxRecapEnabled = rxRecapEnabled,
+            summaries = summaries,
+            nowMillis = nowMillis,
+            zoneId = zoneId,
+        ) ?: return false to null
+        return true to { onNavigateToRecap(period) }
+    }
+
+    internal fun latestReadyBounds(
+        period: ClassicRecapPeriod,
+        nowMillis: Long,
+        zoneId: ZoneId,
+    ): LongRange? {
+        val localDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
+        return when (period) {
+            ClassicRecapPeriod.WEEK -> {
+                val thisMonday = localDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                val readyAtMillis = thisMonday.atTime(WEEK_READY_HOUR_LOCAL, 0)
+                    .atZone(zoneId)
+                    .toInstant()
+                    .toEpochMilli()
+                val weeksBack = if (nowMillis >= readyAtMillis) 1L else 2L
+                val startDay = thisMonday.minusWeeks(weeksBack)
+                val start = startDay.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val end = startDay.plusWeeks(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+                start..end
+            }
+            ClassicRecapPeriod.MONTH -> {
+                val firstOfLastMonth = localDate.withDayOfMonth(1).minusMonths(1)
+                val start = firstOfLastMonth.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val end = firstOfLastMonth.plusMonths(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+                start..end
+            }
+            ClassicRecapPeriod.YEAR -> {
+                val targetYear = when {
+                    localDate.monthValue == 1 -> localDate.year - 1
+                    localDate.monthValue == 12 &&
+                        (localDate.dayOfMonth == 31 || localDate.year == LAUNCH_YEAR) -> localDate.year
+                    else -> return null
+                }
+                val startDay = java.time.LocalDate.of(targetYear, 1, 1)
+                val start = startDay.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val end = startDay.plusYears(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+                start..end
+            }
+        }
+    }
+}

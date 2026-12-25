@@ -19,14 +19,29 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import `in`.shvms.trackme.data.local.AppDatabase
+import `in`.shvms.trackme.data.local.entity.PostRideCalculation
+import `in`.shvms.trackme.data.local.entity.RideEntity
+import `in`.shvms.trackme.data.remote.FeatureFlag
+import `in`.shvms.trackme.data.remote.FeatureFlagsManager
+import `in`.shvms.trackme.domain.home.ClassicHomeLayout
+import `in`.shvms.trackme.domain.home.ClassicRecapAvailability
+import `in`.shvms.trackme.domain.home.ClassicRecapPeriod
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -244,6 +259,165 @@ class ClassicHomeScreenTest {
         FileOutputStream(File(out, "classic_home_scrolled.png")).use { drawRootWindow().compress(Bitmap.CompressFormat.PNG, 100, it) }
         composeRule.onNodeWithTag("home_live_ride_cta").performClick()
         assertEquals(1, liveRideOpened)
+    }
+
+    @Test
+    fun `weekly goal syncs in both directions across 2027 and 2026 switches without recreating Home`() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        context.getSharedPreferences(ClassicHomeLayout.WORLD_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        var showWorld by mutableStateOf(true)
+        var observedGoalFromObserver = -1
+        composeRule.setContent {
+            val ctx = LocalContext.current
+            val weekGoal by remember(ctx) { ClassicHomeLayout.observeWeeklyGoal(ctx) }
+                .collectAsState(initial = ClassicHomeLayout.readWeeklyGoal(ctx))
+            observedGoalFromObserver = weekGoal
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                TrackMeTheme(themeMode = 1) {
+                    if (showWorld) {
+                        Box(Modifier.fillMaxSize().testTag("world_placeholder"))
+                    } else {
+                        HomeDashboardScreen(
+                            summary = sampleSummary(),
+                            routePoints = emptyList(),
+                            isSummaryResolved = true,
+                            isReconciling = false,
+                            groupActive = false,
+                            groupMemberCount = 0,
+                            syncNeedsAction = false,
+                            isOffline = false,
+                            locationPermissionRevoked = false,
+                            imperial = false,
+                            onOpenRecent = { _, _ -> },
+                            onOpenHistory = {},
+                            onOpenCommunity = {},
+                            onOpenProgress = {},
+                            onOpenGroupMap = {},
+                            onCreateGroup = {},
+                            onJoinGroup = {},
+                            onOpenSettings = {},
+                            onDismissPermissionNotice = {},
+                            rxLiveRide = true,
+                            classicLayoutOn = true,
+                            classicWeekGoal = weekGoal,
+                            onSelectWeekGoal = { ClassicHomeLayout.saveWeeklyGoal(ctx, it) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Direction 1 (2027 -> 2026): 2027 writes goal=5 to trackme_world while host stays alive.
+        context.getSharedPreferences(ClassicHomeLayout.WORLD_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putInt(ClassicHomeLayout.WEEKLY_GOAL_KEY, 5).apply()
+        showWorld = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2/5").assertIsDisplayed()
+        assertEquals(5, observedGoalFromObserver)
+
+        // Direction 2 (2026 -> 2027): Classic updates goal=6 -> shared store + observer reflect 6 for 2027.
+        ClassicHomeLayout.saveWeeklyGoal(context, 6)
+        showWorld = true
+        composeRule.waitForIdle()
+        assertEquals(6, ClassicHomeLayout.readWeeklyGoal(context))
+        assertEquals(6, observedGoalFromObserver)
+    }
+
+    @Test
+    fun `production recap wiring shows card only when rx_recap enabled and completed rides qualify`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = context.getSharedPreferences("classic_home_prod_recap_flags", android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val flags = FeatureFlagsManager(prefs)
+        val nov3Utc = LocalDate.of(2026, 11, 3).atTime(10, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        val dec21Utc = LocalDate.of(2026, 12, 21).atTime(10, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+
+        try {
+            db.rideDao().insertRide(
+                RideEntity(
+                    startTime = nov3Utc,
+                    endTime = nov3Utc + 900_000L,
+                    persona = "CYCLING",
+                    postRideCalculation = PostRideCalculation(maxSpeed = 6f, distance = 3_200.0, avgSpeed = 4f, pauseDuration = 0L),
+                ),
+            )
+            db.rideDao().insertRide(
+                RideEntity(
+                    startTime = nov3Utc + 7_200_000L,
+                    endTime = nov3Utc + 8_100_000L,
+                    persona = "RUN",
+                    postRideCalculation = PostRideCalculation(maxSpeed = 4f, distance = 2_400.0, avgSpeed = 3f, pauseDuration = 0L),
+                ),
+            )
+
+            var openedPeriod: ClassicRecapPeriod? = null
+            composeRule.setContent {
+                val flagsState by flags.flags.collectAsState()
+                val summaries by db.rideDao().getAllCompletedRideSummaries().collectAsState(initial = emptyList())
+                val (ready, openAction) = ClassicRecapAvailability.resolveOpenAction(
+                    rxRecapEnabled = flagsState[FeatureFlag.RX_RECAP] == true,
+                    summaries = summaries,
+                    onNavigateToRecap = { openedPeriod = it },
+                    nowMillis = dec21Utc,
+                    zoneId = java.time.ZoneOffset.UTC,
+                )
+                CompositionLocalProvider(LocalAppStrings provides strings) {
+                    TrackMeTheme(themeMode = 1) {
+                        HomeDashboardScreen(
+                            summary = sampleSummary(),
+                            routePoints = emptyList(),
+                            isSummaryResolved = true,
+                            isReconciling = false,
+                            groupActive = false,
+                            groupMemberCount = 0,
+                            syncNeedsAction = false,
+                            isOffline = false,
+                            locationPermissionRevoked = false,
+                            imperial = false,
+                            onOpenRecent = { _, _ -> },
+                            onOpenHistory = {},
+                            onOpenCommunity = {},
+                            onOpenProgress = {},
+                            onOpenGroupMap = {},
+                            onCreateGroup = {},
+                            onJoinGroup = {},
+                            onOpenSettings = {},
+                            onDismissPermissionNotice = {},
+                            rxLiveRide = true,
+                            classicLayoutOn = true,
+                            classicWeekGoal = 3,
+                            classicRecapReady = ready,
+                            onOpenRecap = openAction,
+                        )
+                    }
+                }
+            }
+
+            // 1. Disabled (`rx_recap = false`) -> card hidden even with eligible DB rides.
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home_classic_recap_card").assertDoesNotExist()
+
+            // 2. Ready (`rx_recap = true` + eligible DB rides) -> card shown and clickable.
+            flags.applyRemoteDocument(mapOf(FeatureFlag.RX_RECAP.key to true))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home_dashboard_lazy_list")
+                .performScrollToNode(hasTestTag("home_classic_recap_card"))
+            composeRule.onNodeWithTag("home_classic_recap_card").assertIsDisplayed().performClick()
+            assertEquals(ClassicRecapPeriod.YEAR, openedPeriod)
+
+            // 3. Ineligible (clear rides -> 0 qualifying trips) -> card disappears again.
+            db.rideDao().deleteAllRides()
+            assertTrue(db.rideDao().getAllCompletedRideSummaries().first().isEmpty())
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home_classic_recap_card").assertDoesNotExist()
+        } finally {
+            db.close()
+        }
     }
 
     private fun drawRootWindow(): Bitmap {

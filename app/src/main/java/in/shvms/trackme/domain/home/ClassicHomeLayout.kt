@@ -1,7 +1,12 @@
 package `in`.shvms.trackme.domain.home
 
 import android.content.Context
+import android.content.SharedPreferences
 import `in`.shvms.trackme.BuildConfig
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 enum class AppTab(val route: String) {
     HOME("home"),
@@ -36,16 +41,28 @@ object ClassicHomeLayout {
     }
 
     fun readWeeklyGoal(context: Context): Int =
-        context.getSharedPreferences(WORLD_PREFS, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(WORLD_PREFS, Context.MODE_PRIVATE)
             .getInt(WEEKLY_GOAL_KEY, DEFAULT_WEEKLY_GOAL)
             .coerceIn(1, 7)
 
     fun saveWeeklyGoal(context: Context, goal: Int) {
-        context.getSharedPreferences(WORLD_PREFS, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(WORLD_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putInt(WEEKLY_GOAL_KEY, goal.coerceIn(1, 7))
             .apply()
     }
+
+    fun observeWeeklyGoal(context: Context): Flow<Int> = callbackFlow {
+        val prefs = context.applicationContext.getSharedPreferences(WORLD_PREFS, Context.MODE_PRIVATE)
+        trySend(readWeeklyGoal(context))
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == WEEKLY_GOAL_KEY || key == null) {
+                trySend(readWeeklyGoal(context))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.distinctUntilChanged()
 
     fun tabs(liveRideOn: Boolean): List<AppTab> = if (liveRideOn) {
         listOf(AppTab.HOME, AppTab.HISTORY, AppTab.SETTINGS)

@@ -186,15 +186,15 @@ internal object HomeIdleBackdrop {
 
 @Composable
 fun HomeScreen(
-    classicLayoutOn: Boolean = false,
-    classicRecapReady: Boolean = false,
-    onOpenRecap: (() -> Unit)? = null,
     onOpenCommunity: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenProgress: () -> Unit = {},
     onOpenRideDetail: (Long) -> Unit = {},
     onOpenRideDetailWithExport: (Long) -> Unit = onOpenRideDetail,
     scrollToTopRequest: Int = 0,
+    classicLayoutOn: Boolean = false,
+    classicRecapReady: Boolean = false,
+    onOpenRecap: (() -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(
         factory = HomeViewModelFactory(
             (LocalContext.current.applicationContext as TrackMeApp).trackingManager,
@@ -217,9 +217,11 @@ fun HomeScreen(
     val messenger = rememberMessenger()
     val mapStyle = rememberMapStyle()
     val app = context.applicationContext as TrackMeApp
-    var classicWeekGoal by remember {
-        mutableIntStateOf(`in`.shvms.trackme.domain.home.ClassicHomeLayout.readWeeklyGoal(context))
-    }
+    val classicWeekGoal by remember(context) {
+        `in`.shvms.trackme.domain.home.ClassicHomeLayout.observeWeeklyGoal(context)
+    }.collectAsState(
+        initial = `in`.shvms.trackme.domain.home.ClassicHomeLayout.readWeeklyGoal(context),
+    )
     val imperialUnits by app.preferencesManager.unitSystem.collectAsState()
     val pipDashboardEnabled by app.preferencesManager.pipDashboardEnabled.collectAsState()
     val uiPreferences = remember {
@@ -2331,7 +2333,6 @@ fun HomeScreen(
                     classicRecapReady = classicRecapReady,
                     onOpenRecap = onOpenRecap,
                     onSelectWeekGoal = { nextGoal ->
-                        classicWeekGoal = nextGoal
                         `in`.shvms.trackme.domain.home.ClassicHomeLayout.saveWeeklyGoal(context, nextGoal)
                     },
                 )
