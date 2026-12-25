@@ -57,6 +57,13 @@ class RecapKeyframes(
     val cacheKey: RecapKeyframeCacheKey? = null,
 )
 
+/** Country label span along a trip (`startFraction` in `0f..1f` along drawn progress). */
+data class RecapCountrySpan(
+    val startFraction: Float,
+    val countryFlag: String,
+    val countryName: String,
+)
+
 /** One drawn trip. Text arrives localized and formatted; the composer never resolves strings. */
 data class RecapTrip(
     val km: Double,
@@ -69,6 +76,7 @@ data class RecapTrip(
     val cardGapSegments: Set<Int> = emptySet(),
     val countryFlag: String = "",
     val countryName: String = "",
+    val countrySpans: List<RecapCountrySpan> = emptyList(),
 )
 
 data class RecapComposerOptions(
@@ -83,6 +91,8 @@ data class RecapText(
     val outroLines: List<String>,
     val attribution: String,
     val watermark: String = "TrackMe",
+    /** Authoritative period total (including capped/omitted trips), or null to sum [trips]. */
+    val totalKm: Double? = null,
 )
 
 /**
@@ -126,8 +136,9 @@ class RecapFrameComposer(
     }
     private val scrimPaint = Paint()
     private var scrimHeight = -1f
-    private val totalKm = plan.trips.sumOf { trips[it.tripIndex].km } +
+    private val drawnAndCountedKm = plan.trips.sumOf { trips[it.tripIndex].km } +
         plan.countedOnly.sumOf { trips.getOrNull(it)?.km ?: 0.0 }
+    private val totalKm = text.totalKm ?: drawnAndCountedKm
 
     fun draw(canvas: Canvas, t: Double) {
         val w = canvas.width.toFloat()
@@ -250,24 +261,40 @@ class RecapFrameComposer(
         textPaint.textSize = w * 0.03f
         textPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText(text.watermark, w - m, m + w * 0.03f, textPaint)
-        if (options.showCountryLabel && t >= RecapTimeline.INTRO_SECONDS * 0.85 && t < plan.outroStart) {
-            currentTrip(t)?.let { idx ->
-                val trip = trips[idx]
-                val label = listOf(trip.countryFlag, trip.countryName).filter { it.isNotBlank() }.joinToString(" ")
-                if (label.isNotBlank()) {
-                    textPaint.typeface = Typeface.DEFAULT_BOLD
-                    textPaint.textSize = w * 0.044f
-                    textPaint.textAlign = Paint.Align.CENTER
-                    textPaint.setShadowLayer(w * 0.01f, 0f, 2f, Color.argb(180, 0, 0, 0))
-                    canvas.drawText(label, w / 2f, h * 0.80f, textPaint)
-                    textPaint.clearShadowLayer()
-                }
-            }
+        countryLabelAt(t)?.let { label ->
+            textPaint.typeface = Typeface.DEFAULT_BOLD
+            textPaint.textSize = w * 0.044f
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.setShadowLayer(w * 0.01f, 0f, 2f, Color.argb(180, 0, 0, 0))
+            canvas.drawText(label, w / 2f, h * 0.80f, textPaint)
+            textPaint.clearShadowLayer()
         }
         textPaint.typeface = Typeface.DEFAULT
         textPaint.textSize = w * 0.022f
         textPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(text.attribution, m, h - m, textPaint)
+    }
+
+    internal fun countryLabelAt(t: Double): String? {
+        if (!options.showCountryLabel || t < RecapTimeline.INTRO_SECONDS * 0.85 || t >= plan.outroStart) {
+            return null
+        }
+        val shot = plan.trips.lastOrNull { t >= it.flyStart && t < plan.outroStart } ?: return null
+        val trip = trips[shot.tripIndex]
+        val fraction = when {
+            t <= shot.drawStart -> 0f
+            t >= shot.drawEnd -> 1f
+            else -> ((t - shot.drawStart) / (shot.drawEnd - shot.drawStart)).toFloat().coerceIn(0f, 1f)
+        }
+        val span = trip.countrySpans.lastOrNull { it.startFraction <= fraction + 1e-4f }
+            ?: trip.countrySpans.firstOrNull()
+        val flag = span?.countryFlag ?: trip.countryFlag
+        val name = span?.countryName ?: trip.countryName
+        return listOf(flag, name)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+            .ifBlank { null }
     }
 
     private fun previousFrame(shotIndex: Int): RecapKeyframe {

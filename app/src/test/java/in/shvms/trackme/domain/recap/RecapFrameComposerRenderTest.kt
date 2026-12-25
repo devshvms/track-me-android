@@ -7,6 +7,7 @@ import android.graphics.Color
 import `in`.shvms.trackme.domain.model.RidePersona
 import kotlin.math.ceil
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -157,5 +158,48 @@ class RecapFrameComposerRenderTest {
         for (f in 0 until frames step 5) {
             composer.draw(canvas, f / 30.0)
         }
+    }
+
+    @Test
+    fun `country label switches mid-trip on cross-border spans and outro uses authoritative totalKm`() {
+        val trips = List(7) { idx ->
+            RecapTrip(
+                km = 10.0,
+                persona = RidePersona.CYCLING,
+                destination = "Pokhara",
+                hudLine = "Day ${idx + 1} · Cycling",
+                countryFlag = "🇳🇵",
+                countryName = "Nepal",
+                countrySpans = listOf(
+                    RecapCountrySpan(0f, "🇮🇳", "India"),
+                    RecapCountrySpan(0.5f, "🇳🇵", "Nepal"),
+                ),
+            )
+        }
+        val plan = RecapTimeline.plan(List(7) { i -> RecapTimeline.TripInput(10.0, i) })
+        val kf = keyframe(Counting(solid(Color.DKGRAY)), (0..6).toList())
+        val composer = RecapFrameComposer(
+            plan,
+            trips,
+            RecapKeyframes(kf, (0..6).associateWith { kf }, emptyMap(), kf),
+            RecapText(
+                period = "THIS WEEK",
+                hookLines = listOf("hook one", "hook two"),
+                kmUnit = "km",
+                outroLines = listOf("8 trips · 1 countries", "+1 more trips"),
+                attribution = "Google",
+                totalKm = 80.0,
+            ),
+        )
+
+        val shot0 = plan.trips.first()
+        assertNull(composer.countryLabelAt(0.5))
+        assertEquals("🇮🇳 India", composer.countryLabelAt(shot0.drawStart + (shot0.drawEnd - shot0.drawStart) * 0.2))
+        assertEquals("🇳🇵 Nepal", composer.countryLabelAt(shot0.drawStart + (shot0.drawEnd - shot0.drawStart) * 0.7))
+        assertNull(composer.countryLabelAt(plan.outroStart + 1.0))
+
+        // Verify outro draws cleanly with totalKm override (80 km vs 70 km drawn).
+        val canvas = Canvas(Bitmap.createBitmap(108, 192, Bitmap.Config.ARGB_8888))
+        composer.draw(canvas, plan.outroStart + 1.5)
     }
 }

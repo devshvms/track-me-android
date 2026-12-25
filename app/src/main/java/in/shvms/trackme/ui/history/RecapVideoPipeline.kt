@@ -34,6 +34,7 @@ import `in`.shvms.trackme.domain.export.template.RouteProjection
 import `in`.shvms.trackme.domain.model.RidePersona
 import `in`.shvms.trackme.domain.processor.RouteCoordinate
 import `in`.shvms.trackme.domain.recap.ProcessedRecapRoute
+import `in`.shvms.trackme.domain.recap.RecapCountrySpan
 import `in`.shvms.trackme.domain.recap.RecapFrameComposer
 import `in`.shvms.trackme.domain.recap.RecapKeyframe
 import `in`.shvms.trackme.domain.recap.RecapKeyframeCacheKey
@@ -60,11 +61,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -85,6 +90,18 @@ internal data class RecapItemUi(
     val countryName: String,
     val route: ProcessedRecapRoute,
     val importanceRank: Int,
+    val visitedCountryCodes: Set<String> = emptySet(),
+    val countrySpans: List<RecapCountrySpan> = emptyList(),
+)
+
+internal data class RecapSummary(
+    val activeItems: List<RecapItemUi>,
+    val tripCount: Int,
+    val totalKm: Double,
+    val citiesCount: Int,
+    val countriesCount: Int,
+    val omittedCount: Int,
+    val personaCounts: Map<RidePersona, Int>,
 )
 
 internal data class RecapPreparedPeriod(
@@ -118,23 +135,35 @@ internal object RecapVideoPipeline {
     ): RecapPreparedPeriod? = withContext(Dispatchers.IO) {
         val window = RecapWindowSelector.latestReady(period, nowMillis) ?: return@withContext null
         val summaries = rideDao.getAllCompletedRideSummaries().first()
+        val rawPersonaById = HashMap<Long, RidePersona>(summaries.size)
         val candidates = summaries.mapNotNull { s ->
             if (s.isSample || s.pendingDelete || (s.endTime ?: 0L) <= 0L) return@mapNotNull null
-            val distanceKm = (s.distance ?: 0.0) / 1000.0
+            val distanceMeters = s.distance ?: 0.0
+            val distanceKm = distanceMeters / 1000.0
             if (distanceKm <= 0.0) return@mapNotNull null
+            val rawPersona = RideUtils.personaFromStoredName(s.persona)
+            rawPersonaById[s.id] = rawPersona
+            val summarySpeedMps = (s.avgSpeed?.toDouble())?.takeIf { it.isFinite() && it > 0.0 }
+                ?: if (s.dashboardActiveDurationMillis > 0L) {
+                    distanceMeters / (s.dashboardActiveDurationMillis / 1000.0)
+                } else if ((s.endTime ?: 0L) > s.startTime) {
+                    distanceMeters / (((s.endTime ?: 0L) - s.startTime) / 1000.0)
+                } else {
+                    null
+                }
             RecapTripCandidate(
                 rideId = s.id,
                 startTimeMillis = s.startTime,
                 distanceKm = distanceKm,
-                persona = RideUtils.personaFromStoredName(s.persona),
+                persona = RecapRouteProcessor.resolvePersonaBySpeed(rawPersona, summarySpeedMps),
                 points = emptyList(),
             )
         }
-        val selection = RecapTripSelector.select(window, candidates)
-        if (!selection.isEligible) {
+        val initialSelection = RecapTripSelector.select(window, candidates)
+        if (!initialSelection.isEligible) {
             return@withContext RecapPreparedPeriod(
-                window = selection.window,
-                selection = selection,
+                window = initialSelection.window,
+                selection = initialSelection,
                 items = emptyList(),
                 totalCities = 0,
                 totalCountries = 0,
@@ -143,45 +172,251 @@ internal object RecapVideoPipeline {
 
         val locale = RecapPlaceResolver.localeForAppLanguage(languageCode)
         val dateFmt = SimpleDateFormat("EEE d MMM", locale)
-        val items = selection.selected.map { chosen ->
+        val updatedPersonaCounts = initialSelection.personaCounts.toMutableMap()
+        val items = initialSelection.selected.map { chosen ->
             val c = chosen.candidate
+            val rawPersona = rawPersonaById[c.rideId] ?: c.persona
             val points = rideDao.getPointsForRideSync(c.rideId)
-            val processed = RecapRouteProcessor.process(points, c.persona)
-            val resolved = if (
-                processed.coordinates.isNotEmpty() &&
-                processed.destinationLat != null &&
-                processed.destinationLng != null
-            ) {
-                placeResolver.resolve(processed.destinationLat, processed.destinationLng, languageCode)
+            val processed = RecapRouteProcessor.process(points, rawPersona)
+            val resolvedPersona = if (rawPersona == RidePersona.AUTO && processed.trimmedAverageSpeedMps != null) {
+                RecapRouteProcessor.resolvePersonaBySpeed(RidePersona.AUTO, processed.trimmedAverageSpeedMps)
             } else {
-                ResolvedRecapPlace(city = null, countryCode = null, countryName = null)
+                c.persona
             }
+            if (resolvedPersona != c.persona) {
+                val prevCount = (updatedPersonaCounts[c.persona] ?: 0) - 1
+                if (prevCount > 0) updatedPersonaCounts[c.persona] = prevCount else updatedPersonaCounts.remove(c.persona)
+                updatedPersonaCounts[resolvedPersona] = (updatedPersonaCounts[resolvedPersona] ?: 0) + 1
+            }
+
+            val placeInfo = resolveTrimmedRoutePlaces(
+                coordinates = processed.coordinates,
+                checkMidpoint = c.distanceKm >= RecapTimeline.OWN_DRAW_MIN_KM,
+                placeResolver = placeResolver,
+                languageCode = languageCode,
+            )
             val shortDate = dateFmt.format(Date(c.startTimeMillis))
-            val destLabel = resolved.city ?: shortDate
-            val flag = RecapPlaceResolver.flagEmojiForCountryCode(resolved.countryCode)
+            val destLabel = placeInfo.destinationCity ?: shortDate
             RecapItemUi(
                 rideId = c.rideId,
                 startTimeMillis = c.startTimeMillis,
                 distanceKm = c.distanceKm,
-                persona = c.persona,
+                persona = resolvedPersona,
                 destinationLabel = destLabel,
-                hudLine = "$shortDate · ${strings.personaLabel(c.persona)}",
+                hudLine = "$shortDate · ${strings.personaLabel(resolvedPersona)}",
                 dateLabel = shortDate,
-                countryCode = resolved.countryCode,
-                countryFlag = flag,
-                countryName = resolved.countryName.orEmpty(),
+                countryCode = placeInfo.primaryCountryCode,
+                countryFlag = placeInfo.primaryCountryFlag,
+                countryName = placeInfo.primaryCountryName,
                 route = processed,
                 importanceRank = chosen.importanceRank,
+                visitedCountryCodes = placeInfo.visitedCountryCodes,
+                countrySpans = placeInfo.countrySpans,
             )
         }
-        val cities = items.mapNotNull { it.destinationLabel.takeIf { lbl -> lbl != it.dateLabel } }.toSet().size
-        val countries = items.mapNotNull { it.countryCode }.toSet().size
+        val selection = initialSelection.copy(personaCounts = updatedPersonaCounts)
+        val summary = summarize(
+            prepared = RecapPreparedPeriod(
+                window = selection.window,
+                selection = selection,
+                items = items,
+                totalCities = 0,
+                totalCountries = 0,
+            ),
+            includedIds = items.mapTo(HashSet()) { it.rideId },
+        )
         RecapPreparedPeriod(
             window = selection.window,
             selection = selection,
             items = items,
-            totalCities = cities,
-            totalCountries = countries,
+            totalCities = summary.citiesCount,
+            totalCountries = summary.countriesCount,
+        )
+    }
+
+    private data class RoutePlaceInfo(
+        val destinationCity: String?,
+        val primaryCountryCode: String?,
+        val primaryCountryFlag: String,
+        val primaryCountryName: String,
+        val countrySpans: List<RecapCountrySpan>,
+        val visitedCountryCodes: Set<String>,
+    )
+
+    private suspend fun resolveTrimmedRoutePlaces(
+        coordinates: List<RouteCoordinate>,
+        checkMidpoint: Boolean,
+        placeResolver: RecapPlaceResolver,
+        languageCode: String,
+    ): RoutePlaceInfo {
+        if (coordinates.size < 2) {
+            return RoutePlaceInfo(
+                destinationCity = null,
+                primaryCountryCode = null,
+                primaryCountryFlag = "",
+                primaryCountryName = "",
+                countrySpans = emptyList(),
+                visitedCountryCodes = emptySet(),
+            )
+        }
+
+        val gridCache = HashMap<Pair<Double, Double>, ResolvedRecapPlace>()
+        suspend fun resolveCoord(lat: Double, lng: Double): ResolvedRecapPlace {
+            val gridKey = RecapPlaceResolver.roundToApproxOneKm(lat) to
+                RecapPlaceResolver.roundToApproxOneKm(lng)
+            return gridCache[gridKey] ?: placeResolver.resolve(lat, lng, languageCode)
+                .also { gridCache[gridKey] = it }
+        }
+
+        val fractions = computeRouteFractions(coordinates)
+        // Maps route progress fraction -> resolved place so border refinement stays exact even
+        // when Douglas-Peucker simplifies collinear cross-border points into one long segment.
+        val sampledByFraction = sortedMapOf<Float, ResolvedRecapPlace>()
+        suspend fun ensureIdx(idx: Int): Float {
+            val f = fractions[idx]
+            if (f !in sampledByFraction) {
+                val c = coordinates[idx]
+                sampledByFraction[f] = resolveCoord(c.latitude, c.longitude)
+            }
+            return f
+        }
+
+        val endIdx = coordinates.lastIndex
+        val endFrac = ensureIdx(endIdx)
+        val startFrac = ensureIdx(0)
+        val endPlace = sampledByFraction.getValue(endFrac)
+        val startPlace = sampledByFraction.getValue(startFrac)
+        if (checkMidpoint && coordinates.size >= 3) {
+            val midIdx = fractions.indices.minByOrNull { abs(fractions[it] - 0.5f) } ?: 0
+            if (midIdx in 1 until endIdx) {
+                ensureIdx(midIdx)
+            }
+        }
+
+        fun coordAtFraction(targetFrac: Float): RouteCoordinate {
+            if (targetFrac <= 0f) return coordinates.first()
+            if (targetFrac >= 1f) return coordinates.last()
+            for (i in 1 until fractions.size) {
+                val f0 = fractions[i - 1]
+                val f1 = fractions[i]
+                if (targetFrac <= f1) {
+                    val span = (f1 - f0).coerceAtLeast(1e-6f)
+                    val alpha = ((targetFrac - f0) / span).coerceIn(0f, 1f).toDouble()
+                    val a = coordinates[i - 1]
+                    val b = coordinates[i]
+                    return RouteCoordinate(
+                        latitude = a.latitude + (b.latitude - a.latitude) * alpha,
+                        longitude = a.longitude + (b.longitude - a.longitude) * alpha,
+                    )
+                }
+            }
+            return coordinates.last()
+        }
+
+        suspend fun refineCrossing(loFrac: Float, hiFrac: Float, depth: Int = 0) {
+            if (hiFrac - loFrac <= 0.02f || depth >= 5) return
+            val loCode = sampledByFraction[loFrac]?.countryCode ?: return
+            val hiCode = sampledByFraction[hiFrac]?.countryCode ?: return
+            if (loCode == hiCode) return
+            val midFrac = (loFrac + hiFrac) * 0.5f
+            val coord = coordAtFraction(midFrac)
+            val midPlace = sampledByFraction[midFrac] ?: resolveCoord(coord.latitude, coord.longitude)
+                .also { sampledByFraction[midFrac] = it }
+            val midCode = midPlace.countryCode ?: return
+            if (midCode != loCode) {
+                refineCrossing(loFrac, midFrac, depth + 1)
+            }
+            if (midCode != hiCode) {
+                refineCrossing(midFrac, hiFrac, depth + 1)
+            }
+        }
+
+        val initialFracs = sampledByFraction.keys.toList()
+        for (i in 0 until initialFracs.lastIndex) {
+            refineCrossing(initialFracs[i], initialFracs[i + 1])
+        }
+
+        val spans = ArrayList<RecapCountrySpan>()
+        val visitedCodes = LinkedHashSet<String>()
+        var lastKey: String? = null
+        for ((frac, place) in sampledByFraction) {
+            place.countryCode?.let { visitedCodes.add(it) }
+            val flag = RecapPlaceResolver.flagEmojiForCountryCode(place.countryCode)
+            val name = place.countryName.orEmpty()
+            if (place.countryCode == null && name.isBlank()) continue
+            val spanKey = "${place.countryCode.orEmpty()}|$name"
+            if (spanKey != lastKey) {
+                spans += RecapCountrySpan(
+                    startFraction = if (spans.isEmpty()) 0f else frac,
+                    countryFlag = flag,
+                    countryName = name,
+                )
+                lastKey = spanKey
+            }
+        }
+
+        val primaryCode = endPlace.countryCode ?: startPlace.countryCode
+        val primaryFlag = RecapPlaceResolver.flagEmojiForCountryCode(primaryCode)
+        val primaryName = (endPlace.countryName ?: startPlace.countryName).orEmpty()
+        return RoutePlaceInfo(
+            destinationCity = endPlace.city,
+            primaryCountryCode = primaryCode,
+            primaryCountryFlag = primaryFlag,
+            primaryCountryName = primaryName,
+            countrySpans = spans,
+            visitedCountryCodes = visitedCodes,
+        )
+    }
+
+    private fun computeRouteFractions(coordinates: List<RouteCoordinate>): FloatArray {
+        val cum = DoubleArray(coordinates.size)
+        for (i in 1 until coordinates.size) {
+            val a = coordinates[i - 1]
+            val b = coordinates[i]
+            cum[i] = cum[i - 1] + hypot(b.latitude - a.latitude, b.longitude - a.longitude)
+        }
+        val total = cum.last()
+        return FloatArray(coordinates.size) { i ->
+            if (total > 0.0) (cum[i] / total).toFloat()
+            else i.toFloat() / coordinates.lastIndex.coerceAtLeast(1)
+        }
+    }
+
+    /**
+     * Derives preview/export totals from all eligible summaries in the window minus any
+     * trips the rider explicitly excluded, preserving cap and timeline omissions.
+     */
+    internal fun summarize(
+        prepared: RecapPreparedPeriod,
+        includedIds: Set<Long>,
+        plan: RecapTimeline.Plan? = null,
+    ): RecapSummary {
+        val activeItems = prepared.items.filter { it.rideId in includedIds }
+        val excludedItems = prepared.items.filterNot { it.rideId in includedIds }
+        val personaCounts = prepared.selection.personaCounts.toMutableMap()
+        for (excluded in excludedItems) {
+            val next = (personaCounts[excluded.persona] ?: 0) - 1
+            if (next > 0) personaCounts[excluded.persona] = next else personaCounts.remove(excluded.persona)
+        }
+        val citiesCount = activeItems
+            .mapNotNull { it.destinationLabel.takeIf { lbl -> lbl != it.dateLabel } }
+            .toSet()
+            .size
+        val countriesCount = activeItems
+            .flatMap { it.visitedCountryCodes.ifEmpty { listOfNotNull(it.countryCode) } }
+            .toSet()
+            .size
+        val tripCount = (prepared.selection.totalTripCount - excludedItems.size).coerceAtLeast(0)
+        val totalKm = (prepared.selection.totalKm - excludedItems.sumOf { it.distanceKm }).coerceAtLeast(0.0)
+        val omittedCount = prepared.selection.omittedCount + (plan?.countedOnly?.size ?: 0)
+        return RecapSummary(
+            activeItems = activeItems,
+            tripCount = tripCount,
+            totalKm = totalKm,
+            citiesCount = citiesCount,
+            countriesCount = countriesCount,
+            omittedCount = omittedCount,
+            personaCounts = personaCounts,
         )
     }
 
@@ -209,6 +444,7 @@ internal object RecapVideoPipeline {
                 cardGapSegments = item.route.cardGapSegments,
                 countryFlag = item.countryFlag,
                 countryName = item.countryName,
+                countrySpans = item.countrySpans,
             )
         }
         return plan to trips
@@ -238,20 +474,20 @@ internal object RecapVideoPipeline {
             RecapPeriod.MONTH -> strings.recapHookLineOneMonth
             RecapPeriod.YEAR -> String.format(locale, strings.recapHookLineOneYear, window.year)
         }
-        val totalTrips = activeItems.size + prepared.selection.omittedCount
-        val cities = activeItems.mapNotNull { it.destinationLabel.takeIf { l -> l != it.dateLabel } }.toSet().size
-        val countries = activeItems.mapNotNull { it.countryCode }.toSet().size
+        val summary = summarize(
+            prepared = prepared,
+            includedIds = activeItems.mapTo(HashSet()) { it.rideId },
+            plan = plan,
+        )
+        val unitFactor = if (imperial) 0.621371 else 1.0
         val outro = buildList {
-            add(formatOutroStats(strings, locale, totalTrips, cities, countries))
-            val totalOmitted = prepared.selection.omittedCount + plan.countedOnly.size
-            if (totalOmitted > 0) {
-                add(String.format(locale, strings.recapOutroMoreTrips, totalOmitted))
+            add(formatOutroStats(strings, locale, summary.tripCount, summary.citiesCount, summary.countriesCount))
+            if (summary.omittedCount > 0) {
+                add(String.format(locale, strings.recapOutroMoreTrips, summary.omittedCount))
             }
-            val mixSummary = activeItems
-                .groupingBy { it.persona }
-                .eachCount()
+            val mixSummary = summary.personaCounts
                 .entries
-                .sortedByDescending { it.value }
+                .sortedWith(compareByDescending<Map.Entry<RidePersona, Int>> { it.value }.thenBy { it.key.ordinal })
                 .take(3)
                 .joinToString(" · ") { "${it.value} ${strings.personaLabel(it.key)}" }
             if (mixSummary.isNotBlank()) add(mixSummary)
@@ -263,6 +499,7 @@ internal object RecapVideoPipeline {
             kmUnit = UnitFormatter.distanceUnitLabel(imperial),
             outroLines = outro,
             attribution = "Google",
+            totalKm = summary.totalKm * unitFactor,
         )
     }
 
@@ -510,6 +747,7 @@ internal object RecapVideoPipeline {
         val keyframes = resolveExportKeyframes(period, items, plan, existingKeyframes) {
             activity?.let { captureMapKeyframes(it, period, items, plan) }
         }
+        coroutineContext.ensureActive()
 
         val dir = File(context.cacheDir, AppConfig.EXPORT_DIR_NAME).apply { mkdirs() }
         val outFile = File(dir, "TrackMe_Recap_${UUID.randomUUID()}.mp4")
@@ -529,18 +767,27 @@ internal object RecapVideoPipeline {
                     composer.draw(canvas, frame / EXPORT_FPS.toDouble())
                 }
             }
+            coroutineContext.ensureActive()
             return outFile
         } catch (e: CancellationException) {
-            outFile.delete()
+            withContext(NonCancellable + Dispatchers.IO) { outFile.delete() }
             throw e
         } catch (t: Throwable) {
-            outFile.delete()
+            withContext(NonCancellable + Dispatchers.IO) { outFile.delete() }
             throw t
         }
     }
 
-    fun saveVideoToMovies(context: Context, mp4File: File, period: RecapPeriod): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    suspend fun saveVideoToMovies(
+        context: Context,
+        mp4File: File,
+        period: RecapPeriod,
+        deleteSource: Boolean = true,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            if (deleteSource) mp4File.delete()
+            return@withContext false
+        }
         val resolver = context.contentResolver
         val displayName = "TrackMe_Recap_${period.key}_${System.currentTimeMillis()}.mp4"
         val values = ContentValues().apply {
@@ -550,7 +797,7 @@ internal object RecapVideoPipeline {
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         var inserted: Uri? = null
-        return try {
+        try {
             val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("Unable to insert MediaStore video")
             inserted = uri
@@ -565,17 +812,30 @@ internal object RecapVideoPipeline {
         } catch (_: Throwable) {
             inserted?.let { uri -> runCatching { resolver.delete(uri, null, null) } }
             false
+        } finally {
+            if (deleteSource) mp4File.delete()
         }
     }
 
-    fun saveVideoToDocument(context: Context, mp4File: File, destination: Uri, period: RecapPeriod): Boolean =
-        runCatching {
+    suspend fun saveVideoToDocument(
+        context: Context,
+        mp4File: File,
+        destination: Uri,
+        period: RecapPeriod,
+        deleteSource: Boolean = true,
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
             context.contentResolver.openOutputStream(destination)?.use { out ->
                 mp4File.inputStream().use { input -> input.copyTo(out) }
             } ?: error("Unable to open document output stream")
             AnalyticsManager.trackRecapVideoShared(period.key, "saved")
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        } finally {
+            if (deleteSource) mp4File.delete()
+        }
+    }
 
     fun shareVideo(context: Context, mp4File: File, period: RecapPeriod, chooserTitle: String) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", mp4File)

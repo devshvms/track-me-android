@@ -14,12 +14,14 @@ import `in`.shvms.trackme.data.local.entity.PostRideCalculation
 import `in`.shvms.trackme.data.local.entity.RideEntity
 import `in`.shvms.trackme.domain.model.RidePersona
 import `in`.shvms.trackme.domain.recap.ProcessedRecapRoute
+import `in`.shvms.trackme.domain.recap.RecapCountrySpan
 import `in`.shvms.trackme.domain.recap.RecapFrameComposer
 import `in`.shvms.trackme.domain.recap.RecapKeyframe
 import `in`.shvms.trackme.domain.recap.RecapKeyframeCacheKey
 import `in`.shvms.trackme.domain.recap.RecapKeyframes
 import `in`.shvms.trackme.domain.recap.RecapPeriod
 import `in`.shvms.trackme.domain.recap.RecapPlaceResolver
+import `in`.shvms.trackme.domain.recap.RecapRouteProcessor
 import `in`.shvms.trackme.domain.recap.RecapSelectionResult
 import `in`.shvms.trackme.domain.recap.RecapTimeline
 import `in`.shvms.trackme.domain.recap.RecapWindow
@@ -158,9 +160,9 @@ class RecapVideoPipelineTest {
         assertTrue(prepared.selection.isEligible)
         assertEquals(listOf(hiddenId, visibleId), prepared.items.map { it.rideId })
 
-        // Geocoder must be called ONLY once — for the 5.2 km trimmed trip, never for the 400 m trip.
-        assertEquals(1, geocodeQueries.size)
-        assertTrue("Expected Delhi query, got $geocodeQueries", geocodeQueries.single().first > 28.0)
+        // Geocoder must only be called for the 5.2 km trimmed trip, never for the 400 m trip.
+        assertTrue(geocodeQueries.isNotEmpty())
+        assertTrue("Expected Delhi queries only, got $geocodeQueries", geocodeQueries.all { it.first > 28.0 })
         assertTrue(
             "Hidden Bengaluru endpoint leaked to geocoder: $geocodeQueries",
             geocodeQueries.none { abs(it.first - 12.97) < 0.5 && abs(it.second - 77.59) < 0.5 },
@@ -309,6 +311,151 @@ class RecapVideoPipelineTest {
         ) { staleThreeKeyframes }
         assertEquals(RecapKeyframeCacheKey(RecapPeriod.MONTH, listOf(102L, 103L)), resolvedAfterWrongPeriod.cacheKey)
         assertEquals(setOf(0, 1), resolvedAfterWrongPeriod.perTrip.keys)
+    }
+
+    @Test
+    fun `eight 10 km trips in one week export 8 and 80 then 7 and 70 after exclusion`() = runBlocking {
+        // Monday Dec 21 2026 12:00 UTC -> latest ready WEEK is W51 (Dec 14..Dec 20 2026).
+        val weekNow = LocalDate.of(2026, 12, 21).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val dec14 = LocalDate.of(2026, 12, 14).atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
+        for (i in 0 until 8) {
+            val dayStart = dec14 + i * 18_000_000L // all within Dec 14..Dec 16
+            insertTrip(dayStart, 10_000.0, RidePersona.CYCLING) { id ->
+                longTrackPoints(id, 28.6000 + i * 0.01, 77.2000, dayStart)
+            }
+        }
+
+        val prefs = context.getSharedPreferences(RecapPlaceResolver.PREFS_NAME, Context.MODE_PRIVATE)
+        val resolver = RecapPlaceResolver(prefs) { _, _, locale ->
+            Address(locale).apply {
+                locality = "Delhi"
+                countryCode = "IN"
+                countryName = "India"
+            }
+        }
+        val prepared = RecapVideoPipeline.loadPeriod(
+            rideDao = db.rideDao(),
+            placeResolver = resolver,
+            period = RecapPeriod.WEEK,
+            nowMillis = weekNow,
+            strings = AppStrings(),
+            languageCode = "en",
+        )!!
+
+        assertEquals(7, prepared.items.size)
+        assertEquals(8, prepared.selection.totalTripCount)
+        assertEquals(80.0, prepared.selection.totalKm, 1e-6)
+        assertEquals(1, prepared.selection.omittedCount)
+
+        val fullIds = prepared.items.mapTo(HashSet()) { it.rideId }
+        val (plan8, _) = RecapVideoPipeline.buildPlanAndTrips(prepared, fullIds, AppStrings(), imperial = false)!!
+        val text8 = RecapVideoPipeline.buildRecapText(prepared, prepared.items, plan8, AppStrings(), false, "en")
+        assertEquals(80.0, text8.totalKm!!, 1e-6)
+        assertTrue(text8.outroLines.first().startsWith("8 trips"))
+        assertTrue(text8.outroLines.any { it.contains("1 more trips") })
+        assertTrue(text8.outroLines.any { it.contains("8 Cycling") })
+
+        // Deselect one trip -> summary and export drop to 7 trips / 70 km, preserving the cap omission.
+        val activeSeven = prepared.items.drop(1)
+        val sevenIds = activeSeven.mapTo(HashSet()) { it.rideId }
+        val (plan7, _) = RecapVideoPipeline.buildPlanAndTrips(prepared, sevenIds, AppStrings(), imperial = false)!!
+        val text7 = RecapVideoPipeline.buildRecapText(prepared, activeSeven, plan7, AppStrings(), false, "en")
+        assertEquals(70.0, text7.totalKm!!, 1e-6)
+        assertTrue(text7.outroLines.first().startsWith("7 trips"))
+        assertTrue(text7.outroLines.any { it.contains("7 Cycling") })
+    }
+
+    @Test
+    fun `walking-speed AUTO resolves to WALK from trimmed track and cross-border switches countries`() = runBlocking {
+        // Trip 1: stored persona = AUTO, slow walking points (~1.25 m/s = 4.5 km/h) over ~2.2 km.
+        val walkAutoId = insertTrip(nov10Start, 2_200.0, RidePersona.AUTO) { id ->
+            (0..24).map { i ->
+                GPSPointEntity(
+                    rideId = id,
+                    latitude = 28.5000 + i * 0.0008, // ~89 m step
+                    longitude = 77.2000,
+                    altitude = 0.0,
+                    timestamp = nov10Start + i * 72_000L, // 89 m / 72 s ≈ 1.24 m/s (4.45 km/h)
+                    speed = 1.24f,
+                    accuracy = 4f,
+                    isPaused = false,
+                )
+            }
+        }
+
+        // Trip 2: long cross-border track (26.8 -> 28.2 lat, crossing India -> Nepal at 27.5 lat).
+        val crossBorderId = insertTrip(nov12Start, 160_000.0, RidePersona.CAR_DRIVE) { id ->
+            (0..20).map { i ->
+                GPSPointEntity(
+                    rideId = id,
+                    latitude = 26.80 + i * 0.07, // 26.80 -> 28.20 (border 27.50 cleanly inside trimmed points)
+                    longitude = 83.45 + i * 0.02,
+                    altitude = 0.0,
+                    timestamp = nov12Start + i * 600_000L,
+                    speed = 18f,
+                    accuracy = 5f,
+                    isPaused = false,
+                )
+            }
+        }
+
+        val prefs = context.getSharedPreferences(RecapPlaceResolver.PREFS_NAME, Context.MODE_PRIVATE)
+        val resolver = RecapPlaceResolver(prefs) { lat, _, locale ->
+            if (lat < 27.5) {
+                Address(locale).apply {
+                    locality = "Gorakhpur"
+                    countryCode = "IN"
+                    countryName = "India"
+                }
+            } else {
+                Address(locale).apply {
+                    locality = "Pokhara"
+                    countryCode = "NP"
+                    countryName = "Nepal"
+                }
+            }
+        }
+
+        val prepared = RecapVideoPipeline.loadPeriod(
+            rideDao = db.rideDao(),
+            placeResolver = resolver,
+            period = RecapPeriod.MONTH,
+            nowMillis = nowMillis,
+            strings = AppStrings(),
+            languageCode = "en",
+        )!!
+
+        val walkItem = prepared.items.first { it.rideId == walkAutoId }
+        assertEquals(RidePersona.WALK, walkItem.persona)
+        assertTrue(walkItem.hudLine.contains(AppStrings().personaWalk))
+        assertFalse(prepared.selection.personaCounts.containsKey(RidePersona.AUTO))
+        assertEquals(1, prepared.selection.personaCounts[RidePersona.WALK])
+
+        val crossItem = prepared.items.first { it.rideId == crossBorderId }
+        assertEquals(setOf("IN", "NP"), crossItem.visitedCountryCodes)
+        assertEquals(2, crossItem.countrySpans.size)
+        assertEquals(2, prepared.totalCountries)
+
+        val (plan, trips) = RecapVideoPipeline.buildPlanAndTrips(
+            prepared,
+            prepared.items.map { it.rideId }.toSet(),
+            AppStrings(),
+            imperial = false,
+        )!!
+        val text = RecapVideoPipeline.buildRecapText(prepared, prepared.items, plan, AppStrings(), false, "en")
+        assertTrue("Expected 2 countries in outro: ${text.outroLines}", text.outroLines.first().contains("2 countries"))
+        assertTrue(text.outroLines.any { it.contains("1 Walk") })
+
+        val composer = RecapFrameComposer(plan, trips, RecapVideoPipeline.buildFallbackKeyframes(prepared.items, plan), text)
+        val crossShot = plan.trips[1]
+        assertEquals(
+            "🇮🇳 India",
+            composer.countryLabelAt(crossShot.drawStart + (crossShot.drawEnd - crossShot.drawStart) * 0.1),
+        )
+        assertEquals(
+            "🇳🇵 Nepal",
+            composer.countryLabelAt(crossShot.drawStart + (crossShot.drawEnd - crossShot.drawStart) * 0.9),
+        )
     }
 
     private fun dummyItem(rideId: Long, idx: Int): RecapItemUi {

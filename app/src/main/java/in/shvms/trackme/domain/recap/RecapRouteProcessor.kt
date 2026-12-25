@@ -35,6 +35,7 @@ internal data class ProcessedRecapRoute(
     val anchorLng: Double?,
     val destinationLat: Double?,
     val destinationLng: Double?,
+    val trimmedAverageSpeedMps: Double? = null,
 )
 
 internal object RecapRouteProcessor {
@@ -45,6 +46,46 @@ internal object RecapRouteProcessor {
     private const val DOUGLAS_PEUCKER_FRACTION = 0.003
     private const val MIN_DP_EPSILON_DEGREES = 0.00003
 
+    /** Resolves [RidePersona.AUTO] by average speed per SCOPE_1.9.8 §13; keeps explicit personas. */
+    fun resolvePersonaBySpeed(
+        persona: RidePersona,
+        averageSpeedMps: Double?,
+    ): RidePersona {
+        if (persona != RidePersona.AUTO) return persona
+        val speedMps = averageSpeedMps?.takeIf { it.isFinite() && it > 0.0 } ?: return RidePersona.CYCLING
+        val kmh = speedMps * 3.6
+        return when {
+            kmh < 7.0 -> RidePersona.WALK
+            kmh < 15.0 -> RidePersona.RUN
+            kmh < 30.0 -> RidePersona.CYCLING
+            kmh < 55.0 -> RidePersona.BIKE_DRIVE
+            else -> RidePersona.CAR_DRIVE
+        }
+    }
+
+    internal fun trimmedAverageSpeedMps(trimmedPoints: List<GPSPointEntity>): Double? {
+        if (trimmedPoints.size < 2) return null
+        var activeMeters = 0.0
+        var activeSeconds = 0.0
+        for (i in 1 until trimmedPoints.size) {
+            val prev = trimmedPoints[i - 1]
+            val curr = trimmedPoints[i]
+            if (prev.isPaused || curr.isPaused) continue
+            val dtSec = (curr.timestamp - prev.timestamp) / 1000.0
+            if (dtSec > 0.0) {
+                activeMeters += RideGaps.haversineMetres(prev, curr)
+                activeSeconds += dtSec
+            }
+        }
+        if (activeSeconds > 0.0 && activeMeters > 0.0) {
+            return activeMeters / activeSeconds
+        }
+        val recordedSpeeds = trimmedPoints
+            .filter { !it.isPaused && it.speed.isFinite() && it.speed > 0f }
+            .map { it.speed.toDouble() }
+        return if (recordedSpeeds.isNotEmpty()) recordedSpeeds.average() else null
+    }
+
     private fun hiddenRoute() = ProcessedRecapRoute(
         coordinates = emptyList(),
         gapSegmentIndices = emptySet(),
@@ -54,6 +95,7 @@ internal object RecapRouteProcessor {
         anchorLng = null,
         destinationLat = null,
         destinationLng = null,
+        trimmedAverageSpeedMps = null,
     )
 
     fun process(
@@ -71,7 +113,9 @@ internal object RecapRouteProcessor {
             return hiddenRoute()
         }
 
-        val runs = RideGaps.recordedRuns(trimmed.points, persona)
+        val trimmedSpeedMps = trimmedAverageSpeedMps(trimmed.points)
+        val effectivePersona = resolvePersonaBySpeed(persona, trimmedSpeedMps)
+        val runs = RideGaps.recordedRuns(trimmed.points, effectivePersona)
         if (runs.isEmpty()) {
             return hiddenRoute()
         }
@@ -85,7 +129,7 @@ internal object RecapRouteProcessor {
         val epsilon = max(MIN_DP_EPSILON_DEGREES, diagDegrees * DOUGLAS_PEUCKER_FRACTION)
 
         val cleanedRuns = runs.mapNotNull { run ->
-            val despiked = dropSpikesAndJitter(run, persona)
+            val despiked = dropSpikesAndJitter(run, effectivePersona)
             if (despiked.size < 2) null
             else chaikinOnce(douglasPeucker(despiked, epsilon))
         }
@@ -119,6 +163,7 @@ internal object RecapRouteProcessor {
             anchorLng = first.longitude,
             destinationLat = last.latitude,
             destinationLng = last.longitude,
+            trimmedAverageSpeedMps = trimmedSpeedMps,
         )
     }
 

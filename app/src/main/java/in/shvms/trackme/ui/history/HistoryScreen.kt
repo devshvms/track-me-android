@@ -126,6 +126,12 @@ fun HistoryScreen(
         }
     }
 
+    LaunchedEffect(rxRecapEnabled) {
+        if (!rxRecapEnabled) {
+            recapDialogPeriod = null
+        }
+    }
+
     fun showCustomDatePicker(selectStart: Boolean) {
         val initial = java.util.Calendar.getInstance().apply {
             timeInMillis = if (selectStart) customStartMillis else customEndMillis
@@ -595,12 +601,14 @@ fun HistoryScreen(
         )
     }
 
-    recapDialogPeriod?.let { period ->
-        RecapVideoDialog(
-            initialPeriod = period,
-            source = recapDialogSource,
-            onDismiss = { recapDialogPeriod = null },
-        )
+    if (rxRecapEnabled) {
+        recapDialogPeriod?.let { period ->
+            RecapVideoDialog(
+                initialPeriod = period,
+                source = recapDialogSource,
+                onDismiss = { recapDialogPeriod = null },
+            )
+        }
     }
 }
 
