@@ -127,7 +127,7 @@ internal fun WorldHomeScreen(
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                         Text(level, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("$region · " + assets.text("world_n_of_total", progress.done, trail.checkpoints.size),
-                            style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (onSelectWorld != null) ViewSwitch(true, onSelectWorld)

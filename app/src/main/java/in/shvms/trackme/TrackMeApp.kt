@@ -31,6 +31,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class TrackMeApp : Application() {
+    internal val homeExposure = `in`.shvms.trackme.ui.world.HomeExposure()
+    internal val homeDefaultArm by lazy { `in`.shvms.trackme.ui.world.loadHomeDefault(this) }
+
     lateinit var database: AppDatabase
     lateinit var homeDashboardRepository: `in`.shvms.trackme.data.local.HomeDashboardRepository
         private set
@@ -205,6 +208,8 @@ class TrackMeApp : Application() {
         // preference contents alone — so the walkthrough would never show for anyone. The gate
         // has to read the file while it is still genuinely empty. See OnboardingGate.
         onboardingState = `in`.shvms.trackme.ui.onboarding.OnboardingGate.resolve(this)
+        // Keep the install cohort across updates even if the World flag is initially off.
+        homeDefaultArm
 
         if (BuildConfig.STRICT_MODE) {
             StrictMode.setThreadPolicy(

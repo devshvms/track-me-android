@@ -64,4 +64,24 @@ class WorldProgressTest {
         assertEquals(listOf("lt10", "10_30", "10_30", "30_120", "30_120", "gt120"),
             listOf(9L, 10L, 29L, 30L, 119L, 120L).map(::viewSessionBucket))
     }
+
+    @Test fun bundledSeasonsAndDayBoundariesMatchRenderer() {
+        val data = asset("fallback/fallback-manifest")
+        assertEquals("winterSnow-night.webp", fallbackFrame(data, "unknown", 0, 6.79))
+        assertEquals("winterSnow-day.webp", fallbackFrame(data, "ZZ", 0, 6.8))
+        assertEquals("winterMild-night.webp", fallbackFrame(data, "in", 0, 17.6))
+        assertEquals("monsoon-day.webp", fallbackFrame(data, "IN", 6, 5.8))
+        assertEquals("autumnDry-night.webp", fallbackFrame(data, "IN", 10, 18.7))
+        val files = mutableSetOf<String>()
+        for (code in data.getJSONObject("countries").keys()) {
+            for (month in 0..11) for (hour in listOf(0.0, 12.0)) {
+                val name = requireNotNull(fallbackFrame(data, code, month, hour))
+                files.add(name)
+                assertTrue(name, File("src/main/assets/world/fallback", name).isFile)
+            }
+        }
+        assertEquals(16, files.size)
+        assertNull(fallbackFrame(data, "ZZ", 12, 10.0))
+        assertNull(fallbackFrame(data.put("version", 2), "ZZ", 0, 10.0))
+    }
 }

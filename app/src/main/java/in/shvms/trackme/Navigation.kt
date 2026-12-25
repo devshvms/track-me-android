@@ -170,7 +170,7 @@ fun MainNavigation() {
     // foregroundServiceType="location" Service that the composable does not own, and Home's
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
-    val exposure = remember { `in`.shvms.trackme.ui.world.HomeExposure() }
+    val exposure = app.homeExposure
     val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
     var worldVisible by remember { mutableStateOf(false) }
     val hideNavigation = choice.gamified && currentRoute == "home" && worldVisible

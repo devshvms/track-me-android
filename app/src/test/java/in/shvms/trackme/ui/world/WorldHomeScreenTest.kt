@@ -62,4 +62,27 @@ class WorldHomeScreenTest {
         exposure.selected(false)
         assertEquals("toggle", exposure.shown(false))
     }
+
+    @Test fun firstLaunchDrawSurvivesUpdateAndManualOverride() {
+        val prefs = org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences("fresh-test", 0)
+        assertEquals("world", storedHomeArm(prefs, { true }, { true }))
+        prefs.edit().putBoolean("gamified", false).apply()
+        assertEquals("world", storedHomeArm(prefs, { error("reclassified") }, { error("rerolled") }))
+        assertEquals(false, prefs.getBoolean("gamified", true))
+    }
+
+    @Test fun upgradedInstallStaysClassicWithoutDrawing() {
+        val prefs = org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences("upgrade-test", 0)
+        assertEquals("existing", storedHomeArm(prefs, { false }, { error("unexpected draw") }))
+        assertEquals("existing", storedHomeArm(prefs, { true }, { true }))
+    }
+
+    @Test fun installTimeRejectsInvalidAndUpdatedPackages() {
+        assertEquals(false, isFreshHomeInstall(0, 0))
+        assertEquals(false, isFreshHomeInstall(3000, 2000))
+        assertEquals(true, isFreshHomeInstall(3000, 63000))
+        assertEquals(false, isFreshHomeInstall(3000, 63001))
+    }
 }

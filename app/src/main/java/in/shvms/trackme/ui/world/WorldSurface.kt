@@ -34,9 +34,28 @@ import java.util.Locale
 
 private const val PAGE = "file:///android_asset/world/world.html"
 
+// Month is zero-based, as in Calendar and the renderer. No location permission.
+internal fun fallbackFrame(data: JSONObject, country: String, month: Int, hour: Double): String? =
+    runCatching {
+        require(data.getInt("version") == 1 && month in 0..11 && hour >= 0 && hour < 24)
+        val countries = data.getJSONObject("countries")
+        val months = countries.optJSONArray(country.uppercase(Locale.ROOT))
+            ?: countries.getJSONArray(data.getString("defaultCountry"))
+        val season = months.getString(month)
+        val bounds = data.getJSONObject("dayBounds")
+        val daylight = (if (season.startsWith("winter")) bounds.optJSONObject("winter") else null)
+            ?: bounds.getJSONObject("default")
+        val day = hour >= daylight.getDouble("sunriseHour") && hour < daylight.getDouble("sunsetHour")
+        data.getJSONObject("frames").getJSONObject(season).getString(if (day) "day" else "night")
+    }.getOrNull()
+
+private fun worldCountry() =
+    android.content.res.Resources.getSystem().configuration.locales.get(0)?.country.orEmpty()
+
 internal class WorldAssets(context: Context, language: String) {
     private fun read(context: Context, name: String) = context.assets.open("world/$name.json")
         .bufferedReader().use { JSONObject(it.readText()) }
+    val fallbackManifest = runCatching { read(context, "fallback/fallback-manifest") }.getOrNull()
     val data = read(context, "checkpoints")
     val trail = WorldTrail(data)
     val lang = language.take(2).lowercase().takeIf { it in setOf("hi","de","fr","ja","es","zh") } ?: "en"
@@ -99,7 +118,7 @@ internal fun WorldSurface(
         battery -> "battery"
         else -> failure
     }
-    // TASK-459 will replace these local, offline trail illustrations.
+    // Emergency cover while decoding or if the bundled frame cannot be read.
     val art = when (progress.level) {
         1 -> R.drawable.progress_trail_starter_town
         2 -> R.drawable.progress_trail_moving_river_bridge
@@ -109,15 +128,26 @@ internal fun WorldSurface(
         else -> R.drawable.progress_trail_pathfinder_harbour
     }
     val cache = remember(assets) { File(context.cacheDir, "world-${assets.lang}.png") }
-    val frame by produceState<android.graphics.Bitmap?>(null, cache) {
+    val frame by produceState<android.graphics.Bitmap?>(null, cache, fallback, running) {
+        if (!running) return@produceState
         value = withContext(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(cache.path) }.getOrNull()
+            val cached = if (fallback == null && cache.isFile) {
+                runCatching { BitmapFactory.decodeFile(cache.path) }.getOrNull()
+            } else null
+            cached ?: runCatching {
+                val now = Calendar.getInstance()
+                val hour = now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60.0
+                val name = assets.fallbackManifest?.let {
+                    fallbackFrame(it, worldCountry(), now.get(Calendar.MONTH), hour)
+                } ?: return@runCatching null
+                context.assets.open("world/fallback/$name").use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
         }
     }
     @Composable fun cover(opacity: Float = 1f) {
         val modifier = Modifier.fillMaxSize().alpha(opacity).background(Color(0xFF10293D))
         val cached = frame
-        if (cached != null && fallback == null) Image(cached.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
+        if (cached != null) Image(cached.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
         else Image(painterResource(art), null, modifier, contentScale = ContentScale.Crop)
     }
     DisposableEffect(lifecycle) {
@@ -214,7 +244,7 @@ internal fun WorldSurface(
             } else {
                 web.onResume()
                 val now = Calendar.getInstance()
-                val country = android.content.res.Resources.getSystem().configuration.locales.get(0)?.country.orEmpty()
+                val country = worldCountry()
                 bridge.setSeason(country.takeIf { it.matches(Regex("[A-Z]{2}")) } ?: "ZZ", now.get(Calendar.MONTH))
                 bridge.setTime(now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60.0)
                 bridge.setProgress(progress.minutes)

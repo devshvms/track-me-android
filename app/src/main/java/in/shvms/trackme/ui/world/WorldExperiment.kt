@@ -20,6 +20,34 @@ internal fun worldEvent(name: String, vararg values: Pair<String, Any>) {
     if (AnalyticsManager.isTelemetryEnabled.value) PostHog.capture(name, properties = mapOf(*values))
 }
 
+// Persist the draw on first launch, even offline or before rollout. No exposure or
+// analytics event is produced until Home is enabled. User selection has a separate key.
+internal fun loadHomeDefault(context: Context): String {
+    val prefs = context.getSharedPreferences(WORLD_PREFS, Context.MODE_PRIVATE)
+    return storedHomeArm(prefs, {
+        runCatching {
+            @Suppress("DEPRECATION")
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            isFreshHomeInstall(info.firstInstallTime, info.lastUpdateTime)
+        }.getOrDefault(false)
+    }, Random::nextBoolean)
+}
+
+internal fun isFreshHomeInstall(first: Long, updated: Long): Boolean =
+    first > 0 && updated - first in 0L..InstallEventPolicy.FRESH_INSTALL_TOLERANCE_MS
+
+internal fun storedHomeArm(
+    prefs: android.content.SharedPreferences,
+    fresh: () -> Boolean,
+    draw: () -> Boolean,
+): String {
+    prefs.getString("arm", null)?.let { return it }
+    val newInstall = fresh()
+    return chooseWorldArm(newInstall, newInstall && draw()).also {
+        prefs.edit().putString("arm", it).apply()
+    }
+}
+
 @Composable
 internal fun rememberHomeChoice(app: TrackMeApp): HomeChoice {
     val flags by app.featureFlagsManager.flags.collectAsStateWithLifecycle()
@@ -31,17 +59,7 @@ internal fun rememberHomeChoice(app: TrackMeApp): HomeChoice {
         }
     }
     if (flags[FeatureFlag.RX_HOME_WORLD] != true) return HomeChoice(false)
-    val arm = remember {
-        prefs.getString("arm", null) ?: run {
-            val fresh = runCatching {
-                @Suppress("DEPRECATION")
-                val info = app.packageManager.getPackageInfo(app.packageName, 0)
-                info.firstInstallTime > 0 && info.lastUpdateTime - info.firstInstallTime in
-                    0L..InstallEventPolicy.FRESH_INSTALL_TOLERANCE_MS
-            }.getOrDefault(false)
-            chooseWorldArm(fresh, Random.nextBoolean()).also { prefs.edit().putString("arm", it).apply() }
-        }
-    }
+    val arm = app.homeDefaultArm
     val default = arm == "world"
     var selected by remember { mutableStateOf(prefs.getBoolean("gamified", default)) }
     var hint by remember { mutableStateOf(arm == "existing" && !prefs.getBoolean("hintShown", false)) }
@@ -75,7 +93,7 @@ internal data class HomeChoice(
     val select: ((Boolean) -> Unit)? = null,
 )
 
-// MainNavigation owns this across Home disposal, resumed rides and tab changes.
+// One instance per application process, including activity recreation and tab changes.
 internal class HomeExposure {
     private var launched = false
     private var pendingSelection: Boolean? = null
