@@ -185,6 +185,13 @@ internal object HomeIdleBackdrop {
 
 @Composable
 fun HomeScreen(
+    worldEnabled: Boolean = false,
+    onSelectWorld: ((Boolean) -> Unit)? = null,
+    onHomeShown: (Boolean) -> Unit = {},
+    showWorldHint: Boolean = false,
+    dismissWorldHint: () -> Unit = {},
+    onWorldVisibility: (Boolean) -> Unit = {},
+    onOpenSettingsTab: () -> Unit = {},
     onOpenCommunity: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenProgress: () -> Unit = {},
@@ -252,6 +259,24 @@ fun HomeScreen(
         isTrackingIdle = uiState.trackingState == TrackingState.IDLE,
         explicitGroupMap = explicitGroupMap,
     )
+    val locationPermissionRevokedNotice by app.locationPermissionRevokedNotice.collectAsState()
+    // Keep the existing dashboard whenever it owns an actionable notice or a live session.
+    val canSwitchHome = presentationMode == HomePresentationMode.IDLE_DASHBOARD &&
+        !showDiscardRideDialog && !showStandbyOneTapNotice && !locationPermissionRevokedNotice &&
+        !uiState.isStandbyActive && uiState.watcherInboxInvite == null &&
+        uiState.liveShareState.status != LiveShareStatus.ACTIVE &&
+        uiState.liveShareState.status != LiveShareStatus.STARTING
+    val showWorld = worldEnabled && canSwitchHome
+    val worldLanguage by app.preferencesManager.appLanguage.collectAsState()
+    if (canSwitchHome && onSelectWorld != null) {
+        `in`.shvms.trackme.ui.world.TrackHomeView(worldEnabled, onHomeShown)
+    }
+    if (worldEnabled) {
+        DisposableEffect(showWorld) {
+            onWorldVisibility(showWorld)
+            onDispose { onWorldVisibility(false) }
+        }
+    }
     val isInteractiveMap = presentationMode != HomePresentationMode.IDLE_DASHBOARD
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var isLifecycleVisible by remember { mutableStateOf(true) }
@@ -385,7 +410,6 @@ fun HomeScreen(
         explicitGroupMap = false
     }
     val recoveryNotice by app.recoveryNotice.collectAsState()
-    val locationPermissionRevokedNotice by app.locationPermissionRevokedNotice.collectAsState()
     // B1: durable one-shot post-ride reveal (null unless a good ride was just saved).
     val pendingReveal by app.pendingRevealStore.pending.collectAsState()
     // B2: weekly recap for a completed week (null unless one is pending on foreground).
@@ -1075,6 +1099,7 @@ fun HomeScreen(
 
     // B1: surface the post-ride reveal once, when Home is composed after a good ride. Telemetry
     // fires only when the reveal is actually shown (keyed on ride ID → exactly once per reveal).
+    var worldReplayRide by remember { mutableStateOf<Long?>(null) }
     pendingReveal?.let { reveal ->
         LaunchedEffect(reveal.rideId) {
             `in`.shvms.trackme.analytics.AnalyticsManager.trackPostRideRevealShown(reveal.revealType)
@@ -1085,6 +1110,7 @@ fun HomeScreen(
             autoTripChainingEnabled = uiState.autoTripChainingEnabled,
             onEnableHandsFree = viewModel::enableHandsFreeFromPostRideReveal,
             onDismiss = {
+                if (worldEnabled) worldReplayRide = reveal.rideId
                 app.pendingRevealStore.consume(reveal.rideId)
                 // B4: dismissing a good-ride reveal is a peak moment — ask an eligible, happy
                 // user for a review (self-gated by ReviewPromptPolicy; OS throttles on top).
@@ -1179,13 +1205,13 @@ fun HomeScreen(
     var dashboardEntryTracked by remember { mutableStateOf(false) }
     var dashboardInsightTracked by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(
-        presentationMode,
+        presentationMode, showWorld,
         uiState.dashboardSummaryResolved,
         uiState.isDashboardReconciling,
         uiState.dashboardSummary.historyBucket,
         uiState.dashboardSummary.insight,
     ) {
-        if (presentationMode != HomePresentationMode.IDLE_DASHBOARD) {
+        if (showWorld || presentationMode != HomePresentationMode.IDLE_DASHBOARD) {
             dashboardEntryTracked = false
             dashboardInsightTracked = null
         } else if (uiState.dashboardSummaryResolved &&
@@ -1202,8 +1228,8 @@ fun HomeScreen(
             }
         }
     }
-    LaunchedEffect(presentationMode, uiState.dashboardSummary.latestActivity?.localId) {
-        if (presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
+    LaunchedEffect(presentationMode, showWorld, uiState.dashboardSummary.latestActivity?.localId) {
+        if (!showWorld && presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
             uiState.dashboardSummary.latestActivity?.localId?.let(viewModel::loadDashboardRoute)
         }
     }
@@ -1342,7 +1368,7 @@ fun HomeScreen(
             onDismissRequest = { showDashboardPersonaPicker = false },
             title = { Text(strings.dashboardChangeActivity) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     RidePersona.entries.forEach { persona ->
                         TextButton(
                             onClick = {
@@ -1359,7 +1385,18 @@ fun HomeScreen(
                     }
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                TextButton(onClick = {
+                    showDashboardPersonaPicker = false
+                    if (!rxLiveRide && groupSession.isActive) {
+                        messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
+                    } else {
+                        showHomeSharing = true
+                    }
+                }) {
+                    Text(if (rxLiveRide) strings.liveRideShareLiveSwitch else strings.liveShareButton)
+                }
+            },
             dismissButton = {
                 TextButton(onClick = { showDashboardPersonaPicker = false }) {
                     Text(strings.cancel)
@@ -1538,6 +1575,32 @@ fun HomeScreen(
                 onRemoveWatcher = viewModel::removeTrustedWatcher,
             )
         }
+    }
+
+    if (showWorld) {
+        `in`.shvms.trackme.ui.world.WorldHomeScreen(
+            summary = uiState.dashboardSummary,
+            replayMinutes = uiState.dashboardSummary.latestActivity
+                ?.takeIf { it.localId == worldReplayRide }?.activeDurationMillis?.div(60_000.0),
+            onReplayConsumed = { worldReplayRide = null },
+            resolved = uiState.dashboardSummaryResolved && !uiState.isDashboardReconciling,
+            language = worldLanguage,
+            motion = systemAnimationsEnabled,
+            mode = strings.personaLabel(uiState.selectedDashboardPersona),
+            onStart = {
+                val method = if (dashboardSelectionCameFromPicker) ActivityStartMethod.PERSONA_PICKER
+                    else ActivityStartMethod.PRIMARY
+                dashboardSelectionCameFromPicker = false
+                beginDashboardStart(uiState.selectedDashboardPersona, method)
+            },
+            onMode = { showDashboardPersonaPicker = true },
+            onHistory = onOpenHistory,
+            onSelectWorld = onSelectWorld,
+            imperial = imperialUnits == "imperial",
+            onSettings = onOpenSettingsTab,
+            onProgress = onOpenProgress,
+        )
+        return
     }
 
     Scaffold(
@@ -2240,6 +2303,10 @@ fun HomeScreen(
                     ) + fadeOut(tween(300, easing = FastOutLinearInEasing))
                 } else ExitTransition.None,
             ) {
+                Column(Modifier.fillMaxSize()) {
+                    if (canSwitchHome && onSelectWorld != null) {
+                        `in`.shvms.trackme.ui.world.ClassicSwitch(worldLanguage, showWorldHint, dismissWorldHint, onSelectWorld)
+                    }
                 HomeDashboardScreen(
                     summary = uiState.dashboardSummary,
                     routePoints = dashboardRoute,
@@ -2320,6 +2387,7 @@ fun HomeScreen(
                     },
                     onDismissHandsFreeTip = viewModel::dismissHandsFreeTip,
                 )
+                }
             }
 
             // TASK-393: one-time notice for riders who had idle hands-free standby enabled pre-1.9.6.
