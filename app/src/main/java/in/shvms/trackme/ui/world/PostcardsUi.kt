@@ -63,6 +63,7 @@ import kotlinx.coroutines.withContext
 
 private val PostcardInk = Color(0xFF10293D)
 private val PostcardGlow = Color(0xFF68EAF1)
+private val PostcardGold = Color(0xFFEAB308)
 
 /**
  * TASK-458 / SCOPE_1.9.8 §16: 3-column postcard album shown inside the level sheet when
@@ -83,7 +84,7 @@ internal fun PostcardAlbumSection(
     Column(modifier.fillMaxWidth()) {
         val unlockedCount = states.count { it.unlocked }
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(bottom = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -99,6 +100,12 @@ internal fun PostcardAlbumSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Text(
+            strings.postcardsAlbumSub,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
 
         val rows = remember(states) { states.chunked(3) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -153,7 +160,11 @@ private fun PostcardTile(
                 .aspectRatio(0.8f)
                 .clip(shape)
                 .background(PostcardInk)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+                .border(
+                    width = if (!state.seen) 1.5.dp else 1.dp,
+                    color = if (!state.seen) PostcardGold else MaterialTheme.colorScheme.outlineVariant,
+                    shape = shape,
+                )
                 .clickable(onClick = onClick)
                 .semantics(mergeDescendants = true) {
                     contentDescription = if (!state.seen) {
@@ -192,14 +203,23 @@ private fun PostcardTile(
                 )
             }
             if (!state.seen) {
-                Box(
-                    Modifier
+                // Board (`#artboard-Postcards`, Product 12:08): "New" tag replaces gold dot on tiles.
+                Surface(
+                    shape = CircleShape,
+                    color = PostcardGold,
+                    modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(PostcardGlow),
-                )
+                        .padding(6.dp),
+                ) {
+                    Text(
+                        text = strings.postcardsNewTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PostcardInk,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
         }
     } else {
@@ -271,6 +291,7 @@ internal fun PostcardDetailDialog(
     passedPersona: RidePersona? = null,
     showPassedLine: Boolean = false,
     onSeenMarked: () -> Unit = {},
+    onSeeAll: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -310,10 +331,25 @@ internal fun PostcardDetailDialog(
             contentColor = Color.White,
         ) {
             Column(
-                modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 24.dp),
+                modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
+                if (showPassedLine) {
+                    Surface(
+                        shape = CircleShape,
+                        color = PostcardGold.copy(alpha = 0.16f),
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    ) {
+                        Text(
+                            text = strings.postcardNew,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PostcardGold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
@@ -376,6 +412,24 @@ internal fun PostcardDetailDialog(
                         Text(strings.postcardShare, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.TextButton(
+                    onClick = { (onSeeAll ?: onDismiss)() },
+                ) {
+                    Text(
+                        text = strings.postcardsSeeAll,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PostcardGlow,
+                    )
+                }
+                Text(
+                    text = strings.postcardsPrivacy,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.6f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
     }

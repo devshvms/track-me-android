@@ -199,4 +199,42 @@ class PostcardStoreTest {
         assertEquals("${app.packageName}.provider", stream.authority)
         assertTrue(File(File(app.cacheDir, AppConfig.EXPORT_DIR_NAME), "postcard_lighthouse.png").isFile)
     }
+
+    @Test
+    fun `four 1208 board texts present in 7 languages and card date omits year`() {
+        val en = getAppStrings("en")
+        assertEquals("One for each place you pass in TrackMe World.", en.postcardsAlbumSub)
+        assertEquals("See all postcards", en.postcardsSeeAll)
+        assertEquals("Imaginary places only. The picture never shows where you really went.", en.postcardsPrivacy)
+        assertEquals("New", en.postcardsNewTag)
+
+        for (lang in SUPPORTED_LANGUAGE_CODES) {
+            val s = getAppStrings(lang)
+            assertTrue("postcardsAlbumSub blank in $lang", s.postcardsAlbumSub.isNotBlank())
+            assertTrue("postcardsSeeAll blank in $lang", s.postcardsSeeAll.isNotBlank())
+            assertTrue("postcardsPrivacy blank in $lang", s.postcardsPrivacy.isNotBlank())
+            assertTrue("postcardsNewTag blank in $lang", s.postcardsNewTag.isNotBlank())
+            if (lang != "en") {
+                assertFalse("postcardsAlbumSub English in $lang", s.postcardsAlbumSub == en.postcardsAlbumSub)
+                assertFalse("postcardsSeeAll English in $lang", s.postcardsSeeAll == en.postcardsSeeAll)
+                assertFalse("postcardsPrivacy English in $lang", s.postcardsPrivacy == en.postcardsPrivacy)
+                assertFalse("worldLastTrip English in $lang", s.worldLastTrip == en.worldLastTrip)
+                assertFalse("dashboardThisWeek English in $lang", s.dashboardThisWeek == en.dashboardThisWeek)
+                assertFalse("personaWalk English in $lang", s.personaLabel(RidePersona.WALK) == en.personaLabel(RidePersona.WALK))
+            }
+        }
+
+        // Dec 25, 2026 UTC
+        val dec25 = java.time.LocalDate.of(2026, 12, 25)
+            .atTime(12, 0)
+            .toInstant(java.time.ZoneOffset.UTC)
+            .toEpochMilli()
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val us = Postcards.formatCardDate(dec25, Locale.US, utc)
+        val gb = Postcards.formatCardDate(dec25, Locale.UK, utc)
+        val de = Postcards.formatCardDate(dec25, Locale.GERMANY, utc)
+        assertTrue("Expected Dec & 25 without year in en-US, got $us", us.contains("Dec") && us.contains("25") && !us.contains("2026"))
+        assertTrue("Expected 25 & Dec without year in en-GB, got $gb", gb.contains("25") && gb.contains("Dec") && !gb.contains("2026"))
+        assertTrue("Expected 25 & Dez without year in de, got $de", de.contains("25") && de.contains("Dez") && !de.contains("2026"))
+    }
 }

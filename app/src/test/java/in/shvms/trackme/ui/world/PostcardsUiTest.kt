@@ -93,6 +93,8 @@ class PostcardsUiTest {
         }
 
         rule.onNodeWithText(strings.postcardsTitle).assertIsDisplayed()
+        rule.onNodeWithText(strings.postcardsAlbumSub).assertIsDisplayed()
+        rule.onNodeWithText(strings.postcardsNewTag).assertIsDisplayed()
         rule.onNodeWithText("Marina").assertIsDisplayed()
         rule.onNodeWithText("Lighthouse").assertIsDisplayed()
         rule.onNodeWithText("Seaside Park").assertDoesNotExist()
@@ -102,12 +104,15 @@ class PostcardsUiTest {
 
         rule.onNodeWithText("Lighthouse").performClick()
         rule.onNodeWithText(strings.postcardShare).assertIsDisplayed()
+        rule.onNodeWithText(strings.postcardsSeeAll).assertIsDisplayed()
+        rule.onNodeWithText(strings.postcardsPrivacy).assertIsDisplayed()
         rule.onNodeWithText(strings.close).assertIsDisplayed()
         rule.waitUntil(5_000) { "lighthouse" in store.seenIds() }
         assertTrue("lighthouse" in store.seenIds())
 
         rule.onNodeWithText(strings.close).performClick()
         rule.onNodeWithText(strings.postcardShare).assertDoesNotExist()
+        rule.onNodeWithText(strings.postcardsNewTag).assertDoesNotExist()
     }
 
     @Test
