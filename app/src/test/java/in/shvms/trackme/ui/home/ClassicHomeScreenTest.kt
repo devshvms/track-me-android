@@ -39,6 +39,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -624,6 +625,116 @@ class ClassicHomeScreenTest {
             .performScrollToNode(hasTestTag("home_classic_level_card"))
         composeRule.onNodeWithText("164 / 600分").assertIsDisplayed()
         composeRule.onNodeWithText("164 / 600 min").assertDoesNotExist()
+    }
+
+    @Test
+    fun `classic start dock pins just above bottom nav bar and live ride card scrolls clear of it`() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                TrackMeTheme(themeMode = 1) {
+                    Scaffold(
+                        bottomBar = {
+                            Box(modifier = Modifier.testTag("test_bottom_bar")) {
+                                `in`.shvms.trackme.ClassicBottomNavigationBar(
+                                    items = listOf(strings.navHome, strings.navHistory, strings.navYou),
+                                    icons = listOf(Icons.Outlined.Home, Icons.Outlined.Schedule, Icons.Outlined.Person),
+                                    routes = listOf("home", "history", "settings"),
+                                    selectedItem = 0,
+                                    showBulletinBadge = false,
+                                    onSelectRoute = {},
+                                )
+                            }
+                        },
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(bottom = innerPadding.calculateBottomPadding()),
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                `in`.shvms.trackme.ui.world.ClassicSwitch("en", false, {}) {}
+                                HomeDashboardScreen(
+                                    summary = sampleSummary(),
+                                    routePoints = sampleRoute,
+                                    isSummaryResolved = true,
+                                    isReconciling = false,
+                                    groupActive = false,
+                                    groupMemberCount = 0,
+                                    syncNeedsAction = false,
+                                    isOffline = false,
+                                    locationPermissionRevoked = false,
+                                    imperial = false,
+                                    onOpenRecent = { _, _ -> },
+                                    onOpenHistory = {},
+                                    onOpenCommunity = {},
+                                    onOpenProgress = {},
+                                    onOpenGroupMap = {},
+                                    onCreateGroup = {},
+                                    onJoinGroup = {},
+                                    onOpenSettings = {},
+                                    onDismissPermissionNotice = {},
+                                    onOpenLiveSharing = {},
+                                    rxLiveRide = true,
+                                    liveRideState = LiveRideState(),
+                                    classicLayoutOn = true,
+                                    classicWeekGoal = 3,
+                                    classicRecapReady = true,
+                                    recapStats = `in`.shvms.trackme.domain.home.HomeRecapStats(
+                                        period = ClassicRecapPeriod.MONTH,
+                                        startMillis = LocalDate.of(2026, 12, 1)
+                                            .atStartOfDay(java.time.ZoneOffset.UTC)
+                                            .toInstant()
+                                            .toEpochMilli(),
+                                        trips = 19,
+                                        distanceKm = 370.0,
+                                        countries = 1,
+                                    ),
+                                    onOpenRecap = {},
+                                    onSelectWeekGoal = {},
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 20.dp)
+                                    .padding(bottom = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                ClassicStartDock(
+                                    selectedPersona = RidePersona.WALK,
+                                    personaLabel = strings.personaLabel(RidePersona.WALK),
+                                    changeActivityLabel = strings.dashboardChangeActivity,
+                                    startLabel = strings.notifReadyForNextTripStartAction,
+                                    onOpenStartSheet = {},
+                                    onStartImmediately = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val barTop = composeRule.onNodeWithTag("test_bottom_bar").getUnclippedBoundsInRoot().top
+        val startBottom = composeRule.onNodeWithTag("classic_start_button").getUnclippedBoundsInRoot().bottom
+        val gapToBar = barTop - startBottom
+        assertTrue("Expected dock pinned just above tab bar (<= 24dp gap), got $gapToBar", gapToBar in 0.dp..24.dp)
+
+        composeRule.onNodeWithTag("home_dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("home_live_ride_card"))
+        composeRule.waitForIdle()
+
+        val liveCardBottom = composeRule.onNodeWithTag("home_live_ride_card").getUnclippedBoundsInRoot().bottom
+        val startTop = composeRule.onNodeWithTag("classic_start_button").getUnclippedBoundsInRoot().top
+        val chipTop = composeRule.onNodeWithTag("classic_activity_chip").getUnclippedBoundsInRoot().top
+        assertTrue("Live ride card ($liveCardBottom) overlaps Start button ($startTop)", liveCardBottom <= startTop)
+        assertTrue("Live ride card ($liveCardBottom) overlaps activity chip ($chipTop)", liveCardBottom <= chipTop)
+
+        val out = File("build/classic-home-renders").apply { mkdirs() }
+        FileOutputStream(File(out, "android_classic_home_m12_dock_fix.png")).use {
+            drawRootWindow().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
     }
 
     private fun drawRootWindow(): Bitmap {

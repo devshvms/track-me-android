@@ -2556,11 +2556,13 @@ fun HomeScreen(
             ) {
                 if (classicLayoutOn) {
                     Column(
+                        // NavHost already consumes Scaffold's bottomBar + system navigationBars
+                        // inset via innerPadding; do not add navigationBarsPadding() here or
+                        // 3-button nav bars push the dock upward over the last card.
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .padding(horizontal = 20.dp)
-                            .padding(bottom = 14.dp),
+                            .padding(bottom = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         minutesUntilSunset?.let { minutes ->
