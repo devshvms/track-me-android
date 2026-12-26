@@ -186,9 +186,10 @@ internal fun HomeDashboardScreen(
             start = 16.dp,
             top = if (classicLayoutOn) 8.dp else 16.dp,
             end = 16.dp,
-            // Classic Start button floats below the deck container; legacy radial launcher + mode
-            // strip overlay the list bottom directly.
-            bottom = if (classicLayoutOn) 24.dp else 252.dp,
+            // Classic Start dock overlays the bottom of the deck (68dp button + 8dp vertical +
+            // 12dp bottom + optional 24dp hint line), so 112dp lets the last card scroll clear.
+            // Legacy radial launcher + mode strip overlay the list bottom directly.
+            bottom = if (classicLayoutOn) 112.dp else 252.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(if (classicLayoutOn) 12.dp else 14.dp),
     ) {
