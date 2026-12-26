@@ -45,11 +45,28 @@ class WorldHomeScreenTest {
         rule.onNodeWithText(strings.liveRideTitle).assertDoesNotExist()
         rule.onNodeWithText(strings.liveShareButton).assertDoesNotExist()
         rule.onNodeWithText("Walk").assertIsDisplayed().performClick()
-        rule.onNodeWithText(strings.notifReadyForNextTripStartAction).assertIsDisplayed().performClick()
+        rule.onNodeWithText(strings.classicRecapReadyTitle).assertDoesNotExist()
+        rule.onNodeWithContentDescription(strings.notifReadyForNextTripStartAction).assertIsDisplayed().performClick()
         rule.onNodeWithText("2026").performClick()
         assertEquals(1, starts)
         assertEquals(1, modes)
         assertEquals(false, choice)
+    }
+
+    @Test fun readyRecapOpensWithoutStartingARide() {
+        var opens = 0
+        rule.setContent {
+            WorldHomeScreen(
+                summary = HomeDashboardSummary.empty(0), resolved = true, language = "en", motion = false,
+                mode = "Walk", onStart = { error("unexpected start") }, onMode = {}, onHistory = {},
+                onSelectWorld = {}, imperial = false, onSettings = {}, onProgress = {},
+                onRecap = { opens++ },
+            )
+        }
+        val watch = AppStrings().liveRideWatchAction
+        rule.waitUntil(10000) { rule.onAllNodesWithText(watch).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(watch).assertIsDisplayed().performClick()
+        assertEquals(1, opens)
     }
 
     @Test fun resumeAndTabReturnDoNotCountAsLaunch() {

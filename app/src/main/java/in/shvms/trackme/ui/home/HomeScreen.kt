@@ -202,6 +202,7 @@ fun HomeScreen(
     onOpenRideDetailWithExport: (Long) -> Unit = onOpenRideDetail,
     scrollToTopRequest: Int = 0,
     classicLayoutOn: Boolean = false,
+    recapPeriod: `in`.shvms.trackme.domain.home.ClassicRecapPeriod? = null,
     classicRecapReady: Boolean = false,
     onOpenRecap: (() -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(
@@ -1240,7 +1241,7 @@ fun HomeScreen(
         }
     }
     LaunchedEffect(presentationMode, showWorld, uiState.dashboardSummary.latestActivity?.localId) {
-        if (!showWorld && presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
+        if (presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
             uiState.dashboardSummary.latestActivity?.localId?.let(viewModel::loadDashboardRoute)
         }
     }
@@ -1591,6 +1592,9 @@ fun HomeScreen(
     if (showWorld) {
         `in`.shvms.trackme.ui.world.WorldHomeScreen(
             summary = uiState.dashboardSummary,
+            routePoints = dashboardRoute,
+            recapPeriod = recapPeriod,
+            onRecap = onOpenRecap.takeIf { classicRecapReady },
             replayMinutes = uiState.dashboardSummary.latestActivity
                 ?.takeIf { it.localId == worldReplayRide }?.activeDurationMillis?.div(60_000.0),
             onReplayConsumed = { worldReplayRide = null },

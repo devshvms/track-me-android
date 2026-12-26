@@ -1345,7 +1345,7 @@ private fun RecentActivityCard(
 }
 
 @Composable
-private fun DashboardRouteThumbnail(points: List<HomeDashboardRoutePoint>, modifier: Modifier = Modifier) {
+internal fun DashboardRouteThumbnail(points: List<HomeDashboardRoutePoint>, modifier: Modifier = Modifier) {
     val routeColor = MaterialTheme.colorScheme.primary
     Box(
         modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
@@ -1373,7 +1373,7 @@ private fun DashboardRouteThumbnail(points: List<HomeDashboardRoutePoint>, modif
     }
 }
 
-private fun formatDashboardDuration(millis: Long, strings: AppStrings): String {
+internal fun formatDashboardDuration(millis: Long, strings: AppStrings): String {
     val totalMinutes = millis.coerceAtLeast(0L) / 60_000L
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L

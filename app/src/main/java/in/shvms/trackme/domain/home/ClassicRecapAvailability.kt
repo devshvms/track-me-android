@@ -50,12 +50,13 @@ object ClassicRecapAvailability {
         requestOpenRecapVideo(period.toRecapPeriod(), PendingRecapRequest.SOURCE_HISTORY)
     }
 
-    /** Only query the DB when Classic Home is enabled, `rx_recap` is on, and Home is visible. */
+    /** Only query the DB when either recap surface is enabled, `rx_recap` is on, and Home is visible. */
     fun shouldObserve(
         classicLayoutOn: Boolean,
         rxRecapEnabled: Boolean,
         currentRoute: String?,
-    ): Boolean = classicLayoutOn && rxRecapEnabled && currentRoute == "home"
+        worldHome: Boolean = false,
+    ): Boolean = (classicLayoutOn || worldHome) && rxRecapEnabled && currentRoute == "home"
 
     /**
      * Observes the currently ready recap period without subscribing to Room when [shouldQuery] is

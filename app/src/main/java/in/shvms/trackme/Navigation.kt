@@ -148,8 +148,10 @@ fun MainNavigation() {
             navController.popBackStack(route, inclusive = false)
         }
     }
+    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
     val shouldObserveRecap = `in`.shvms.trackme.domain.home.ClassicRecapAvailability.shouldObserve(
         classicLayoutOn = classicLayoutOn,
+        worldHome = choice.gamified,
         rxRecapEnabled = rxRecap,
         currentRoute = currentRoute,
     )
@@ -222,7 +224,6 @@ fun MainNavigation() {
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
     val exposure = app.homeExposure
-    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
     var worldVisible by remember { mutableStateOf(false) }
     val hideNavigation = choice.gamified && currentRoute == "home" && worldVisible
     val pendingInvite by app.pendingGroupInvite.collectAsState()
@@ -381,6 +382,7 @@ fun MainNavigation() {
                             onOpenRideDetailWithExport = { id -> navController.navigate("ride_detail/$id?export=true") },
                             scrollToTopRequest = tabScrollToTopRequest,
                             classicLayoutOn = classicLayoutOn,
+                            recapPeriod = classicRecapPeriod,
                             classicRecapReady = classicRecapReady,
                             onOpenRecap = openClassicRecap,
                         )
