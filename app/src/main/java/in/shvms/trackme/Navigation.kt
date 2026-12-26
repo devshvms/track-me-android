@@ -267,11 +267,95 @@ fun MainNavigation() {
     val pendingLiveRideInvite by app.pendingLiveRideInvite.collectAsStateWithLifecycle()
     val activeViewingLiveSessionId by app.activeViewingLiveSessionId.collectAsStateWithLifecycle()
     val groupSessionState by app.groupSessionManager.state.collectAsStateWithLifecycle()
+    val currentUser by app.authManager.currentUser.collectAsStateWithLifecycle()
     val navCoroutineScope = rememberCoroutineScope()
     var isJoiningLiveRide by remember { mutableStateOf(false) }
     var liveRideJoinError by remember { mutableStateOf<String?>(null) }
+    val pendingJoinInviteState = remember {
+        mutableStateOf<Triple<`in`.shvms.trackme.domain.live.LiveRideDeepLink, `in`.shvms.trackme.domain.live.LiveRideActivity, Int?>?>(null)
+    }
+    val navContext = LocalContext.current
+
+    fun launchJoinAndRecorder(
+        invite: `in`.shvms.trackme.domain.live.LiveRideDeepLink,
+        activity: `in`.shvms.trackme.domain.live.LiveRideActivity,
+        watchersCount: Int?,
+        hasFine: Boolean,
+        hasCoarse: Boolean,
+    ) {
+        if (isJoiningLiveRide) return
+        isJoiningLiveRide = true
+        liveRideJoinError = null
+        navCoroutineScope.launch {
+            val outcome = `in`.shvms.trackme.ui.live.LiveRideJoinCoordinator.joinAndStartRecorder(
+                hasFineLocation = hasFine,
+                hasCoarseLocation = hasCoarse,
+                invite = invite,
+                activity = activity,
+                watchersCount = watchersCount,
+                displayName = currentUser?.displayName,
+                photoUrl = currentUser?.photoUrl?.toString(),
+                strings = strings,
+                liveRideManager = app.liveRideManager,
+                currentTrackingState = { app.trackingManager.trackingState.value },
+                onSelectPersona = { persona -> app.trackingManager.setSelectedPersona(persona) },
+                startRecorderService = {
+                    val startIntent = android.content.Intent(
+                        navContext,
+                        `in`.shvms.trackme.service.TrackingService::class.java,
+                    ).apply {
+                        action = `in`.shvms.trackme.service.TrackingService.ACTION_START_OR_RESUME_SERVICE
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        navContext.startForegroundService(startIntent)
+                    } else {
+                        navContext.startService(startIntent)
+                    }
+                },
+            )
+            isJoiningLiveRide = false
+            when (outcome) {
+                `in`.shvms.trackme.ui.live.LiveRideJoinCoordinator.Outcome.JoinedAndStarted -> {
+                    liveRideJoinError = null
+                    app.consumePendingLiveRideInvite()
+                    navigateToTab("home")
+                }
+                is `in`.shvms.trackme.ui.live.LiveRideJoinCoordinator.Outcome.PermissionRequired -> {
+                    liveRideJoinError = outcome.message
+                }
+                is `in`.shvms.trackme.ui.live.LiveRideJoinCoordinator.Outcome.Failed -> {
+                    liveRideJoinError = outcome.message
+                }
+            }
+        }
+    }
+
+    val joinLocationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { permissions ->
+            val pending = pendingJoinInviteState.value
+            pendingJoinInviteState.value = null
+            if (pending == null) return@rememberLauncherForActivityResult
+            val fineGranted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    navContext,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val coarseGranted = permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    navContext,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            launchJoinAndRecorder(
+                invite = pending.first,
+                activity = pending.second,
+                watchersCount = pending.third,
+                hasFine = fineGranted,
+                hasCoarse = coarseGranted,
+            )
+        },
+    )
     val pendingWatcherInvite by app.pendingWatcherInvite.collectAsStateWithLifecycle()
-    val currentUser by app.authManager.currentUser.collectAsStateWithLifecycle()
     val unitSystem by app.preferencesManager.unitSystem.collectAsStateWithLifecycle()
     val imperial = unitSystem == "imperial"
     var promptedWatcherSignInCode by remember { mutableStateOf<String?>(null) }
@@ -541,72 +625,51 @@ fun MainNavigation() {
         }
         val liveRideInvite = pendingLiveRideInvite
         if (rxLiveRide && liveRideInvite != null && currentRoute != "settings") {
-            val navContext = LocalContext.current
             `in`.shvms.trackme.ui.live.LiveRideJoinSheet(
                 invite = liveRideInvite,
                 repository = app.liveSessionViewerRepository,
                 isAuthenticated = currentUser != null,
                 isJoining = isJoiningLiveRide,
+                imperial = imperial,
                 errorMessage = liveRideJoinError,
                 onDismiss = {
+                    pendingJoinInviteState.value = null
                     liveRideJoinError = null
                     app.consumePendingLiveRideInvite()
                 },
                 onWatch = { sessionId ->
+                    pendingJoinInviteState.value = null
                     liveRideJoinError = null
                     app.consumePendingLiveRideInvite()
                     app.openLiveSessionViewer(sessionId)
                 },
                 onJoin = { activity, watchersCount ->
                     if (!isJoiningLiveRide) {
-                        isJoiningLiveRide = true
                         liveRideJoinError = null
-                        navCoroutineScope.launch {
-                            val result = app.liveRideManager.joinFromInvite(
+                        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+                            navContext,
+                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+                            navContext,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (!hasFine) {
+                            pendingJoinInviteState.value = Triple(liveRideInvite, activity, watchersCount)
+                            joinLocationPermissionLauncher.launch(
+                                arrayOf(
+                                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                ),
+                            )
+                        } else {
+                            launchJoinAndRecorder(
                                 invite = liveRideInvite,
                                 activity = activity,
-                                displayName = currentUser?.displayName,
-                                photoUrl = currentUser?.photoUrl?.toString(),
                                 watchersCount = watchersCount,
+                                hasFine = true,
+                                hasCoarse = hasCoarse,
                             )
-                            isJoiningLiveRide = false
-                            if (result.isSuccess) {
-                                app.consumePendingLiveRideInvite()
-                                val hasLocation = androidx.core.content.ContextCompat.checkSelfPermission(
-                                    navContext,
-                                    android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                                if (hasLocation &&
-                                    app.trackingManager.trackingState.value == `in`.shvms.trackme.service.TrackingState.IDLE
-                                ) {
-                                    val persona = activity.toRidePersona()
-                                    app.trackingManager.setSelectedPersona(persona)
-                                    val startIntent = android.content.Intent(
-                                        navContext,
-                                        `in`.shvms.trackme.service.TrackingService::class.java,
-                                    ).apply {
-                                        action = `in`.shvms.trackme.service.TrackingService.ACTION_START_OR_RESUME_SERVICE
-                                    }
-                                    runCatching {
-                                        androidx.core.content.ContextCompat.startForegroundService(navContext, startIntent)
-                                    }
-                                } else if (!hasLocation) {
-                                    app.setPendingQuickStart(
-                                        `in`.shvms.trackme.domain.quickstart.QuickStartRequest(
-                                            persona = activity.toRidePersona(),
-                                            source = `in`.shvms.trackme.domain.quickstart.QuickStartRequest.Source.LIVE_INVITE,
-                                            createdAtMillis = System.currentTimeMillis(),
-                                        ),
-                                    )
-                                }
-                                navigateToTab("home")
-                            } else {
-                                liveRideJoinError = `in`.shvms.trackme.data.remote.formatLiveRideErrorMessage(
-                                    error = result.exceptionOrNull(),
-                                    fallback = strings.liveRideJoinFailed,
-                                    strings = strings,
-                                )
-                            }
                         }
                     }
                 },

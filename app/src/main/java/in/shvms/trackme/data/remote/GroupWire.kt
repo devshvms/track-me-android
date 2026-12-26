@@ -162,6 +162,8 @@ object GroupWire {
         val encryptedMeta: String?,
         /** Present on the `?t=` path only, so a link-joiner can still re-share the code. */
         val joinCode: String?,
+        /** Bound Live ride session ID when resolving a paired `/live` session, or null for standalone `/g`. */
+        val liveSessionId: String? = null,
     )
 
     class WireException(message: String) : Exception(message)
@@ -207,6 +209,7 @@ object GroupWire {
             wrappedToken = json.optString("wrappedToken").takeIf { it.isNotEmpty() },
             encryptedMeta = json.optString("meta").takeIf { it.isNotEmpty() },
             joinCode = json.optString("joinCode").takeIf { it.isNotEmpty() },
+            liveSessionId = json.optString("liveSessionId").takeIf { it.isNotEmpty() },
         )
     }
 

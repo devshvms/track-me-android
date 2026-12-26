@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -137,6 +138,11 @@ fun LiveSessionViewerSheet(
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val viewerId = remember(sessionId) { "android_${UUID.randomUUID()}" }
+    val isJoinedRiderInSession by rememberUpdatedState(
+        liveRideEnabled &&
+            groupSession?.isActive == true &&
+            (groupSession.liveSessionId == null || groupSession.liveSessionId == sessionId),
+    )
 
     val cachedSnapshot: LiveSessionSnapshot? = remember(sessionId) { repository.getCachedSnapshot(sessionId) }
     var snapshot by remember(sessionId) { mutableStateOf<LiveSessionSnapshot?>(cachedSnapshot) }
@@ -263,8 +269,10 @@ fun LiveSessionViewerSheet(
                             inactivityThresholdMs = 300_000L
                         )
 
-                        // CIE-046: Time-gated presence pinging using computeViewerPingDelay so throttled viewers stay < 40s TTL and ping failures back off
+                        // CIE-046: Time-gated presence pinging using computeViewerPingDelay so throttled viewers stay < 40s TTL and ping failures back off.
+                        // Joined riders are counted on the group roster and must stop pinging as spectators (TASK-467).
                         if (res.snapshot.isActive &&
+                            !isJoinedRiderInSession &&
                             !isPingInFlight &&
                             !LiveSessionViewerRepository.shouldSkipPresencePing(consecutiveErrors, isOnline = !isOffline)
                         ) {

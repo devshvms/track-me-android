@@ -118,6 +118,8 @@ data class GroupSessionState(
      */
     val lastOwnPositionAckElapsed: Long? = null,
     val lastSyncFailureKind: GroupPresencePolicy.FailureKind? = null,
+    val liveSessionId: String? = null,
+    val liveActivity: String? = null,
 ) {
     val isActive: Boolean
         get() = status == GroupSessionStatus.PREPARING ||
@@ -204,10 +206,27 @@ class GroupSignedOutException : Exception("You must be signed in to ride togethe
  * independent, which is the §8 invariant the whole failure table rests on: *a group failure must
  * never affect the user's own ride.*
  */
-class GroupSessionManager(
+class GroupSessionManager internal constructor(
     private val store: GroupSessionStore,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val baseUrl: String = AppConfig.GROUP_BASE_URL,
+    private val tokenProvider: suspend (Boolean) -> String = { forceRefresh ->
+        FirebaseAuth.getInstance().currentUser
+            ?.getIdToken(forceRefresh)
+            ?.await()
+            ?.token
+            ?: throw Exception("You must be signed in to ride together.")
+    },
+    private val uidProvider: () -> String? = { FirebaseAuth.getInstance().currentUser?.uid },
 ) {
+    constructor(
+        store: GroupSessionStore,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    ) : this(
+        store = store,
+        scope = scope,
+        baseUrl = AppConfig.GROUP_BASE_URL,
+    )
     private val _state = MutableStateFlow(GroupSessionState())
     val state: StateFlow<GroupSessionState> = _state.asStateFlow()
 
@@ -282,6 +301,7 @@ class GroupSessionManager(
      * wasting a release".
      */
     @Volatile private var destinationProgress: `in`.shvms.trackme.domain.group.DestinationProgress? = null
+    @Volatile private var demandSyncSuspended: Boolean = false
 
     private var syncJob: Job? = null
 
@@ -316,6 +336,8 @@ class GroupSessionManager(
                 // is what decides that, and `statusAgeSeconds()` checks it before every send.
                 selfStatusCode = record.statusCode,
                 selfStatusAcknowledged = false,
+                liveSessionId = record.liveSessionId,
+                liveActivity = record.liveActivity,
             )
             selfStatusSetAtElapsed = record.statusSetAtElapsed
             selfStatusBootEpoch = record.statusBootEpoch
@@ -416,10 +438,125 @@ class GroupSessionManager(
      * token **wrapped under it**, unwrap locally, and only then join. The relay never holds the
      * code or the token (crypto contract §2b).
      */
+    /**
+     * Adopts a server-paired Live ride group created atomically via `POST /api/track/start`
+     * (TASK-467). Sync stays suspended while the host is alone (`deferSync = true`) until the
+     * first `/location` reply reports `syncRiders = true`.
+     */
+    fun adoptPairedGroupSession(
+        groupId: String,
+        sessionId: String,
+        activityWireValue: String,
+        token: String,
+        joinCode: String,
+        groupName: String,
+        displayName: String?,
+        photoUrl: String?,
+        expiresAtMillis: Long,
+        maxMembers: Int = 5,
+        deferSync: Boolean = true,
+    ) {
+        val key = GroupCrypto.deriveGroupKey(token)
+        inviteToken = token
+        groupKey = key
+        demandSyncSuspended = deferSync
+        syncJob?.cancel()
+        syncJob = null
+        store.save(
+            GroupSessionStore.Record(
+                groupId = groupId,
+                token = token,
+                joinCode = joinCode,
+                isLeader = true,
+                expiresAtMillis = expiresAtMillis,
+                maxMembers = maxMembers,
+                rev = 1,
+                liveSessionId = sessionId,
+                liveActivity = activityWireValue,
+            ),
+        )
+        val selfRoster = uidProvider()?.let { uid ->
+            listOf(
+                GroupWire.RosterEntry(
+                    uid = uid,
+                    displayName = displayName,
+                    initials = initialsOf(displayName),
+                    photoUrl = photoUrl,
+                ),
+            )
+        }.orEmpty()
+        _state.value = GroupSessionState(
+            status = GroupSessionStatus.LIVE,
+            joinedAtMillis = System.currentTimeMillis(),
+            sessionStartedElapsed = SystemClock.elapsedRealtime(),
+            groupId = groupId,
+            joinCode = joinCode,
+            inviteToken = token,
+            groupName = groupName,
+            isLeader = true,
+            expiresAtMillis = expiresAtMillis,
+            maxMembers = maxMembers,
+            rev = 1,
+            roster = selfRoster,
+            liveSessionId = sessionId,
+            liveActivity = activityWireValue,
+        )
+        if (!deferSync) {
+            startSyncLoop()
+        }
+    }
+
+    /**
+     * Enables or suspends encrypted group sync driven by the paired host's `liveRide.syncRiders`
+     * hint (`true` starts sync, `false` suspends polling and clears guest markers while retaining
+     * the local invite so future joiners can still enter).
+     */
+    fun setDemandSyncEnabled(enabled: Boolean) {
+        val current = _state.value
+        if (!current.isActive) return
+        if (enabled) {
+            if (demandSyncSuspended || syncJob?.isActive != true) {
+                demandSyncSuspended = false
+                startSyncLoop()
+            }
+        } else {
+            val needsSuspend = !demandSyncSuspended || syncJob?.isActive == true ||
+                current.positions.isNotEmpty() || current.roster.size > 1 || current.degradedSince != null
+            demandSyncSuspended = true
+            syncJob?.cancel()
+            syncJob = null
+            if (needsSuspend) {
+                val uid = uidProvider()
+                val soloRoster = if (uid != null) {
+                    current.roster.filter { it.uid == uid }
+                } else {
+                    current.roster.take(1)
+                }
+                _state.value = current.copy(
+                    status = GroupSessionStatus.LIVE,
+                    positions = emptyList(),
+                    statuses = emptyList(),
+                    roster = soloRoster,
+                    consecutiveFailures = 0,
+                    degradedSince = null,
+                    lastSyncFailureKind = null,
+                )
+            }
+        }
+    }
+
+    /** Tears down a paired session locally after `/api/track/<id>/stop` atomically removed server keys. */
+    suspend fun clearPairedSessionLocally(reason: String = "leader_ended") {
+        demandSyncSuspended = false
+        emitSessionMetrics(_state.value, leftDeliberately = false, reason = reason)
+        teardown()
+    }
+
     suspend fun joinByCode(
         rawCode: String,
         displayName: String?,
         photoUrl: String?,
+        expectedLiveSessionId: String? = null,
     ): Result<GroupSessionState> = withContext(Dispatchers.IO) {
         AnalyticsManager.trackGroupInviteOpened(viaCode = true)
         try {
@@ -431,13 +568,26 @@ class GroupSessionManager(
             val resolved = GroupWire.parseResolve(
                 get("${AppConfig.GROUP_RESOLVE_ENDPOINT}?c=$code", authenticated = false),
             )
+            if (expectedLiveSessionId != null && resolved.liveSessionId != expectedLiveSessionId) {
+                return@withContext failJoin(GroupJoinFailure.GROUP_NOT_FOUND, viaCode = true) {
+                    GroupHttpException(404, "GROUP_NOT_FOUND")
+                }
+            }
             val wrapped = resolved.wrappedToken
                 ?: return@withContext failJoin(GroupJoinFailure.EXPIRED, viaCode = true) {
                     Exception("This invite has expired.")
                 }
 
             val token = GroupCrypto.unwrapTokenWithCode(code, wrapped)
-            joinWithToken(token, code, resolved.groupId, displayName, photoUrl, viaCode = true)
+            joinWithToken(
+                token = token,
+                joinCode = code,
+                groupId = resolved.groupId,
+                displayName = displayName,
+                photoUrl = photoUrl,
+                viaCode = true,
+                liveSessionId = resolved.liveSessionId,
+            )
         } catch (e: Exception) {
             AnalyticsManager.trackGroupJoinFailed(classifyJoinFailure(e), viaCode = true)
             Result.failure(e)
@@ -455,21 +605,28 @@ class GroupSessionManager(
         token: String,
         displayName: String?,
         photoUrl: String?,
+        expectedLiveSessionId: String? = null,
     ): Result<GroupSessionState> = withContext(Dispatchers.IO) {
         try {
             val hash = GroupCrypto.groupTokenHash(token)
             val resolved = GroupWire.parseResolve(
                 get("${AppConfig.GROUP_RESOLVE_ENDPOINT}?t=$hash", authenticated = false),
             )
+            if (expectedLiveSessionId != null && resolved.liveSessionId != expectedLiveSessionId) {
+                return@withContext failJoin(GroupJoinFailure.GROUP_NOT_FOUND, viaCode = false) {
+                    GroupHttpException(404, "GROUP_NOT_FOUND")
+                }
+            }
             // The code comes back on the ?t= path so a link-joiner can still re-share it. Empty
             // is survivable — they simply have no code to pass on — but it is there, so use it.
             joinWithToken(
-                token,
-                resolved.joinCode.orEmpty(),
-                resolved.groupId,
-                displayName,
-                photoUrl,
+                token = token,
+                joinCode = resolved.joinCode.orEmpty(),
+                groupId = resolved.groupId,
+                displayName = displayName,
+                photoUrl = photoUrl,
                 viaCode = false,
+                liveSessionId = resolved.liveSessionId,
             )
         } catch (e: Exception) {
             AnalyticsManager.trackGroupJoinFailed(classifyJoinFailure(e), viaCode = false)
@@ -488,6 +645,7 @@ class GroupSessionManager(
         displayName: String?,
         photoUrl: String?,
         viaCode: Boolean,
+        liveSessionId: String? = null,
     ): Result<GroupSessionState> = withContext(Dispatchers.IO) {
         try {
             val key = GroupCrypto.deriveGroupKey(token)
@@ -498,11 +656,15 @@ class GroupSessionManager(
                 // Both join paths funnel through here, so this was reporting every link-join as a
                 // code-join — to the relay as well as to analytics.
                 put("viaCode", viaCode)
+                if (!liveSessionId.isNullOrBlank()) {
+                    put("liveSessionId", liveSessionId)
+                }
             }
             val joined = GroupWire.parseJoin(post(AppConfig.GROUP_JOIN_ENDPOINT, body.toString()), key)
 
             inviteToken = token
             groupKey = key
+            demandSyncSuspended = false
             store.save(
                 GroupSessionStore.Record(
                     groupId = joined.groupId,
@@ -512,6 +674,7 @@ class GroupSessionManager(
                     expiresAtMillis = joined.expiresAtMillis,
                     maxMembers = joined.maxMembers,
                     rev = joined.rev,
+                    liveSessionId = liveSessionId,
                 ),
             )
             AnalyticsManager.trackGroupMemberJoined(joined.memberCount, viaCode = viaCode)
@@ -531,6 +694,7 @@ class GroupSessionManager(
                 maxMembers = joined.maxMembers,
                 rev = joined.rev,
                 syncIntervalSec = joined.syncIntervalSec,
+                liveSessionId = liveSessionId,
             )
             startSyncLoop()
             Result.success(_state.value)
@@ -1280,13 +1444,9 @@ class GroupSessionManager(
      * 10s group cadence would be a per-sync round trip to Firebase for no benefit.
      */
     private suspend fun idToken(forceRefresh: Boolean = false): String =
-        FirebaseAuth.getInstance().currentUser
-            ?.getIdToken(forceRefresh)
-            ?.await()
-            ?.token
-            ?: throw Exception("You must be signed in to ride together.")
+        tokenProvider(forceRefresh)
 
-    private fun currentUid(): String? = FirebaseAuth.getInstance().currentUser?.uid
+    private fun currentUid(): String? = uidProvider()
 
     private suspend fun post(endpoint: String, body: String): String =
         request("POST", endpoint, body, authenticated = true, retryOn401 = true)
@@ -1302,7 +1462,7 @@ class GroupSessionManager(
         retryOn401: Boolean,
         forceTokenRefresh: Boolean = false,
     ): String {
-        val conn = (URL(AppConfig.GROUP_BASE_URL + endpoint).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(baseUrl + endpoint).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 15_000
             requestMethod = method

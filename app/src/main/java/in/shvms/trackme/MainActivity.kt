@@ -545,6 +545,9 @@ class MainActivity : AppCompatActivity() {
       }
       // B2: surface a weekly recap for a just-completed week (shared foreground trigger).
       app.checkWeeklyRecap()
+      lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+          runCatching { app.liveRideManager.retryPendingStops() }
+      }
       if (app.authManager.currentUser.value != null) {
           lifecycleScope.launch {
               app.trustedWatchersRepository.refreshInbox()
