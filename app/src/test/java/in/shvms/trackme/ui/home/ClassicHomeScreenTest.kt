@@ -10,12 +10,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -144,21 +141,14 @@ class ClassicHomeScreenTest {
                 TrackMeTheme(themeMode = if (dark) 2 else 1) {
                     Scaffold(
                         bottomBar = {
-                            NavigationBar {
-                                listOf(
-                                    strings.navHome to Icons.Default.Home,
-                                    strings.navHistory to Icons.Default.History,
-                                    strings.navYou to Icons.Default.Person,
-                                ).forEachIndexed { idx, (label, icon) ->
-                                    NavigationBarItem(
-                                        selected = idx == 0,
-                                        onClick = {},
-                                        icon = { Icon(icon, contentDescription = null) },
-                                        label = { Text(label) },
-                                        alwaysShowLabel = true,
-                                    )
-                                }
-                            }
+                            `in`.shvms.trackme.ClassicBottomNavigationBar(
+                                items = listOf(strings.navHome, strings.navHistory, strings.navYou),
+                                icons = listOf(Icons.Outlined.Home, Icons.Outlined.Schedule, Icons.Outlined.Person),
+                                routes = listOf("home", "history", "settings"),
+                                selectedItem = 0,
+                                showBulletinBadge = false,
+                                onSelectRoute = {},
+                            )
                         },
                     ) { innerPadding ->
                         Column(
@@ -256,6 +246,8 @@ class ClassicHomeScreenTest {
         composeRule.onNodeWithTag("home_dashboard_lazy_list").performScrollToNode(hasTestTag("home_classic_this_week_card"))
         composeRule.onNodeWithTag("home_classic_this_week_card").assertIsDisplayed()
         composeRule.onNodeWithText("2/3").assertIsDisplayed()
+        composeRule.onNodeWithText(strings.movingTimeAxis).assertIsDisplayed()
+        composeRule.onNodeWithText("2-week streak · one more trip completes this week").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_lazy_list").performScrollToNode(hasTestTag("home_classic_level_card"))
         composeRule.onNodeWithTag("home_classic_level_card").assertIsDisplayed()
         composeRule.onNodeWithText("164 / 600 min").assertIsDisplayed()
@@ -266,6 +258,7 @@ class ClassicHomeScreenTest {
         composeRule.onNodeWithTag("home_classic_recap_card").performClick()
         assertEquals(1, recapOpened)
         composeRule.onNodeWithTag("home_dashboard_lazy_list").performScrollToNode(hasTestTag("home_live_ride_card"))
+        composeRule.onNodeWithText(strings.homeLiveRideBody).assertIsDisplayed()
         composeRule.waitForIdle()
         FileOutputStream(File(out, "classic_home_scrolled.png")).use { drawRootWindow().compress(Bitmap.CompressFormat.PNG, 100, it) }
         composeRule.onNodeWithTag("home_live_ride_cta").performClick()

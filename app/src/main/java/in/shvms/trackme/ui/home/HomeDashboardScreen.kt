@@ -92,9 +92,9 @@ import `in`.shvms.trackme.domain.home.InsightMetric
 import `in`.shvms.trackme.domain.model.RidePersona
 import `in`.shvms.trackme.domain.model.usesPace
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.ui.graphics.Color
 import `in`.shvms.trackme.domain.home.HomeRecapStats
 import `in`.shvms.trackme.domain.recap.RecapReminderSchedule
@@ -545,7 +545,7 @@ private fun ClassicThisWeekCard(
                 Text(
                     strings.dashboardThisWeek,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
@@ -591,7 +591,7 @@ private fun ClassicThisWeekCard(
                     Text(
                         text = thisWeek.ringText,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
 
@@ -612,7 +612,7 @@ private fun ClassicThisWeekCard(
                     )
                     ClassicWeekMetric(
                         value = formatDashboardDuration(thisWeek.activeDurationMillis, strings),
-                        label = strings.duration.lowercase(Locale.getDefault()),
+                        label = strings.movingTimeAxis,
                         modifier = Modifier.weight(1.25f),
                     )
                     ClassicWeekMetric(
@@ -623,20 +623,37 @@ private fun ClassicThisWeekCard(
                 }
             }
 
-            if (summary.displayStreakWeeks > 1) {
+            classicWeekFooterText(summary, thisWeek, strings)?.let { footer ->
                 Text(
-                    String.format(Locale.getDefault(), strings.dashboardWeeklyStreak, summary.displayStreakWeeks),
+                    text = footer,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
-                )
-            } else if (summary.lifetimeActivityCount == 0) {
-                Text(
-                    text = if (summary.hasSampleRide) strings.dashboardSampleRideOnly else strings.dashboardLocationAfterStart,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
+    }
+}
+
+private fun classicWeekFooterText(
+    summary: HomeDashboardSummary,
+    thisWeek: ClassicThisWeek,
+    strings: AppStrings,
+): String? {
+    if (summary.lifetimeActivityCount == 0) {
+        return if (summary.hasSampleRide) strings.dashboardSampleRideOnly else strings.dashboardLocationAfterStart
+    }
+    val remaining = (thisWeek.goal - thisWeek.trips).coerceAtLeast(0)
+    val locale = Locale.getDefault()
+    val nudge = when (remaining) {
+        0 -> strings.homeWeekGoalDone
+        1 -> strings.homeWeekNudgeOne
+        else -> String.format(locale, strings.homeWeekNudgeOther, remaining)
+    }
+    return if (summary.displayStreakWeeks > 1) {
+        val streak = String.format(locale, strings.dashboardWeeklyStreak, summary.displayStreakWeeks)
+        "$streak · $nudge"
+    } else {
+        nudge
     }
 }
 
@@ -650,7 +667,7 @@ private fun ClassicWeekMetric(
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -704,7 +721,7 @@ private fun ClassicLastTripCard(
                 Text(
                     text = "${strings.personaLabel(recent.persona)} · ${UnitFormatter.rideDistance(recent.distanceMeters, imperial)} · ${formatDashboardDuration(recent.activeDurationMillis, strings)}",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -830,7 +847,7 @@ private fun ClassicRecapCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -850,7 +867,7 @@ private fun ClassicRecapCard(
                 Text(
                     text = strings.liveRideWatchAction,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF0A1924),
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1226,10 +1243,10 @@ private fun LiveRideHomeCard(
                 Text(
                     text = strings.liveRideTitle,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = countsLabel ?: strings.liveRideSubtitle,
+                    text = countsLabel ?: strings.homeLiveRideBody,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (active) Color(0xFF0077B6) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -1244,7 +1261,7 @@ private fun LiveRideHomeCard(
                 shape = RoundedCornerShape(22.dp),
                 color = when {
                     active -> Color(0xFF10283A)
-                    isLight -> Color(0xFFECFDF5)
+                    isLight -> Color(0xFFDCFCE7)
                     else -> Color(0xFF0D281D)
                 },
                 border = BorderStroke(
@@ -1258,7 +1275,7 @@ private fun LiveRideHomeCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = if (active) Icons.Default.Sensors else Icons.Default.GroupAdd,
+                        imageVector = if (active) Icons.Default.Sensors else Icons.Outlined.RecordVoiceOver,
                         contentDescription = null,
                         tint = if (active) Color(0xFF29B6F6) else Color(0xFF16A34A),
                         modifier = Modifier.size(18.dp),
@@ -1266,7 +1283,7 @@ private fun LiveRideHomeCard(
                     Text(
                         text = if (active) strings.liveRideManageCta else strings.share,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = if (active) Color(0xFF29B6F6) else if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1645,7 +1662,7 @@ private fun ProgressCard(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -1662,8 +1679,8 @@ private fun ProgressCard(
                     progress = { classicLevel.fraction },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
                     color = Color(0xFF0077B6),
                     trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                     gapSize = 0.dp,
