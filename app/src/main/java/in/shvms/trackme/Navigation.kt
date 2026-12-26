@@ -3,6 +3,9 @@ package `in`.shvms.trackme
 import `in`.shvms.trackme.data.local.runWalkRecords
 import androidx.compose.runtime.produceState
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +22,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Person
@@ -222,21 +226,12 @@ fun MainNavigation() {
     val bulletinEntries by app.bulletinStore.entries.collectAsStateWithLifecycle()
     val bulletinLastSeen by app.bulletinStore.lastSeenCreatedAt.collectAsStateWithLifecycle()
     val showBulletinBadge = bulletinEntries.any { it.isUnread(bulletinLastSeen) }
-    // TASK-224: the bottom navigation is never hidden, which is what 1.8.4 shipped.
-    //
-    // 1.8.5 gated it on `trackingState == IDLE`, so History, Community and Settings were
-    // unreachable for the whole ride — worst in a group ride, where Community holds the roster and
-    // the live map and a mid-ride rider is exactly who wants them. That gate was never a design
-    // decision: it came out of TASK-209's start choreography, relayed as "the tab bar slides out",
-    // and a transition flourish was written as a permanent state. iOS never had it.
-    //
-    // Leaving Home mid-ride is safe by construction, not by care: recording lives in a
-    // foregroundServiceType="location" Service that the composable does not own, and Home's
-    // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
-    // back yields the live HUD rather than the idle deck without anything having to remember.
     val exposure = app.homeExposure
-    var worldVisible by remember { mutableStateOf(false) }
-    val hideNavigation = choice.gamified && currentRoute == "home" && worldVisible
+    // The 2027 shell owns all its destinations, even after Home leaves composition.
+    val hideNavigation = choice.gamified
+    val worldBack: (() -> Unit)? = if (hideNavigation) {
+        { navController.popBackStack(); Unit }
+    } else null
     val pendingInvite by app.pendingGroupInvite.collectAsState()
     LaunchedEffect(pendingInvite, rxLiveRide) {
         val legacyInvite = pendingInvite ?: return@LaunchedEffect
@@ -454,13 +449,16 @@ fun MainNavigation() {
                         }
                     }
                 }
+                // Only the bottom edge is padded here. Destinations still own their top inset.
+                val hostPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
                 NavHost(
                     navController = navController,
                     startDestination = "home",
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(bottom = innerPadding.calculateBottomPadding())
+                        .padding(hostPadding)
+                        .then(if (hideNavigation) Modifier.consumeWindowInsets(hostPadding) else Modifier)
                 ) {
                     composable("home") {
                         HomeScreen(
@@ -479,7 +477,6 @@ fun MainNavigation() {
                             },
                             showWorldHint = choice.hint,
                             dismissWorldHint = choice.dismiss,
-                            onWorldVisibility = { worldVisible = it },
                             onOpenSettingsTab = { navigateToTab("settings") },
                             onOpenCommunity = { navigateToTab("community") },
                             onOpenHistory = { navigateToTab("history") },
@@ -529,6 +526,7 @@ fun MainNavigation() {
                     }
                     composable("history") { 
                         HistoryScreen(
+                            onWorldBack = worldBack,
                             onNavigateToDetail = { id -> navController.navigate("ride_detail/$id") },
                             onNavigateToComparison = { ids ->
                                 navController.navigate("ride_compare/${ids.joinToString(",")}")
@@ -555,10 +553,11 @@ fun MainNavigation() {
                     ) { backStackEntry ->
                         val id = backStackEntry.arguments?.getString("rideId")?.toLongOrNull() ?: return@composable
                         val autoExport = backStackEntry.arguments?.getBoolean("export") ?: false
-                        RideDetailScreen(rideId = id, navController = navController, autoOpenExport = autoExport)
+                        RideDetailScreen(rideId = id, navController = navController, autoOpenExport = autoExport, onWorldBack = worldBack)
                     }
                     composable("community") {
                         CommunityScreen(
+                            onWorldBack = worldBack,
                             onNavigateToSignIn = { navigateToTab("settings") },
                             onOpenHome = { navigateToTab("home") },
                             onOpenRideDetail = { id -> navController.navigate("ride_detail/$id") },
@@ -574,12 +573,21 @@ fun MainNavigation() {
                         )
                     }
                     composable("settings") {
-                        SettingsScreen(
-                            navController = navController,
-                            onOpenGroups = if (!rxLiveRide && choice.gamified) {
-                                { navController.navigate("community") }
-                            } else null,
-                        )
+                        Column(if (worldBack == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
+                            if (worldBack != null) {
+                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    WorldBackButton(worldBack)
+                                    Text(strings.navSettings, style = MaterialTheme.typography.titleLarge)
+                                }
+                            }
+                            SettingsScreen(
+                                insetByParent = worldBack != null,
+                                navController = navController,
+                                onOpenGroups = if (!rxLiveRide && choice.gamified) {
+                                    { navController.navigate("community") }
+                                } else null,
+                            )
+                        }
                     }
                     // SCOPE_1.8.7 §6.1.7 — the bulletin. A route rather than a fifth tab: the bar
                     // already carries four, and a permanent tab for a surface that is empty most
@@ -762,4 +770,12 @@ private fun rememberRunWalkRecords(): List<`in`.shvms.trackme.domain.achievement
         }
     }
     return sections
+}
+
+
+@Composable
+internal fun WorldBackButton(onBack: () -> Unit) {
+    IconButton(onClick = onBack) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = LocalAppStrings.current.back)
+    }
 }
