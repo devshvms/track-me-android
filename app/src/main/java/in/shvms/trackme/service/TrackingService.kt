@@ -1174,6 +1174,13 @@ class TrackingService : Service() {
             try {
                 val restoredRide = restorePersistedRide()
                 if (!restoredRide) {
+                    if (liveShareManager.abandonRestoredRideTiedShare(
+                            reason = "Previous ride did not resume before starting a new ride.",
+                        ) && groupSessionManager.state.value.isLeader &&
+                        !groupSessionManager.state.value.liveSessionId.isNullOrBlank()
+                    ) {
+                        groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
+                    }
                     rideStartTapElapsedMs = SystemClock.elapsedRealtime()
                     hasEmittedRideFixOutcome = false
                     isCurrentRideFirstRide = !rideDao.hasCompletedRealRide()
@@ -1242,6 +1249,9 @@ class TrackingService : Service() {
                         return@launch
                     }
                     startMotionThrottleWatcher()
+                }
+                if (restoredRide) {
+                    liveShareManager.confirmRideResumed()
                 }
             } catch (_: SQLiteException) {
                 withContext(Dispatchers.Main.immediate) {

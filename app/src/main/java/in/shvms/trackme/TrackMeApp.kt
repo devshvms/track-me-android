@@ -344,6 +344,18 @@ class TrackMeApp : Application() {
         pipAlertStore = `in`.shvms.trackme.ui.home.components.PiPAlertStore(applicationScope)
         authManager = AuthManager()
         liveShareManager = LiveShareManager(this)
+        // Restore any active live share (and kick off retries for pending offline stops) before
+        // GroupSessionManager / LiveRideManager wire up. Ride-tied shares only restore if a
+        // persisted active ride is still pending, and remain upload-gated until TrackingService
+        // confirms that ride actually resumed.
+        val hasPersistedActiveRide = getSharedPreferences(
+            `in`.shvms.trackme.service.TrackingService.TRACKING_PREFS,
+            MODE_PRIVATE,
+        ).getBoolean(
+            `in`.shvms.trackme.service.TrackingService.ACTIVE_TRACKING_SESSION_KEY,
+            false,
+        )
+        liveShareManager.restore(hasPersistedActiveRide = hasPersistedActiveRide)
         trustedWatchersRepository = `in`.shvms.trackme.data.remote.TrustedWatchersRepository()
         trustedWatchersRepository.bindToAuth(authManager, applicationScope)
         liveSessionViewerRepository = `in`.shvms.trackme.data.remote.LiveSessionViewerRepository()
@@ -353,6 +365,12 @@ class TrackMeApp : Application() {
         // §6.1 B6: a session orphaned by an OS kill has to come back on its own, before any UI
         // exists to ask for it. restore() is a no-op when there is nothing to restore.
         groupSessionManager.restore()
+        val restoredGroup = groupSessionManager.state.value
+        if (restoredGroup.isLeader && liveShareManager.hasPendingStop(restoredGroup.liveSessionId)) {
+            applicationScope.launch(Dispatchers.IO) {
+                groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
+            }
+        }
         observeGroupPresence()
         observeLiveRideTermination()
         observeNetworkReconnectForPendingStops()
@@ -589,6 +607,16 @@ class TrackMeApp : Application() {
             .putBoolean(`in`.shvms.trackme.service.TrackingService.ACTIVE_TRACKING_SESSION_KEY, false)
             .putBoolean(`in`.shvms.trackme.service.TrackingService.PAUSED_TRACKING_SESSION_KEY, false)
             .apply()
+
+        if (liveShareManager.abandonRestoredRideTiedShare(
+                reason = "Ride could not resume ($outcome).",
+            ) && groupSessionManager.state.value.isLeader &&
+            !groupSessionManager.state.value.liveSessionId.isNullOrBlank()
+        ) {
+            applicationScope.launch(Dispatchers.IO) {
+                groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
+            }
+        }
 
         if (outcome.shouldShowLocationPermissionRevokedNotice) {
             setLocationPermissionRevokedNotice(true)
