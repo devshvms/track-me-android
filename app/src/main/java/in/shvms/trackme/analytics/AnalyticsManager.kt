@@ -1564,6 +1564,24 @@ object AnalyticsManager {
             ),
         )
     }
+
+    /**
+     * TASK-474 (SCOPE_1.9.8 §14.1): tap on the watch view GPS button.
+     * Records the view shown (a/b/c) and OS permission result only — never coordinates or session ID.
+     */
+    fun trackLiveWatchLocate(
+        view: `in`.shvms.trackme.domain.live.LiveWatchView,
+        access: `in`.shvms.trackme.domain.live.LiveWatchLocationAccess,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_watch_locate",
+            properties = mapOf(
+                "view" to view.telemetryValue,
+                "permission" to access.telemetryValue,
+            ),
+        )
+    }
 }
 
 enum class RideStartAbortMethod(val analyticsValue: String) {

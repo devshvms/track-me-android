@@ -1,11 +1,30 @@
 package `in`.shvms.trackme.ui.live
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.net.Uri
+import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import `in`.shvms.trackme.domain.live.GeoPoint
+import `in`.shvms.trackme.domain.live.LiveWatchCamera
+import `in`.shvms.trackme.domain.live.LiveWatchLocationAccess
+import `in`.shvms.trackme.domain.live.LiveWatchView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -151,6 +170,17 @@ fun LiveSessionViewerSheet(
     var isLoading by remember(sessionId) { mutableStateOf(snapshot == null) }
     var isFollowingRider by rememberSaveable(sessionId) { mutableStateOf(true) }
     var lastUserInteractionEpochMs by remember(sessionId) { mutableStateOf<Long?>(System.currentTimeMillis()) }
+    // TASK-474 (§14.1): watch view A (host) -> B (you) -> C (both) -> A.
+    // Watcher location stays strictly in local memory and never leaves the device.
+    var watchView by rememberSaveable(sessionId) { mutableStateOf(LiveWatchView.HOST) }
+    var locationAccess by remember(sessionId) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        mutableStateOf(if (granted) LiveWatchLocationAccess.ALLOWED else LiveWatchLocationAccess.NOT_ASKED)
+    }
+    var watcherLocation by remember(sessionId) { mutableStateOf<LatLng?>(null) }
+    var showLocationDeniedNotice by remember(sessionId) { mutableStateOf(false) }
+    var locateTrigger by remember(sessionId) { mutableIntStateOf(0) }
     var hasCenteredInitially by rememberSaveable(sessionId) { mutableStateOf(cachedSnapshot != null) }
     var hasRenderedLocationInitially by rememberSaveable(sessionId) { mutableStateOf(cachedSnapshot != null) }
     var nowEpochMillis by remember(sessionId) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -247,16 +277,7 @@ fun LiveSessionViewerSheet(
                             AnalyticsManager.trackLiveShareViewerLowBattery(sessionId, battery)
                         }
 
-                        // CIE-040: Auto-resume follow mode after inactivity timeout (20s) if ride is active
-                        if (res.snapshot.isActive && LiveSessionViewerRepository.shouldResumeFollowMode(
-                            isFollowing = isFollowingRider,
-                            isEnded = !res.snapshot.isActive,
-                            lastInteractionEpochMs = lastUserInteractionEpochMs,
-                            nowEpochMillis = nowEpochMillis,
-                            timeoutMs = 20_000L,
-                        )) {
-                            isFollowingRider = true
-                        }
+                        // §14.1: Dragging the map stops following until the next GPS tap (no auto-resume timer).
 
                         val throttle = LiveSessionViewerRepository.evaluateSpectatorThrottleState(
                             isTripEnded = !res.snapshot.isActive,
@@ -353,33 +374,124 @@ fun LiveSessionViewerSheet(
         }
     }
 
+    val watcherPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            locationAccess = LiveWatchLocationAccess.ALLOWED
+            watchView = LiveWatchView.YOU
+            isFollowingRider = true
+            showLocationDeniedNotice = false
+            lastUserInteractionEpochMs = System.currentTimeMillis()
+            locateTrigger++
+            AnalyticsManager.trackLiveWatchLocate(LiveWatchView.YOU, LiveWatchLocationAccess.ALLOWED)
+        } else {
+            locationAccess = LiveWatchLocationAccess.DENIED
+            watchView = LiveWatchView.HOST
+            isFollowingRider = true
+            showLocationDeniedNotice = true
+            lastUserInteractionEpochMs = System.currentTimeMillis()
+            locateTrigger++
+            AnalyticsManager.trackLiveWatchLocate(LiveWatchView.HOST, LiveWatchLocationAccess.DENIED)
+        }
+    }
+
+    LaunchedEffect(showLocationDeniedNotice) {
+        if (showLocationDeniedNotice) {
+            delay(5_000L)
+            showLocationDeniedNotice = false
+        }
+    }
+
+    // Keep watcher GPS strictly on-device while B or C is active and permission is granted.
+    DisposableEffect(context, lifecycleOwner, locationAccess, watchView) {
+        if (locationAccess != LiveWatchLocationAccess.ALLOWED || watchView == LiveWatchView.HOST) {
+            return@DisposableEffect onDispose {}
+        }
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            return@DisposableEffect onDispose {}
+        }
+        val fused = LocationServices.getFusedLocationProviderClient(context)
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val loc = result.lastLocation ?: return
+                watcherLocation = LatLng(loc.latitude, loc.longitude)
+            }
+        }
+        try {
+            fused.lastLocation.addOnSuccessListener { loc ->
+                if (loc != null && watcherLocation == null) {
+                    watcherLocation = LatLng(loc.latitude, loc.longitude)
+                }
+            }
+            val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 3_000L)
+                .setMinUpdateIntervalMillis(2_000L)
+                .build()
+            fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        } catch (_: SecurityException) {
+            locationAccess = LiveWatchLocationAccess.DENIED
+            watchView = LiveWatchView.HOST
+            showLocationDeniedNotice = true
+        }
+        onDispose {
+            runCatching { fused.removeLocationUpdates(callback) }
+        }
+    }
+
     val currentLatLng = snapshot?.lastLocation?.let { LatLng(it.lat, it.lng) }
-    LaunchedEffect(currentLatLng, isFollowingRider) {
-        val target = currentLatLng ?: return@LaunchedEffect
+    LaunchedEffect(currentLatLng, watcherLocation, watchView, isFollowingRider, locateTrigger) {
         if (!isFollowingRider && hasCenteredInitially) return@LaunchedEffect
-        val shouldMove = !hasCenteredInitially || LiveSessionViewerRepository.shouldAnimateCamera(
-            lastTargetLat = lastCameraTarget?.latitude,
-            lastTargetLng = lastCameraTarget?.longitude,
-            newTargetLat = target.latitude,
-            newTargetLng = target.longitude,
-        )
-        if (shouldMove) {
-            lastCameraTarget = target
-            val zoom = cameraPositionState.position.zoom.coerceAtLeast(15.5f)
-            val lastInteraction = lastUserInteractionEpochMs
-            val isSpectatorIdle = lastInteraction != null &&
-                (System.currentTimeMillis() - lastInteraction) >= 300_000L
-            val shouldAnimate = !isReducedMotion && !isSpectatorIdle
+        val hostGeo = currentLatLng?.let { GeoPoint(it.latitude, it.longitude) }
+        val youGeo = watcherLocation?.let { GeoPoint(it.latitude, it.longitude) }
+        val boundsPoints = LiveWatchCamera.pointsForBounds(watchView, hostGeo, youGeo)
+        if (boundsPoints.isEmpty()) return@LaunchedEffect
+
+        val lastInteraction = lastUserInteractionEpochMs
+        val isSpectatorIdle = lastInteraction != null &&
+            (System.currentTimeMillis() - lastInteraction) >= 300_000L
+        val shouldAnimate = !isReducedMotion && !isSpectatorIdle
+
+        if (boundsPoints.size >= 2) {
+            val boundsBuilder = LatLngBounds.Builder()
+            boundsPoints.forEach { boundsBuilder.include(LatLng(it.lat, it.lng)) }
+            val bounds = boundsBuilder.build()
+            lastCameraTarget = null
             if (shouldAnimate) {
                 cameraPositionState.animateSafely {
-                    CameraUpdateFactory.newLatLngZoom(target, zoom)
+                    CameraUpdateFactory.newLatLngBounds(bounds, 120)
                 }
             } else {
                 cameraPositionState.moveSafely {
-                    CameraUpdateFactory.newLatLngZoom(target, zoom)
+                    CameraUpdateFactory.newLatLngBounds(bounds, 120)
                 }
             }
             hasCenteredInitially = true
+        } else {
+            val target = LatLng(boundsPoints.first().lat, boundsPoints.first().lng)
+            val shouldMove = !hasCenteredInitially || locateTrigger > 0 || LiveSessionViewerRepository.shouldAnimateCamera(
+                lastTargetLat = lastCameraTarget?.latitude,
+                lastTargetLng = lastCameraTarget?.longitude,
+                newTargetLat = target.latitude,
+                newTargetLng = target.longitude,
+            )
+            if (shouldMove) {
+                lastCameraTarget = target
+                val zoom = cameraPositionState.position.zoom.coerceAtLeast(15.5f)
+                if (shouldAnimate) {
+                    cameraPositionState.animateSafely {
+                        CameraUpdateFactory.newLatLngZoom(target, zoom)
+                    }
+                } else {
+                    cameraPositionState.moveSafely {
+                        CameraUpdateFactory.newLatLngZoom(target, zoom)
+                    }
+                }
+                hasCenteredInitially = true
+            }
         }
     }
 
@@ -388,6 +500,9 @@ fun LiveSessionViewerSheet(
     val headingIcon = remember { runCatching { createHeadingConeMarkerBitmap() }.getOrNull() }
     val stationaryDotIcon = remember { runCatching { createStationaryDotMarkerBitmap() }.getOrNull() }
     val pausedDotIcon = remember { runCatching { createPausedDotMarkerBitmap() }.getOrNull() }
+    val watcherYouIcon = remember(strings.navYou) {
+        runCatching { createWatcherYouMarkerBitmap(strings.navYou.ifBlank { "You" }) }.getOrNull()
+    }
 
     val lastLoc = snapshot?.lastLocation
     val isRiderPaused = snapshot?.isRiderPaused == true
@@ -585,6 +700,16 @@ fun LiveSessionViewerSheet(
                                     snapshot?.username
                                 },
                             )
+                        }
+                        if (locationAccess == LiveWatchLocationAccess.ALLOWED && watchView != LiveWatchView.HOST) {
+                            watcherLocation?.let { youPoint ->
+                                Marker(
+                                    state = MarkerState(position = youPoint),
+                                    icon = watcherYouIcon,
+                                    anchor = Offset(0.18f, 0.5f),
+                                    title = strings.navYou,
+                                )
+                            }
                         }
                         if (liveRideEnabled && groupSession != null && groupSession.isActive) {
                             groupSession.positions.forEach { memberPos ->
@@ -964,117 +1089,36 @@ fun LiveSessionViewerSheet(
                         }
                     }
 
-                    // Map camera controls: Recenter (when panned away) & Fit route (when trail has 2+ points)
-                    if (currentLatLng != null || pathLatLng.size >= 2) {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(12.dp),
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (!isFollowingRider && currentLatLng != null) {
-                                val offCenterDist = remember(cameraPositionState.position.target, currentLatLng) {
-                                    LiveSessionViewerRepository.computeOffCenterDistanceMeters(
-                                        centerLat = cameraPositionState.position.target.latitude,
-                                        centerLng = cameraPositionState.position.target.longitude,
-                                        riderLat = currentLatLng.latitude,
-                                        riderLng = currentLatLng.longitude,
+                    // TASK-474 (§14.1, Product 16:07): single round GPS button (A host -> B you -> C both).
+                    // Fit route button removed. Privacy note shows in B and C; denied notice shows in A.
+                    if (currentLatLng != null || pathLatLng.size >= 2 || watcherLocation != null) {
+                        WatchMapControlsOverlay(
+                            watchView = watchView,
+                            locationAccess = locationAccess,
+                            hostName = snapshot?.username,
+                            showLocationDeniedNotice = showLocationDeniedNotice,
+                            onLocateClick = {
+                                if (LiveWatchCamera.needsPermissionPrompt(watchView, locationAccess)) {
+                                    watcherPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        ),
                                     )
+                                } else {
+                                    val nextView = LiveWatchCamera.next(watchView, locationAccess)
+                                    watchView = nextView
+                                    isFollowingRider = true
+                                    lastUserInteractionEpochMs = System.currentTimeMillis()
+                                    if (locationAccess == LiveWatchLocationAccess.DENIED) {
+                                        showLocationDeniedNotice = true
+                                    }
+                                    locateTrigger++
+                                    AnalyticsManager.trackLiveWatchLocate(nextView, locationAccess)
                                 }
-                                val recenterLabel = LiveSessionViewerRepository.formatRecenterButtonLabel(
-                                    distanceMeters = offCenterDist,
-                                    useMiles = isImperial,
-                                    baseLabel = strings.liveViewerRecenter,
-                                )
-                                val recenterA11y = LiveSessionViewerRepository.formatRecenterAccessibilityLabel(
-                                    distanceMeters = offCenterDist,
-                                    useMiles = isImperial,
-                                    baseLabel = strings.liveViewerRecenterA11y,
-                                )
-
-                                FilledTonalButton(
-                                    onClick = {
-                                        isFollowingRider = true
-                                        lastUserInteractionEpochMs = System.currentTimeMillis()
-                                        coroutineScope.launch {
-                                            val zoom = cameraPositionState.position.zoom.coerceAtLeast(15.5f)
-                                            if (isReducedMotion) {
-                                                cameraPositionState.moveSafely {
-                                                    CameraUpdateFactory.newLatLngZoom(currentLatLng, zoom)
-                                                }
-                                            } else {
-                                                cameraPositionState.animateSafely {
-                                                    CameraUpdateFactory.newLatLngZoom(currentLatLng, zoom)
-                                                }
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.semantics {
-                                        role = Role.Button
-                                        contentDescription = recenterA11y
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                    ),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.MyLocation,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = Color(0xFF06B6D4),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = recenterLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                            if (pathLatLng.size >= 2) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        isFollowingRider = false
-                                        lastCameraTarget = null
-                                        lastUserInteractionEpochMs = System.currentTimeMillis()
-                                        val boundsBuilder = LatLngBounds.Builder()
-                                        pathLatLng.forEach { boundsBuilder.include(it) }
-                                        val bounds = boundsBuilder.build()
-                                        coroutineScope.launch {
-                                            if (isReducedMotion) {
-                                                cameraPositionState.moveSafely {
-                                                    CameraUpdateFactory.newLatLngBounds(bounds, 96)
-                                                }
-                                            } else {
-                                                cameraPositionState.animateSafely {
-                                                    CameraUpdateFactory.newLatLngBounds(bounds, 96)
-                                                }
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.semantics {
-                                        role = Role.Button
-                                        contentDescription = strings.liveViewerFitRouteA11y
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                    ),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ZoomOutMap,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = strings.liveViewerFitRoute,
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                        }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
                 }
 
@@ -1618,6 +1662,130 @@ private fun createStationaryDotMarkerBitmap(): BitmapDescriptor {
     canvas.drawCircle(cx, cy, 11f, dotPaint)
 
     return BitmapDescriptorFactory.fromBitmap(bitmap)
+}
+
+/**
+ * Matches WatchYou.jpg / WatchAll.jpg: translucent halo + dark dot + white "You" pill to the right.
+ */
+private fun createWatcherYouMarkerBitmap(label: String): BitmapDescriptor {
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(15, 23, 42)
+        textSize = 26f
+        isFakeBoldText = true
+    }
+    val textWidth = textPaint.measureText(label)
+    val dotCenterX = 28f
+    val pillLeft = dotCenterX + 26f
+    val pillWidth = textWidth + 28f
+    val width = (pillLeft + pillWidth + 8f).toInt()
+    val height = 56
+    val cy = height / 2f
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    // Translucent outer halo around watcher dot
+    canvas.drawCircle(dotCenterX, cy, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(64, 100, 116, 139)
+        style = Paint.Style.FILL
+    })
+    canvas.drawCircle(dotCenterX, cy, 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.FILL
+    })
+    canvas.drawCircle(dotCenterX, cy, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(15, 23, 42)
+        style = Paint.Style.FILL
+    })
+
+    // White pill label beside dot
+    val pillRect = RectF(pillLeft, cy - 18f, pillLeft + pillWidth, cy + 18f)
+    canvas.drawRoundRect(pillRect, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.FILL
+    })
+    val fm = textPaint.fontMetrics
+    val textY = cy - (fm.ascent + fm.descent) / 2f
+    canvas.drawText(label, pillLeft + 14f, textY, textPaint)
+
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
+}
+
+/**
+ * TASK-474 (SCOPE_1.9.8 §14.1, WatchYou.jpg / WatchAll.jpg):
+ * Single round bottom-right GPS button plus optional privacy note (B/C) or location-off notice (A).
+ */
+@Composable
+internal fun WatchMapControlsOverlay(
+    watchView: LiveWatchView,
+    locationAccess: LiveWatchLocationAccess,
+    hostName: String?,
+    showLocationDeniedNotice: Boolean,
+    onLocateClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    val showPrivacy = LiveWatchCamera.showsPrivacyNote(watchView, locationAccess)
+    val a11yLabel = LiveWatchCamera.accessibilityLabel(watchView, locationAccess, hostName, strings)
+    val icon = if (watchView == LiveWatchView.BOTH) {
+        Icons.Default.CenterFocusStrong
+    } else {
+        Icons.Default.MyLocation
+    }
+    val iconTint = when (watchView) {
+        LiveWatchView.YOU, LiveWatchView.BOTH -> Color(0xFF046EB8)
+        LiveWatchView.HOST -> MaterialTheme.colorScheme.onSurface
+    }
+
+    Box(modifier = modifier) {
+        val noticeText = when {
+            showLocationDeniedNotice -> strings.liveWatchLocationOff
+            showPrivacy -> strings.liveWatchLocationNote
+            else -> null
+        }
+        if (noticeText != null) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 14.dp, end = 76.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                tonalElevation = 2.dp,
+                shadowElevation = 2.dp,
+            ) {
+                Text(
+                    text = noticeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        Surface(
+            onClick = onLocateClick,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 4.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(12.dp)
+                .size(48.dp)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = a11yLabel
+                },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable

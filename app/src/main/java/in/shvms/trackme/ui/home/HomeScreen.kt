@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.isActive
 import androidx.core.content.ContextCompat
 import `in`.shvms.trackme.TrackMeApp
 import `in`.shvms.trackme.BuildConfig
@@ -982,6 +983,38 @@ fun HomeScreen(
     // rider's last explicit intent is the best guess at their next one.
     var isFollowingRider by rememberSaveable { mutableStateOf(true) }
     val isRecording = uiState.trackingState != TrackingState.IDLE
+    // TASK-474 (SCOPE_1.9.8 §14.1): Group ride camera switches A (you) / B (group within 3 km)
+    // every 5 s while following. Solo rides and groups with no rider within 3 km stay on A.
+    val riderGeoPoint = uiState.pathPoints.lastOrNull()?.let {
+        `in`.shvms.trackme.domain.live.GeoPoint(it.latitude, it.longitude)
+    }
+    val otherRiderGeoPoints = remember(groupSession.positions) {
+        groupSession.positions.map { `in`.shvms.trackme.domain.live.GeoPoint(it.lat, it.lng) }
+    }
+    val hasNearbyGroup = isRecording &&
+        groupSession.isActive &&
+        `in`.shvms.trackme.domain.live.LiveRideGroupCamera.hasGroupView(riderGeoPoint, otherRiderGeoPoints)
+    var groupCameraView by rememberSaveable {
+        mutableStateOf(`in`.shvms.trackme.domain.live.LiveRideGroupView.YOU)
+    }
+    var groupCameraResetToken by remember { mutableIntStateOf(0) }
+    val resolvedGroupCameraView = `in`.shvms.trackme.domain.live.LiveRideGroupCamera.resolved(
+        groupCameraView,
+        riderGeoPoint,
+        otherRiderGeoPoints,
+    )
+    LaunchedEffect(isRecording, groupSession.isActive) {
+        if (!isRecording || !groupSession.isActive) {
+            groupCameraView = `in`.shvms.trackme.domain.live.LiveRideGroupView.YOU
+        }
+    }
+    LaunchedEffect(hasNearbyGroup, isFollowingRider, isInteractiveMap, groupCameraResetToken) {
+        if (!isInteractiveMap || !hasNearbyGroup || !isFollowingRider) return@LaunchedEffect
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            kotlinx.coroutines.delay(`in`.shvms.trackme.domain.live.LiveRideGroupCamera.SWITCH_INTERVAL_MS)
+            groupCameraView = groupCameraView.other()
+        }
+    }
 
     // Arm on the way INTO a ride, edge-triggered. A level-triggered "recording implies following"
     // would re-arm on the next recomposition and reproduce the original defect with extra steps.
@@ -1059,8 +1092,11 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(uiState.pathPoints, isFollowingRider, isRecording) {
+    LaunchedEffect(uiState.pathPoints, isFollowingRider, isRecording, resolvedGroupCameraView, hasNearbyGroup) {
         if (!isInteractiveMap) return@LaunchedEffect
+        if (hasNearbyGroup && resolvedGroupCameraView == `in`.shvms.trackme.domain.live.LiveRideGroupView.GROUP) {
+            return@LaunchedEffect
+        }
         val move = CameraFollowPolicy.moveFor(
             following = isFollowingRider,
             isRecording = uiState.trackingState == TrackingState.TRACKING,
@@ -1086,6 +1122,42 @@ fun HomeScreen(
                 CameraUpdateFactory.newCameraPosition(
                     CameraPosition.Builder(cameraPositionState.position)
                         .target(lastPoint)
+                        .tilt(tilt)
+                        .bearing(bearing)
+                        .build()
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(resolvedGroupCameraView, hasNearbyGroup, isFollowingRider, isInteractiveMap, riderGeoPoint, otherRiderGeoPoints, groupCameraResetToken) {
+        if (!isInteractiveMap || !isFollowingRider || !hasNearbyGroup) return@LaunchedEffect
+        val you = riderGeoPoint ?: return@LaunchedEffect
+        if (resolvedGroupCameraView == `in`.shvms.trackme.domain.live.LiveRideGroupView.GROUP) {
+            val pts = `in`.shvms.trackme.domain.live.LiveRideGroupCamera.groupPoints(you, otherRiderGeoPoints)
+            if (pts.size < 2) return@LaunchedEffect
+            val builder = com.google.android.gms.maps.model.LatLngBounds.Builder()
+            pts.forEach { builder.include(com.google.android.gms.maps.model.LatLng(it.lat, it.lng)) }
+            cameraPositionState.animateSafely {
+                CameraUpdateFactory.newLatLngBounds(builder.build(), 140)
+            }
+        } else {
+            val target = com.google.android.gms.maps.model.LatLng(you.lat, you.lng)
+            val tilt = when (uiState.trackingState) {
+                TrackingState.TRACKING -> RideCameraPolicy.RIDING_TILT
+                TrackingState.PAUSED -> RideCameraPolicy.PAUSED_TILT
+                else -> cameraPositionState.position.tilt
+            }
+            val bearing = if (uiState.trackingState == TrackingState.TRACKING) {
+                RideCameraPolicy.headingOf(uiState.pathPoints)
+            } else {
+                cameraPositionState.position.bearing
+            }
+            cameraPositionState.animateSafely {
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(target)
+                        .zoom(CameraFollowPolicy.RECENTRE_ZOOM)
                         .tilt(tilt)
                         .bearing(bearing)
                         .build()
@@ -2046,11 +2118,35 @@ fun HomeScreen(
                     onTrafficToggle = { isTrafficEnabled = !isTrafficEnabled }
                 )
 
+                val locateIsGroupView = hasNearbyGroup &&
+                    resolvedGroupCameraView == `in`.shvms.trackme.domain.live.LiveRideGroupView.GROUP
                 MapControlCircleButton(
-                    icon = Icons.Default.MyLocation,
-                    contentDescription = strings.recenterMap,
+                    icon = if (locateIsGroupView) {
+                        Icons.Default.CenterFocusStrong
+                    } else {
+                        Icons.Default.MyLocation
+                    },
+                    iconTint = if (locateIsGroupView) {
+                        Color(0xFF0EA5E9)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    contentDescription = if (hasNearbyGroup) {
+                        `in`.shvms.trackme.domain.live.LiveRideGroupCamera.accessibilityLabel(
+                            resolvedGroupCameraView,
+                            strings,
+                        )
+                    } else {
+                        strings.recenterMap
+                    },
                     enabled = hasLocationPermission,
                     onClick = {
+                        if (hasNearbyGroup) {
+                            isFollowingRider = true
+                            groupCameraView = resolvedGroupCameraView.other()
+                            groupCameraResetToken++
+                            return@MapControlCircleButton
+                        }
                         // §1: this is the ONLY thing that re-arms follow (Q1.1 — button only,
                         // never a timer). It also gives the control a real job rather than a
                         // redundant one, since the camera no longer chases the rider by itself.

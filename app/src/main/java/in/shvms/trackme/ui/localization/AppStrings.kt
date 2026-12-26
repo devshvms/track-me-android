@@ -1290,6 +1290,15 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveJoinWatchOnly: String = s("liveJoinWatchOnly", "Shared to watch only")
     val liveJoinEnded: String = s("liveJoinEnded", "This live share has ended")
 
+    // TASK-474 / SCOPE_1.9.8 §14.1: Live map GPS button (watch view A->B->C + group ride camera)
+    val liveWatchLocationOff: String = s("liveWatchLocationOff", "Turn on location to see yourself on the map")
+    val liveWatchLocationNote: String = s("liveWatchLocationNote", "Your location stays on this device and isn't shared.")
+    val liveWatchLocateYou: String = s("liveWatchLocateYou", "Show your location")
+    val liveWatchLocateEveryone: String = s("liveWatchLocateEveryone", "Show everyone")
+    val liveWatchLocateHost: String = s("liveWatchLocateHost", "Show %1\$s")
+    val liveWatchLocateHostNoName: String = s("liveWatchLocateHostNoName", "Show the person you're watching")
+    val liveRideShowGroup: String = s("liveRideShowGroup", "Show the group")
+
     // TASK-469 / SCOPE_1.9.8 §15: Ride screen refresh
     val hudHandsFreePill: String = s("hudHandsFreePill", "Hands-free")
     val hudStartedAt: String = s("hudStartedAt", "Started %1\$s")
@@ -2418,6 +2427,13 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveJoinNote" to "Al unirte empieza tu propia grabación. Todos los que se unen se ven en el mapa hasta que paran.",
             "liveJoinWatchOnly" to "Compartido solo para mirar",
             "liveJoinEnded" to "Este recorrido en vivo terminó",
+            "liveWatchLocationOff" to "Activa la ubicación para verte en el mapa",
+            "liveWatchLocationNote" to "Tu ubicación se queda en este dispositivo y no se comparte.",
+            "liveWatchLocateYou" to "Mostrar tu ubicación",
+            "liveWatchLocateEveryone" to "Mostrar a todos",
+            "liveWatchLocateHost" to "Mostrar a %1\$s",
+            "liveWatchLocateHostNoName" to "Mostrar a quien sigues",
+            "liveRideShowGroup" to "Mostrar el grupo",
             "hudHandsFreePill" to "Manos libres",
             "hudStartedAt" to "Inicio %1\$s",
             "hudSlideToFinish" to "Desliza para terminar",
@@ -3502,6 +3518,13 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveJoinNote" to "Rejoindre lance votre propre enregistrement. Tous ceux qui rejoignent se voient sur la carte jusqu'à ce qu'ils arrêtent.",
             "liveJoinWatchOnly" to "Partagé pour suivre uniquement",
             "liveJoinEnded" to "Ce partage en direct est terminé",
+            "liveWatchLocationOff" to "Activez la localisation pour vous voir sur la carte",
+            "liveWatchLocationNote" to "Votre position reste sur cet appareil et n'est pas partagée.",
+            "liveWatchLocateYou" to "Afficher votre position",
+            "liveWatchLocateEveryone" to "Afficher tout le monde",
+            "liveWatchLocateHost" to "Afficher %1\$s",
+            "liveWatchLocateHostNoName" to "Afficher la personne suivie",
+            "liveRideShowGroup" to "Afficher le groupe",
             "hudHandsFreePill" to "Mains libres",
             "hudStartedAt" to "Début %1\$s",
             "hudSlideToFinish" to "Glisser pour terminer",
@@ -4586,6 +4609,13 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveJoinNote" to "Mitmachen startet deine eigene Aufzeichnung. Alle, die mitmachen, sehen sich auf der Karte, bis sie aufhören.",
             "liveJoinWatchOnly" to "Nur zum Zuschauen geteilt",
             "liveJoinEnded" to "Diese Live-Tour ist beendet",
+            "liveWatchLocationOff" to "Aktiviere die Standortfreigabe, um dich auf der Karte zu sehen",
+            "liveWatchLocationNote" to "Dein Standort bleibt auf diesem Gerät und wird nicht geteilt.",
+            "liveWatchLocateYou" to "Deinen Standort zeigen",
+            "liveWatchLocateEveryone" to "Alle zeigen",
+            "liveWatchLocateHost" to "%1\$s zeigen",
+            "liveWatchLocateHostNoName" to "Die Person zeigen, der du zusiehst",
+            "liveRideShowGroup" to "Gruppe zeigen",
             "hudHandsFreePill" to "Freihand",
             "hudStartedAt" to "Gestartet %1\$s",
             "hudSlideToFinish" to "Zum Beenden wischen",
@@ -5670,6 +5700,13 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveJoinNote" to "जुड़ने पर आपकी अपनी रिकॉर्डिंग शुरू होती है। जुड़ने वाले सभी लोग रुकने तक एक-दूसरे को मैप पर देखते हैं।",
             "liveJoinWatchOnly" to "सिर्फ़ देखने के लिए शेयर किया गया",
             "liveJoinEnded" to "यह लाइव शेयर खत्म हो गया",
+            "liveWatchLocationOff" to "मैप पर खुद को देखने के लिए लोकेशन चालू करें",
+            "liveWatchLocationNote" to "आपकी लोकेशन इसी डिवाइस पर रहती है और शेयर नहीं होती।",
+            "liveWatchLocateYou" to "अपनी लोकेशन दिखाएं",
+            "liveWatchLocateEveryone" to "सभी को दिखाएं",
+            "liveWatchLocateHost" to "%1\$s को दिखाएं",
+            "liveWatchLocateHostNoName" to "जिसे आप देख रहे हैं उसे दिखाएं",
+            "liveRideShowGroup" to "ग्रुप दिखाएं",
             "hudHandsFreePill" to "हैंड्स-फ़्री",
             "hudStartedAt" to "शुरू %1\$s",
             "hudSlideToFinish" to "समाप्त करने के लिए स्लाइड करें",
@@ -6754,6 +6791,13 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveJoinNote" to "参加するとあなた自身の記録が始まります。参加した人は全員、終了するまで地図上でお互いが見えます。",
             "liveJoinWatchOnly" to "見るだけで共有されています",
             "liveJoinEnded" to "このライブは終了しました",
+            "liveWatchLocationOff" to "地図に自分を表示するには位置情報をオンにしてください",
+            "liveWatchLocationNote" to "あなたの位置情報はこの端末内だけで使われ、共有されません。",
+            "liveWatchLocateYou" to "現在地を表示",
+            "liveWatchLocateEveryone" to "全員を表示",
+            "liveWatchLocateHost" to "%1\$sを表示",
+            "liveWatchLocateHostNoName" to "見守っている人を表示",
+            "liveRideShowGroup" to "グループを表示",
             "hudHandsFreePill" to "ハンズフリー",
             "hudStartedAt" to "開始 %1\$s",
             "hudSlideToFinish" to "スライドして終了",
@@ -7838,6 +7882,13 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveJoinNote" to "加入后会开始你自己的记录。所有加入的人在停止前都能在地图上看到彼此。",
             "liveJoinWatchOnly" to "仅分享为观看",
             "liveJoinEnded" to "本次实时分享已结束",
+            "liveWatchLocationOff" to "开启定位即可在地图上看到自己",
+            "liveWatchLocationNote" to "你的位置只保存在本设备上，不会被分享。",
+            "liveWatchLocateYou" to "显示你的位置",
+            "liveWatchLocateEveryone" to "显示所有人",
+            "liveWatchLocateHost" to "显示 %1\$s",
+            "liveWatchLocateHostNoName" to "显示你正在关注的人",
+            "liveRideShowGroup" to "显示整个小组",
             "hudHandsFreePill" to "免提",
             "hudStartedAt" to "开始 %1\$s",
             "hudSlideToFinish" to "滑动结束",
