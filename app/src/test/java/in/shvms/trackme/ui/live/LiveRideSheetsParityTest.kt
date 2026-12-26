@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -62,6 +63,7 @@ class LiveRideSheetsParityTest {
     fun `share sheet strips token when join toggle is off, gates notify switch, and renders light and dark`() {
         var dark by mutableStateOf(false)
         var notifyOnEnd by mutableStateOf(true)
+        var allowJoin by mutableStateOf(true)
         var copiedUrl: String? = null
         var sharedUrl: String? = null
         val watchers = listOf(
@@ -77,6 +79,7 @@ class LiveRideSheetsParityTest {
             shareLink = sampleFullUrl,
             ridersCount = 2,
             watchersCount = 3,
+            notifiedWatchersCount = 2,
         )
 
         composeRule.setContent {
@@ -90,6 +93,9 @@ class LiveRideSheetsParityTest {
                             isRecordingActive = true,
                             trustedWatchers = watchers,
                             notifyWatchersOnEnd = notifyOnEnd,
+                            notifiedWatchersCount = activeState.notifiedWatchersCount,
+                            allowJoin = allowJoin,
+                            onToggleAllowJoin = { allowJoin = it },
                             onToggleNotifyWatchersOnEnd = { notifyOnEnd = it },
                             onDismiss = {},
                             onStartLiveRide = { _, _ -> },
@@ -190,6 +196,152 @@ class LiveRideSheetsParityTest {
     }
 
     @Test
+    fun `share sheet counts only autoNotify watchers pre-start and hides row when zero`() {
+        var watchers by mutableStateOf(
+            listOf(
+                TrustedWatcher(uid = "w1", displayName = "Maya", autoNotify = true),
+                TrustedWatcher(uid = "w2", displayName = "Rohan", autoNotify = false),
+                TrustedWatcher(uid = "w3", displayName = "Tara", autoNotify = false),
+            ),
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                TrackMeTheme(themeMode = 1) {
+                    Surface(modifier = Modifier.fillMaxWidth()) {
+                        LiveRideShareSheetContent(
+                            liveRideState = LiveRideState(),
+                            activity = LiveRideActivity.CYCLE,
+                            isAuthenticated = true,
+                            isRecordingActive = false,
+                            trustedWatchers = watchers,
+                            onDismiss = {},
+                            onStartLiveRide = { _, _ -> },
+                            onStopOrLeave = {},
+                            onShareLink = {},
+                            onCopyLink = {},
+                            onInviteWatcher = {},
+                            onToggleWatcherAutoNotify = { _, _ -> },
+                            onRemoveWatcher = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("1 person gets a notice when you stop").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_share_notify_switch").assertIsDisplayed()
+
+        watchers = watchers.map { it.copy(autoNotify = false) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("live_share_notify_switch").assertDoesNotExist()
+    }
+
+    @Test
+    fun `share sheet active live mode uses notifiedWatchersCount and hides row when zero`() {
+        var notifiedCount by mutableStateOf(1)
+        val watchers = listOf(
+            TrustedWatcher(uid = "w1", displayName = "Maya", autoNotify = true),
+            TrustedWatcher(uid = "w2", displayName = "Rohan", autoNotify = true),
+            TrustedWatcher(uid = "w3", displayName = "Tara", autoNotify = true),
+        )
+        val activeState = LiveRideState(
+            status = LiveRideStatus.ACTIVE,
+            role = LiveRideRole.HOST,
+            sessionId = "8f3k2q",
+            activity = LiveRideActivity.WALK,
+            shareLink = sampleFullUrl,
+            ridersCount = 1,
+            watchersCount = 0,
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                TrackMeTheme(themeMode = 1) {
+                    Surface(modifier = Modifier.fillMaxWidth()) {
+                        LiveRideShareSheetContent(
+                            liveRideState = activeState.copy(notifiedWatchersCount = notifiedCount),
+                            activity = LiveRideActivity.WALK,
+                            isAuthenticated = true,
+                            isRecordingActive = true,
+                            trustedWatchers = watchers,
+                            notifiedWatchersCount = notifiedCount,
+                            onDismiss = {},
+                            onStartLiveRide = { _, _ -> },
+                            onStopOrLeave = {},
+                            onShareLink = {},
+                            onCopyLink = {},
+                            onInviteWatcher = {},
+                            onToggleWatcherAutoNotify = { _, _ -> },
+                            onRemoveWatcher = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("1 person gets a notice when you stop").assertIsDisplayed()
+
+        notifiedCount = 0
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("live_share_notify_switch").assertDoesNotExist()
+    }
+
+    @Test
+    fun `share sheet preserves allowJoin off across unmount and remount`() {
+        var mounted by mutableStateOf(true)
+        var allowJoin by mutableStateOf(true)
+        var copiedUrl: String? = null
+        var sharedUrl: String? = null
+        val activeState = LiveRideState(
+            status = LiveRideStatus.ACTIVE,
+            role = LiveRideRole.HOST,
+            sessionId = "8f3k2q",
+            activity = LiveRideActivity.WALK,
+            shareLink = sampleFullUrl,
+            ridersCount = 1,
+            watchersCount = 1,
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                TrackMeTheme(themeMode = 1) {
+                    if (mounted) {
+                        Surface(modifier = Modifier.fillMaxWidth()) {
+                            LiveRideShareSheetContent(
+                                liveRideState = activeState.copy(allowsJoining = allowJoin),
+                                activity = LiveRideActivity.WALK,
+                                isAuthenticated = true,
+                                isRecordingActive = true,
+                                trustedWatchers = emptyList(),
+                                allowJoin = allowJoin,
+                                onToggleAllowJoin = { allowJoin = it },
+                                onDismiss = {},
+                                onStartLiveRide = { _, _ -> },
+                                onStopOrLeave = {},
+                                onShareLink = { sharedUrl = it },
+                                onCopyLink = { copiedUrl = it },
+                                onInviteWatcher = {},
+                                onToggleWatcherAutoNotify = { _, _ -> },
+                                onRemoveWatcher = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("live_share_allow_join_switch").performClick()
+        assertFalse(allowJoin)
+
+        // Unmount then remount (simulates closing and reopening sheet during the same ride).
+        mounted = false
+        composeRule.waitForIdle()
+        mounted = true
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("live_share_copy_button").performClick()
+        assertEquals(sampleWatchOnlyUrl, copiedUrl)
+        composeRule.onNodeWithTag("live_share_link_button").performClick()
+        assertEquals(sampleWatchOnlyUrl, sharedUrl)
+    }
+
+    @Test
     fun `join sheet shows minutes subtitle, icon counts, watch and join buttons, and renders light and dark`() {
         var dark by mutableStateOf(false)
         var watchedId: String? = null
@@ -224,7 +376,7 @@ class LiveRideSheetsParityTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalAppStrings provides strings) {
                 TrackMeTheme(themeMode = if (dark) 2 else 1) {
-                    Surface(modifier = Modifier.fillMaxWidth()) {
+                    Surface(modifier = Modifier.fillMaxSize()) {
                         LiveRideJoinSheetContent(
                             invite = invite,
                             activity = LiveRideActivity.CYCLE,
@@ -242,6 +394,7 @@ class LiveRideSheetsParityTest {
                             onWatch = { watchedId = it },
                             onJoin = { act, _ -> joinedActivity = act },
                             onSignIn = {},
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
@@ -278,7 +431,7 @@ class LiveRideSheetsParityTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalAppStrings provides strings) {
                 TrackMeTheme(themeMode = 1) {
-                    Surface(modifier = Modifier.fillMaxWidth()) {
+                    Surface(modifier = Modifier.fillMaxSize()) {
                         LiveRideJoinSheetContent(
                             invite = LiveRideDeepLink(sessionId = "8f3k2q"),
                             activity = LiveRideActivity.WALK,
@@ -295,6 +448,7 @@ class LiveRideSheetsParityTest {
                             onWatch = {},
                             onJoin = { _, _ -> },
                             onSignIn = {},
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }

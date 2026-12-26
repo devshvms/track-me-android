@@ -954,4 +954,74 @@ class LiveRideManagerTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `setAllowsJoining persists across live state merges and resets on stop or new ride`() = runBlocking {
+        var now = 3_000_000L
+        val liveShareState = MutableStateFlow(LiveShareState())
+        val groupState = MutableStateFlow(GroupSessionState())
+        val groupEndNotice = MutableStateFlow<GroupEndNotice?>(null)
+        val context = RuntimeEnvironment.getApplication()
+        val manager = LiveRideManager(
+            liveShareManager = LiveShareManager("https://example.invalid", tokenProvider = { "token" }),
+            groupSessionManager = GroupSessionManager(GroupSessionStore(context)),
+            backend = RelayBackedFakeBackend(liveShareState, groupState, groupEndNotice) { now },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            liveShareStateFlow = liveShareState,
+            groupStateFlow = groupState,
+            groupEndNoticeFlow = groupEndNotice,
+            clockMillis = { now },
+        )
+
+        assertTrue(
+            manager.startAsHost(
+                activity = LiveRideActivity.WALK,
+                durationMinutes = 60,
+                source = LiveRideStartSource.START_SHEET,
+                username = "Alex",
+                photoUrl = null,
+            ).isSuccess,
+        )
+        assertTrue(manager.state.value.allowsJoining)
+        assertEquals(0, manager.state.value.notifiedWatchersCount)
+
+        // Toggle OFF and verify it survives liveShare + group merges while mirroring notifiedWatchersCount.
+        manager.setAllowsJoining(false)
+        assertFalse(manager.state.value.allowsJoining)
+
+        liveShareState.value = liveShareState.value.copy(
+            activeViewers = 2,
+            notifiedWatchersCount = 1,
+        )
+        assertFalse(manager.state.value.allowsJoining)
+        assertEquals(2, manager.state.value.watchersCount)
+        assertEquals(1, manager.state.value.notifiedWatchersCount)
+
+        groupState.value = groupState.value.copy(
+            roster = listOf(
+                GroupWire.RosterEntry("host", "Alex", "AL", null),
+                GroupWire.RosterEntry("guest", "Maya", "MA", null),
+            ),
+        )
+        assertFalse(manager.state.value.allowsJoining)
+        assertEquals(2, manager.state.value.ridersCount)
+        assertEquals(1, manager.state.value.notifiedWatchersCount)
+
+        // Stopping resets allowsJoining to true.
+        manager.stopOrLeave(LiveRideLeaveReason.RIDER_STOPPED)
+        assertTrue(manager.state.value.allowsJoining)
+
+        // Starting a new ride also starts with allowsJoining = true.
+        manager.setAllowsJoining(false)
+        assertTrue(
+            manager.startAsHost(
+                activity = LiveRideActivity.CYCLE,
+                durationMinutes = 60,
+                source = LiveRideStartSource.START_SHEET,
+                username = "Alex",
+                photoUrl = null,
+            ).isSuccess,
+        )
+        assertTrue(manager.state.value.allowsJoining)
+    }
 }

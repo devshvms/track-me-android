@@ -95,6 +95,9 @@ fun LiveRideShareSheet(
     isRecordingActive: Boolean,
     trustedWatchers: List<TrustedWatcher>,
     notifyWatchersOnEnd: Boolean = true,
+    notifiedWatchersCount: Int = liveRideState.notifiedWatchersCount,
+    allowJoin: Boolean = liveRideState.allowsJoining,
+    onToggleAllowJoin: (Boolean) -> Unit = {},
     onToggleNotifyWatchersOnEnd: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onStartLiveRide: (durationMinutes: Int, notifyWatchersOnEnd: Boolean) -> Unit,
@@ -118,6 +121,9 @@ fun LiveRideShareSheet(
             isRecordingActive = isRecordingActive,
             trustedWatchers = trustedWatchers,
             notifyWatchersOnEnd = notifyWatchersOnEnd,
+            notifiedWatchersCount = notifiedWatchersCount,
+            allowJoin = allowJoin,
+            onToggleAllowJoin = onToggleAllowJoin,
             onToggleNotifyWatchersOnEnd = onToggleNotifyWatchersOnEnd,
             onDismiss = onDismiss,
             onStartLiveRide = onStartLiveRide,
@@ -141,6 +147,9 @@ internal fun LiveRideShareSheetContent(
     isRecordingActive: Boolean,
     trustedWatchers: List<TrustedWatcher>,
     notifyWatchersOnEnd: Boolean = true,
+    notifiedWatchersCount: Int = liveRideState.notifiedWatchersCount,
+    allowJoin: Boolean = liveRideState.allowsJoining,
+    onToggleAllowJoin: (Boolean) -> Unit = {},
     onToggleNotifyWatchersOnEnd: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onStartLiveRide: (durationMinutes: Int, notifyWatchersOnEnd: Boolean) -> Unit,
@@ -156,7 +165,6 @@ internal fun LiveRideShareSheetContent(
     val isLight = MaterialTheme.colorScheme.background.red > 0.5f
     var selectedDurationMinutes by rememberSaveable { mutableIntStateOf(60) }
     var shareLiveEnabled by rememberSaveable { mutableStateOf(true) }
-    var allowJoin by rememberSaveable { mutableStateOf(true) }
     var localNotifyWatchers by rememberSaveable { mutableStateOf(notifyWatchersOnEnd) }
     var linkCopied by rememberSaveable { mutableStateOf(false) }
     var watchersExpanded by rememberSaveable { mutableStateOf(false) }
@@ -166,6 +174,11 @@ internal fun LiveRideShareSheetContent(
     val isStarting = liveRideState.status == LiveRideStatus.STARTING
     val effectiveActivity = if (isActive) liveRideState.activity else activity
     val effectiveNotify = if (isActive) notifyWatchersOnEnd else localNotifyWatchers
+    val notifyRecipientsCount = if (isActive) {
+        notifiedWatchersCount.coerceAtLeast(0)
+    } else {
+        trustedWatchers.count { it.autoNotify }.coerceAtMost(5)
+    }
     val effectiveShareUrl = remember(isActive, allowJoin, liveRideState.shareLink, liveRideState.sessionId) {
         effectiveShareUrl(
             shareLink = liveRideState.shareLink,
@@ -387,15 +400,15 @@ internal fun LiveRideShareSheetContent(
                         checked = allowJoin,
                         accentColor = accentBlue,
                         tag = "live_share_allow_join_switch",
-                        onCheckedChange = {
-                            allowJoin = it
+                        onCheckedChange = { enabled ->
+                            onToggleAllowJoin(enabled)
                             linkCopied = false
                         },
                     )
 
-                    if (trustedWatchers.isNotEmpty()) {
+                    if (notifyRecipientsCount > 0) {
                         HorizontalDivider(color = dividerColor)
-                        val notifySubtitle = formatNotifyWatchersSub(trustedWatchers.size, strings)
+                        val notifySubtitle = formatNotifyWatchersSub(notifyRecipientsCount, strings)
                         SwitchSettingRow(
                             title = strings.liveShareNotify,
                             subtitle = notifySubtitle,
@@ -426,7 +439,7 @@ internal fun LiveRideShareSheetContent(
                         Text(
                             text = strings.liveShareManageWatchers,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             color = accentBlue,
                             modifier = Modifier.weight(1f),
                         )

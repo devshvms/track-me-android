@@ -485,7 +485,11 @@ fun HomeScreen(
         state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
         urlOverride: String? = null,
     ) {
-        val shareLink = urlOverride ?: state.shareLink ?: return
+        val shareLink = urlOverride ?: `in`.shvms.trackme.ui.live.effectiveShareUrl(
+            shareLink = state.shareLink,
+            sessionId = state.sessionId,
+            allowJoin = state.allowsJoining,
+        ) ?: return
         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val clip = android.content.ClipData.newPlainText("Live Ride Link", shareLink)
         clipboard.setPrimaryClip(clip)
@@ -501,7 +505,11 @@ fun HomeScreen(
         state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
         urlOverride: String? = null,
     ) {
-        val shareLink = urlOverride ?: state.shareLink ?: return
+        val shareLink = urlOverride ?: `in`.shvms.trackme.ui.live.effectiveShareUrl(
+            shareLink = state.shareLink,
+            sessionId = state.sessionId,
+            allowJoin = state.allowsJoining,
+        ) ?: return
         val noun = `in`.shvms.trackme.domain.live.LiveRideCopy.liveNoun(state.activity, strings)
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -1435,6 +1443,11 @@ fun HomeScreen(
                 isRecordingActive = uiState.trackingState != TrackingState.IDLE,
                 trustedWatchers = uiState.trustedWatchers,
                 notifyWatchersOnEnd = uiState.liveShareState.notifyWatchersOnEnd,
+                notifiedWatchersCount = uiState.liveShareState.notifiedWatchersCount,
+                allowJoin = liveRideState.allowsJoining,
+                onToggleAllowJoin = { enabled ->
+                    app.liveRideManager.setAllowsJoining(enabled)
+                },
                 onToggleNotifyWatchersOnEnd = { enabled ->
                     app.liveRideManager.setNotifyWatchersOnEnd(enabled)
                 },

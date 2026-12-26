@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,14 +26,13 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,7 +67,6 @@ import java.util.Locale
 private val JoinBrandBlue = Color(0xFF0077B6)
 private val JoinLiveGreen = Color(0xFF22C55E)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveRideJoinSheet(
     invite: LiveRideDeepLink,
@@ -104,11 +104,13 @@ fun LiveRideJoinSheet(
     val activity = snapshot?.liveRide?.activity ?: LiveRideActivity.CYCLE
     val ridersCount = snapshot?.liveRide?.counts?.riders
     val watchersCount = snapshot?.liveRide?.counts?.watchers
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         LiveRideJoinSheetContent(
             invite = invite,
@@ -126,6 +128,7 @@ fun LiveRideJoinSheet(
             onWatch = onWatch,
             onJoin = onJoin,
             onSignIn = onSignIn,
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
@@ -148,6 +151,7 @@ internal fun LiveRideJoinSheetContent(
     onWatch: (sessionId: String) -> Unit,
     onJoin: (activity: LiveRideActivity, watchersCount: Int?) -> Unit,
     onSignIn: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val isLight = MaterialTheme.colorScheme.background.red > 0.5f
@@ -160,12 +164,8 @@ internal fun LiveRideJoinSheetContent(
     val tileBg = if (isLight) Color(0xFFF1F5F9) else Color(0xFF1A222D)
     val tileBorder = if (isLight) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.08f)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding(),
-    ) {
-        // Top route preview header (#artboard-LiveJoin): < back · • Live pill · route/host marker
+    Box(modifier = modifier.fillMaxSize()) {
+        // Full-bleed map preview behind the docked bottom sheet (#artboard-LiveJoin)
         LiveJoinPreviewHeader(
             activity = activity,
             snapshot = snapshot,
@@ -174,16 +174,36 @@ internal fun LiveRideJoinSheetContent(
             isLight = isLight,
             strings = strings,
             onDismiss = onDismiss,
+            modifier = Modifier.fillMaxSize(),
         )
 
-        Column(
+        Surface(
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 12.dp,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(top = 18.dp, bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 10.dp, bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // Sheet grab handle
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.outlineVariant),
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
@@ -393,6 +413,7 @@ internal fun LiveRideJoinSheetContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            }
         }
     }
 }
@@ -406,16 +427,14 @@ private fun LiveJoinPreviewHeader(
     isLight: Boolean,
     strings: AppStrings,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val bgColor = if (isLight) Color(0xFFEEF3F8) else Color(0xFF111827)
     val gridColor = if (isLight) Color(0xFFFFFFFF).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.06f)
     val points = snapshot?.path.orEmpty()
 
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(176.dp)
-            .background(bgColor),
+        modifier = modifier.background(bgColor),
     ) {
         val boxW = maxWidth
         val boxH = maxHeight
@@ -425,13 +444,14 @@ private fun LiveJoinPreviewHeader(
         val maxLng = if (points.size >= 2) points.maxOf { it.lng } else 0.0
         val latSpan = (maxLat - minLat).takeIf { it > 0.00001 } ?: 0.002
         val lngSpan = (maxLng - minLng).takeIf { it > 0.00001 } ?: 0.002
+        // Frame route inside the upper visible portion of the screen above the bottom sheet.
         val lastFracX = if (points.size >= 2) 0.22f + ((points.last().lng - minLng) / lngSpan).toFloat() * 0.56f else 0.5f
-        val lastFracY = if (points.size >= 2) 0.25f + (1f - ((points.last().lat - minLat) / latSpan).toFloat()) * 0.50f else 0.5f
+        val lastFracY = if (points.size >= 2) 0.16f + (1f - ((points.last().lat - minLat) / latSpan).toFloat()) * 0.34f else 0.30f
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Subtle map grid lines
+            // Subtle map grid lines across the full screen
             val cols = 5
-            val rows = 3
+            val rows = 9
             for (i in 1 until cols) {
                 val x = size.width * i / cols
                 drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2.dp.toPx())
@@ -443,13 +463,13 @@ private fun LiveJoinPreviewHeader(
 
             if (points.size >= 2) {
                 val padX = size.width * 0.22f
-                val padY = size.height * 0.25f
+                val padYTop = size.height * 0.16f
                 val drawW = size.width - padX * 2f
-                val drawH = size.height - padY * 2f
+                val drawH = size.height * 0.34f
                 val coords = points.map { pt ->
                     Offset(
                         x = padX + ((pt.lng - minLng) / lngSpan).toFloat() * drawW,
-                        y = padY + (1f - ((pt.lat - minLat) / latSpan).toFloat()) * drawH,
+                        y = padYTop + (1f - ((pt.lat - minLat) / latSpan).toFloat()) * drawH,
                     )
                 }
                 val path = Path().apply {
@@ -467,13 +487,15 @@ private fun LiveJoinPreviewHeader(
                 contentDescription = null,
                 tint = JoinBrandBlue.copy(alpha = 0.42f),
                 modifier = Modifier
-                    .size(44.dp)
-                    .align(Alignment.Center),
+                    .size(48.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 0.dp)
+                    .offset(y = boxH * 0.26f),
             )
         } else {
             val initial = (hostFirstName?.firstOrNull() ?: '•').uppercaseChar().toString()
             val badgeOffsetX = (boxW * lastFracX - 24.dp).coerceIn(12.dp, (boxW - 60.dp).coerceAtLeast(12.dp))
-            val badgeOffsetY = (boxH * lastFracY - 17.dp).coerceIn(12.dp, (boxH - 58.dp).coerceAtLeast(12.dp))
+            val badgeOffsetY = (boxH * lastFracY - 17.dp).coerceIn(56.dp, (boxH * 0.48f).coerceAtLeast(56.dp))
             Column(
                 modifier = Modifier.offset(x = badgeOffsetX, y = badgeOffsetY),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -515,6 +537,7 @@ private fun LiveJoinPreviewHeader(
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
+                .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

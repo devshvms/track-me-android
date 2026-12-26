@@ -46,6 +46,7 @@ data class LiveRideState(
     val notifiedWatchersCount: Int = 0,
     val sharedWatcherNames: List<String> = emptyList(),
     val syncRiders: Boolean = false,
+    val allowsJoining: Boolean = true,
 ) {
     val isActive: Boolean get() = status == LiveRideStatus.ACTIVE
 }
@@ -517,6 +518,7 @@ class LiveRideManager(
                     ridersCount = hostRidersCount,
                     watchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.activeViewers else local.watchersCount,
                     expiresAtMillis = group.expiresAtMillis.takeIf { it > 0L } ?: local.expiresAtMillis,
+                    notifiedWatchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.notifiedWatchersCount else local.notifiedWatchersCount,
                     syncRiders = syncRidersActive,
                 )
             }
@@ -554,7 +556,9 @@ class LiveRideManager(
                     ridersCount = group.roster.size.coerceAtLeast(1),
                     watchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.activeViewers else null,
                     expiresAtMillis = group.expiresAtMillis,
+                    notifiedWatchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.notifiedWatchersCount else local.notifiedWatchersCount,
                     syncRiders = group.roster.size > 1 || !group.isLeader,
+                    allowsJoining = local.allowsJoining,
                 )
             }
             else -> local
@@ -711,6 +715,14 @@ class LiveRideManager(
 
     /** Updates whether trusted watchers are notified when the active live ride stops. */
     fun setNotifyWatchersOnEnd(enabled: Boolean) = liveShareManager.setNotifyWatchersOnEnd(enabled)
+
+    /** Keeps the client-only "Let friends join" toggle for the current session; resets on new ride or stop. */
+    fun setAllowsJoining(enabled: Boolean) {
+        val current = localState.value
+        if (current.allowsJoining != enabled) {
+            updateLocalState(current.copy(allowsJoining = enabled))
+        }
+    }
 }
 
 internal fun formatLiveRideErrorMessage(
