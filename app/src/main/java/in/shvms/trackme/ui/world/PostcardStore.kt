@@ -11,6 +11,10 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
 import android.util.Base64
 import androidx.core.content.FileProvider
 import `in`.shvms.trackme.config.AppConfig
@@ -114,6 +118,43 @@ internal object Postcards {
         else -> id
     }
 
+    /** Short line shown under the place name on the open card and shared image (shvm 26 Dec 21:36). */
+    fun postcardLine(id: String, strings: AppStrings): String = when (id) {
+        "marina" -> strings.postcardLine_marina
+        "lighthouse" -> strings.postcardLine_lighthouse
+        "park" -> strings.postcardLine_park
+        "oldtown" -> strings.postcardLine_oldtown
+        "gate" -> strings.postcardLine_gate
+        "sunflower" -> strings.postcardLine_sunflower
+        "windmill" -> strings.postcardLine_windmill
+        "orchard" -> strings.postcardLine_orchard
+        "bridge" -> strings.postcardLine_bridge
+        "millpond" -> strings.postcardLine_millpond
+        "pines" -> strings.postcardLine_pines
+        "waterfall" -> strings.postcardLine_waterfall
+        "fort" -> strings.postcardLine_fort
+        "canyon" -> strings.postcardLine_canyon
+        "desertgate" -> strings.postcardLine_desertgate
+        "mesa" -> strings.postcardLine_mesa
+        "dryfalls" -> strings.postcardLine_dryfalls
+        "camp" -> strings.postcardLine_camp
+        "switchback" -> strings.postcardLine_switchback
+        "eagle" -> strings.postcardLine_eagle
+        "glacier" -> strings.postcardLine_glacier
+        "ridge" -> strings.postcardLine_ridge
+        "summit" -> strings.postcardLine_summit
+        "launch" -> strings.postcardLine_launch
+        else -> ""
+    }
+
+    /** Italic for Latin-script languages (en/es/fr/de); upright for hi/ja/zh (and any non-Latin line). */
+    fun isItalicLine(line: String, locale: Locale = Locale.getDefault()): Boolean {
+        if (line.any { it.code in 0x0900..0x097F || it.code in 0x3040..0x9FFF || it.code in 0xFF00..0xFFEF }) {
+            return false
+        }
+        return locale.language.lowercase(Locale.ROOT) !in setOf("hi", "ja", "zh")
+    }
+
     /** Exact activity wording from STRINGS_1.9.8_POSTCARDS.md (Walk/Run/Ride/Drive). */
     fun passedText(persona: RidePersona, checkpointName: String, strings: AppStrings, locale: Locale = Locale.getDefault()): String {
         val template = when (persona) {
@@ -133,8 +174,8 @@ internal object Postcards {
 
     /**
      * Renders a framed postcard bitmap (white border, picture center-cropped, checkpoint name,
-     * "Postcard X of Y", locale-formatted unlock date, and "TrackMe World" mark).
-     * Never draws rider name, coordinates, or real place names.
+     * optional short line beneath it, "Postcard X of Y", locale-formatted unlock date, and
+     * "TrackMe World" mark). Never draws rider name, coordinates, or real place names.
      */
     fun renderFramedBitmap(
         photo: Bitmap?,
@@ -144,11 +185,16 @@ internal object Postcards {
         locale: Locale = Locale.getDefault(),
         width: Int = 1080,
         height: Int = 1350,
+        line: String? = null,
+        maxLineCount: Int = 2,
     ): Bitmap {
         val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val pad = (width * 0.055f)
-        val bottomArea = height * 0.18f
+        val contentWidth = (width - pad * 2f).toInt().coerceAtLeast(1)
+        val trimmedLine = line?.trim().orEmpty()
+        val hasLine = trimmedLine.isNotEmpty()
+        val bottomArea = height * if (hasLine) 0.255f else 0.18f
 
         // White postcard border.
         canvas.drawColor(Color.WHITE)
@@ -174,7 +220,7 @@ internal object Postcards {
         }
 
         // Caption block below picture.
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#10293D")
             textSize = width * 0.062f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -190,13 +236,41 @@ internal object Postcards {
             textAlign = Paint.Align.RIGHT
         }
 
-        val textTop = imageRect.bottom + height * 0.062f
-        canvas.drawText(title, pad, textTop, titlePaint)
+        val titleTop = imageRect.bottom + height * 0.058f
+        val ellipsizedTitle = TextUtils.ellipsize(title, titlePaint, contentWidth.toFloat(), TextUtils.TruncateAt.END).toString()
+        canvas.drawText(ellipsizedTitle, pad, titleTop, titlePaint)
 
         val datePart = unlockDateMillis?.let { formatCardDate(it, locale) }
         val metaLine = if (datePart != null) "$countText · $datePart" else countText
-        canvas.drawText(metaLine, pad, textTop + height * 0.045f, metaPaint)
-        canvas.drawText("TrackMe World", width - pad, textTop + height * 0.045f, brandPaint)
+        val metaBaseline: Float
+        if (hasLine) {
+            val linePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#475569")
+                textSize = width * 0.0355f
+                typeface = Typeface.create(
+                    Typeface.DEFAULT,
+                    if (isItalicLine(trimmedLine, locale)) Typeface.ITALIC else Typeface.NORMAL,
+                )
+            }
+            val layout = StaticLayout.Builder.obtain(trimmedLine, 0, trimmedLine.length, linePaint, contentWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(0f, 1.4f)
+                .setIncludePad(false)
+                .setMaxLines(maxLineCount.coerceIn(2, 3))
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .build()
+            val lineTop = titleTop + height * 0.015f
+            canvas.save()
+            canvas.translate(pad, lineTop)
+            layout.draw(canvas)
+            canvas.restore()
+            metaBaseline = (lineTop + layout.height + height * 0.036f).coerceAtMost(height - pad * 0.65f)
+        } else {
+            metaBaseline = titleTop + height * 0.045f
+        }
+
+        canvas.drawText(metaLine, pad, metaBaseline, metaPaint)
+        canvas.drawText("TrackMe World", width - pad, metaBaseline, brandPaint)
         return out
     }
 
