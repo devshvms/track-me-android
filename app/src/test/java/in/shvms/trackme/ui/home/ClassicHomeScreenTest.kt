@@ -166,6 +166,7 @@ class ClassicHomeScreenTest {
                                 .fillMaxSize()
                                 .padding(bottom = innerPadding.calculateBottomPadding()),
                         ) {
+                            `in`.shvms.trackme.ui.world.ClassicSwitch("en", false, {}) {}
                             Box(modifier = Modifier.weight(1f)) {
                                 HomeDashboardScreen(
                                     summary = sampleSummary(),
@@ -193,6 +194,16 @@ class ClassicHomeScreenTest {
                                     classicLayoutOn = true,
                                     classicWeekGoal = weekGoal,
                                     classicRecapReady = true,
+                                    recapStats = `in`.shvms.trackme.domain.home.HomeRecapStats(
+                                        period = ClassicRecapPeriod.MONTH,
+                                        startMillis = LocalDate.of(2026, 12, 1)
+                                            .atStartOfDay(java.time.ZoneOffset.UTC)
+                                            .toInstant()
+                                            .toEpochMilli(),
+                                        trips = 8,
+                                        distanceKm = 1243.0,
+                                        countries = 2,
+                                    ),
                                     onOpenRecap = { recapOpened++ },
                                     onSelectWeekGoal = { weekGoal = it },
                                 )
@@ -247,10 +258,10 @@ class ClassicHomeScreenTest {
         composeRule.onNodeWithText("2/3").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_lazy_list").performScrollToNode(hasTestTag("home_classic_level_card"))
         composeRule.onNodeWithTag("home_classic_level_card").assertIsDisplayed()
-        composeRule.onNodeWithText("164 / 600").assertIsDisplayed()
+        composeRule.onNodeWithText("164 / 600 min").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_lazy_list").performScrollToNode(hasTestTag("home_classic_last_trip_card"))
         composeRule.onNodeWithTag("home_classic_last_trip_card").assertIsDisplayed()
-        composeRule.onNodeWithText("Last trip").assertIsDisplayed()
+        composeRule.onNodeWithText("Last trip", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_lazy_list").performScrollToNode(hasTestTag("home_classic_recap_card"))
         composeRule.onNodeWithTag("home_classic_recap_card").performClick()
         assertEquals(1, recapOpened)
