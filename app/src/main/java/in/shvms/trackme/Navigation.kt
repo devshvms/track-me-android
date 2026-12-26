@@ -4,6 +4,8 @@ import `in`.shvms.trackme.data.local.runWalkRecords
 import androidx.compose.runtime.produceState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -447,13 +449,16 @@ fun MainNavigation() {
                         }
                     }
                 }
+                // Only the bottom edge is padded here. Destinations still own their top inset.
+                val hostPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
                 NavHost(
                     navController = navController,
                     startDestination = "home",
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(bottom = innerPadding.calculateBottomPadding())
+                        .padding(hostPadding)
+                        .then(if (hideNavigation) Modifier.consumeWindowInsets(hostPadding) else Modifier)
                 ) {
                     composable("home") {
                         HomeScreen(
@@ -552,6 +557,7 @@ fun MainNavigation() {
                     }
                     composable("community") {
                         CommunityScreen(
+                            onWorldBack = worldBack,
                             onNavigateToSignIn = { navigateToTab("settings") },
                             onOpenHome = { navigateToTab("home") },
                             onOpenRideDetail = { id -> navController.navigate("ride_detail/$id") },
@@ -575,6 +581,7 @@ fun MainNavigation() {
                                 }
                             }
                             SettingsScreen(
+                                insetByParent = worldBack != null,
                                 navController = navController,
                                 onOpenGroups = if (!rxLiveRide && choice.gamified) {
                                     { navController.navigate("community") }

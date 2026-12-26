@@ -67,7 +67,8 @@ fun SettingsScreen(
     navController: NavController? = null,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModelFactory((LocalContext.current.applicationContext as TrackMeApp))
-    )
+    ),
+    insetByParent: Boolean = false,
 ) {
     val strings = LocalAppStrings.current
     val user by viewModel.currentUser.collectAsState()
@@ -87,7 +88,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .then(if (insetByParent) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars))
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
