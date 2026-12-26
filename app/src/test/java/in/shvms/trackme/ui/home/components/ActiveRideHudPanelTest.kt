@@ -53,18 +53,29 @@ class ActiveRideHudPanelTest {
     }
 
     @Test
-    fun mapStatusColumnShowsGpsAccuracyAutoPauseHandsFreeAndLiveChip() {
+    fun gpsSignalColorUsesGreenYellowRedThresholds() {
+        assertEquals(RideHudLiveGreen, gpsSignalColor(6.0f))
+        assertEquals(RideHudLiveGreen, gpsSignalColor(15.0f))
+        assertEquals(RideHudWarnAmber, gpsSignalColor(15.1f))
+        assertEquals(RideHudWarnAmber, gpsSignalColor(30.0f))
+        assertEquals(RideHudRed, gpsSignalColor(30.1f))
+        assertEquals(RideHudRed, gpsSignalColor(null))
+        assertEquals(RideHudRed, gpsSignalColor(0f))
+    }
+
+    @Test
+    fun mapStatusColumnMatchesCanvasCompactPillsAndIconLiveChip() {
         val strings = AppStrings()
         var shareOpens = 0
         composeRule.setContent {
             ActiveRideMapStatusColumn(
-                trackingState = TrackingState.TRACKING,
+                trackingState = TrackingState.PAUSED,
                 gpsAccuracyMeters = 7.4f,
                 imperialUnits = false,
                 timeSinceLastGps = 200L,
                 isAutoPaused = false,
                 autoPauseEnabled = true,
-                autoTripChainingEnabled = true,
+                autoTripChainingEnabled = false,
                 isCurrentRideAutoStarted = false,
                 isOffline = false,
                 groupPresencePillShown = false,
@@ -85,10 +96,21 @@ class ActiveRideHudPanelTest {
             )
         }
 
-        composeRule.onNodeWithText("GPS ±7 m").assertExists()
-        composeRule.onNodeWithText(strings.autoPauseLabel).assertExists()
-        composeRule.onNodeWithText(strings.hudHandsFreePill).assertExists()
-        composeRule.onNodeWithText("2 walking · 3 watching").performClick()
+        // Compact GPS pill (no ±m on screen; accuracy kept in contentDescription).
+        composeRule.onNodeWithText("GPS").assertExists()
+        composeRule.onAllNodesWithText("GPS ±7 m").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("GPS ±7 m").assertExists()
+        // No "Auto-pause" or "Hands-free" text pills.
+        composeRule.onAllNodesWithText(strings.autoPauseLabel).assertCountEquals(0)
+        composeRule.onAllNodesWithText(strings.hudHandsFreePill).assertCountEquals(0)
+        // Pause icon present only while paused; hands-free icon conveys off state in a11y.
+        composeRule.onNodeWithContentDescription(strings.statusPaused).assertExists()
+        composeRule.onNodeWithContentDescription("${strings.hudHandsFreePill}, off").assertExists()
+        // Live chip shows numeric icons (no "2 walking · 3 watching" text); full sentence in a11y.
+        composeRule.onAllNodesWithText("2 walking · 3 watching").assertCountEquals(0)
+        composeRule.onNodeWithText("2").assertExists()
+        composeRule.onNodeWithText("3").assertExists()
+        composeRule.onNodeWithContentDescription("2 walking · 3 watching").performClick()
         composeRule.runOnIdle { assertEquals(1, shareOpens) }
     }
 
@@ -125,7 +147,7 @@ class ActiveRideHudPanelTest {
             )
         }
 
-        composeRule.onNodeWithText(strings.personaWalk).assertExists()
+        composeRule.onNodeWithText(strings.personaWalk, substring = true).assertExists()
         composeRule.onNodeWithText(strings.duration).assertExists()
         composeRule.onNodeWithText("00:25:00").assertExists()
         composeRule.onNodeWithText(strings.distance).assertExists()
@@ -134,8 +156,8 @@ class ActiveRideHudPanelTest {
         composeRule.onNodeWithText("10:20 /km").assertExists()
         composeRule.onAllNodesWithText("6.0 km/h").assertCountEquals(0)
         composeRule.onAllNodesWithText("5.8 km/h").assertCountEquals(0)
-        composeRule.onNodeWithText(strings.unknownPauseLabel).assertExists()
-        composeRule.onNodeWithText(strings.hudSlideToFinish).assertExists()
+        composeRule.onNodeWithContentDescription(strings.pauseTracking).assertExists()
+        composeRule.onNodeWithContentDescription(strings.stopTracking).assertExists()
 
         composeRule.onNodeWithContentDescription(strings.liveRideTitle).performClick()
         composeRule.runOnIdle { assertEquals(1, shareOpens) }
@@ -169,13 +191,13 @@ class ActiveRideHudPanelTest {
             )
         }
 
-        composeRule.onNodeWithText(strings.personaCycling).assertExists()
+        composeRule.onNodeWithText(strings.personaCycling, substring = true).assertExists()
         composeRule.onNodeWithText("24.5 km/h").assertExists()
         composeRule.onNodeWithText("21.3 km/h").assertExists()
         composeRule.onAllNodesWithText("2:27 /km").assertCountEquals(0)
         composeRule.onAllNodesWithText("2:49 /km").assertCountEquals(0)
-        composeRule.onNodeWithText(strings.hudResumeLabel).assertExists()
-        composeRule.onNodeWithText(strings.hudSlideToFinish).assertExists()
+        composeRule.onNodeWithContentDescription(strings.resumeTracking).assertExists()
+        composeRule.onNodeWithContentDescription(strings.stopTracking).assertExists()
     }
 
     @Test
@@ -229,5 +251,27 @@ class ActiveRideHudPanelTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("12.0 km/h").assertExists()
         composeRule.onAllNodesWithText("5:00 /km").assertCountEquals(0)
+    }
+
+    @Test
+    fun sharePillShowsGreenShareWhenOffAndBlueBroadcastWhenLive() {
+        val strings = AppStrings()
+        val live = androidx.compose.runtime.mutableStateOf(false)
+        var taps = 0
+        composeRule.setContent {
+            LiveRideSharePill(
+                isLive = live.value,
+                shareLabel = strings.share,
+                accessibilityLabel = strings.liveRideTitle,
+                onClick = { taps++ },
+            )
+        }
+        composeRule.onNodeWithText(strings.share).assertExists().performClick()
+        composeRule.runOnIdle { assertEquals(1, taps) }
+        composeRule.runOnIdle { live.value = true }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(strings.share).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription(strings.liveRideTitle).performClick()
+        composeRule.runOnIdle { assertEquals(2, taps) }
     }
 }
