@@ -1,22 +1,38 @@
 package `in`.shvms.trackme.theme
 
+import android.os.Build
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import `in`.shvms.trackme.R
 
-val InterFontFamily =
-  FontFamily(
-    Font(R.font.inter_variable, FontWeight.Normal),
-    Font(R.font.inter_variable, FontWeight.Medium),
-    Font(R.font.inter_variable, FontWeight.SemiBold),
-    Font(R.font.inter_variable, FontWeight.Bold),
-    Font(R.font.inter_variable, FontWeight.ExtraBold),
-    Font(R.font.inter_variable, FontWeight.Black),
+@OptIn(ExperimentalTextApi::class)
+private fun interFont(weight: FontWeight) =
+  Font(
+    resId = R.font.inter_variable,
+    weight = weight,
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
   )
+
+// Bind the variable font's `wght` axis explicitly on API 26+ so weights don't collapse to 400.
+val InterFontFamily: FontFamily =
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    FontFamily(
+      interFont(FontWeight.Normal),
+      interFont(FontWeight.Medium),
+      interFont(FontWeight.SemiBold),
+      interFont(FontWeight.Bold),
+      interFont(FontWeight.ExtraBold),
+      interFont(FontWeight.Black),
+    )
+  } else {
+    FontFamily.Default
+  }
 
 private val DefaultTypography = Typography()
 
