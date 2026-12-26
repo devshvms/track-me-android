@@ -1291,10 +1291,16 @@ class LiveShareManagerTest {
                 onSessionEndedTelemetry = { _, _ -> }
                 onTripAssuranceEndSentTelemetry = { _, _ -> }
             }
-            assertTrue(afterKill.restore())
+            assertTrue(afterKill.restore(hasPersistedActiveRide = true))
             assertEquals(LiveShareStatus.ACTIVE, afterKill.state.value.status)
             assertEquals(sessionId, afterKill.state.value.sessionId)
             assertTrue(afterKill.state.value.stopOnRideEnd)
+            assertTrue(afterKill.isAwaitingRideResumeConfirmation())
+
+            // Ride-tied share must refuse uploads until TrackingService confirms the ride resumed.
+            assertTrue(afterKill.pushLocation(12.97, 77.59, 85, 18.0f, 90.0f).isFailure)
+            afterKill.confirmRideResumed()
+            assertFalse(afterKill.isAwaitingRideResumeConfirmation())
 
             // Uploads continue on the exact same sessionId and update activeViewers.
             assertTrue(afterKill.pushLocation(12.97, 77.59, 85, 18.0f, 90.0f).isSuccess)
@@ -1544,6 +1550,173 @@ class LiveShareManagerTest {
             assertFalse(relaunched.restore())
             assertTrue("Relaunch restore must retry and refresh token on 401", stopAck.await(3, TimeUnit.SECONDS))
             assertEquals(1, forceRefreshed.get())
+            assertTrue(pendingStore.loadAll().isEmpty())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun restoredRideTiedShareEndsWhenRideDoesNotResumeAndNeverUploads() = runBlocking {
+        val uploadHits = AtomicInteger(0)
+        val stopHits = AtomicInteger(0)
+        val stopAck = CountDownLatch(2)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        listOf("sess-no-ride", "sess-abandoned", "sess-standalone").forEach { sid ->
+            server.createContext("/api/track/$sid/location") { exchange ->
+                exchange.requestBody.readBytes()
+                uploadHits.incrementAndGet()
+                val body = """{"success":true,"activeViewers":1}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            server.createContext("/api/track/$sid/stop") { exchange ->
+                exchange.requestBody.readBytes()
+                stopHits.incrementAndGet()
+                val body = """{"success":true}""".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val futureExpiry = System.currentTimeMillis() + 3_600_000L
+            fun persisted(sid: String, stopOnRideEnd: Boolean) = PersistedLiveShareSession(
+                sessionId = sid,
+                shareLink = "https://trackme.shvms.in/live/$sid",
+                expiresAtMillis = futureExpiry,
+                startedAtMillis = System.currentTimeMillis() - 60_000L,
+                stopOnRideEnd = stopOnRideEnd,
+                notifyWatchersOnEnd = true,
+                isLiveSharePrimary = false,
+                notifiedWatchersCount = 1,
+                sharedWatcherNames = emptyList(),
+                pairedGroupId = null,
+                pairedJoinCode = null,
+            )
+
+            // Case A: launch with no persisted active ride -> ride-tied share is NOT restored and is queued to stop.
+            val activeA = InMemoryActiveLiveShareSessionStore().apply { save(persisted("sess-no-ride", stopOnRideEnd = true)) }
+            val pendingA = InMemoryPendingLiveShareStopStore()
+            val mgrA = LiveShareManager(baseUrl, { "tok" }, pendingA, activeA).apply {
+                pendingStopRetryBackoffMillis = { 20L }
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+                addStopAckListener { stopAck.countDown() }
+            }
+            assertFalse(mgrA.restore(hasPersistedActiveRide = false))
+            assertEquals(LiveShareStatus.IDLE, mgrA.state.value.status)
+            assertEquals(null, activeA.load())
+            assertTrue(mgrA.pushLocation(12.97, 77.59, 80, 15f, 90f).isFailure)
+
+            // Case B: launch WITH persisted ride flag, but TrackingService abandons -> share stops before any upload.
+            val activeB = InMemoryActiveLiveShareSessionStore().apply { save(persisted("sess-abandoned", stopOnRideEnd = true)) }
+            val pendingB = InMemoryPendingLiveShareStopStore()
+            val mgrB = LiveShareManager(baseUrl, { "tok" }, pendingB, activeB).apply {
+                pendingStopRetryBackoffMillis = { 20L }
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+                addStopAckListener { stopAck.countDown() }
+            }
+            assertTrue(mgrB.restore(hasPersistedActiveRide = true))
+            assertTrue(mgrB.pushLocation(12.97, 77.59, 80, 15f, 90f).isFailure)
+            assertTrue(mgrB.abandonRestoredRideTiedShare("Ride abandoned"))
+            assertEquals(LiveShareStatus.IDLE, mgrB.state.value.status)
+            assertEquals(null, activeB.load())
+            assertTrue(mgrB.pushLocation(12.97, 77.59, 80, 15f, 90f).isFailure)
+
+            assertTrue("Both unresumed ride-tied shares must deliver /stop", stopAck.await(3, TimeUnit.SECONDS))
+            assertEquals("No location must ever leak from unresumed ride-tied shares", 0, uploadHits.get())
+            assertEquals(2, stopHits.get())
+            assertTrue(pendingA.loadAll().isEmpty())
+            assertTrue(pendingB.loadAll().isEmpty())
+
+            // Case C: standalone share (stopOnRideEnd = false) keeps restoring even without a persisted ride.
+            val activeC = InMemoryActiveLiveShareSessionStore().apply { save(persisted("sess-standalone", stopOnRideEnd = false)) }
+            val mgrC = LiveShareManager(baseUrl, { "tok" }, InMemoryPendingLiveShareStopStore(), activeC)
+            assertTrue(mgrC.restore(hasPersistedActiveRide = false))
+            assertFalse(mgrC.isAwaitingRideResumeConfirmation())
+            assertTrue(mgrC.pushLocation(12.97, 77.59, 80, 15f, 90f).isSuccess)
+            assertEquals(1, uploadHits.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun stopPersistenceBoundaryFaultLeavesPendingStopAndRetriesAfterRelaunch() = runBlocking {
+        val sessionId = "sess-boundary-crash"
+        val uploadHits = AtomicInteger(0)
+        val stopAck = CountDownLatch(1)
+        val expiresAt = Instant.now().plusSeconds(3600).toString()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """
+                {
+                  "sessionId": "$sessionId",
+                  "shareLink": "https://trackme.shvms.in/live/$sessionId",
+                  "expiresAt": "$expiresAt",
+                  "notifiedWatchersCount": 0
+                }
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/$sessionId/location") { exchange ->
+            exchange.requestBody.readBytes()
+            uploadHits.incrementAndGet()
+            val body = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/$sessionId/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val pendingStore = InMemoryPendingLiveShareStopStore()
+            val backingActive = InMemoryActiveLiveShareSessionStore()
+            // Fault-inject a simulated process kill right AFTER pending stop upsert and BEFORE active clear.
+            val crashingActive = object : ActiveLiveShareSessionStore by backingActive {
+                override fun clear() {
+                    throw RuntimeException("simulated process kill between upsert and clear")
+                }
+            }
+            val beforeCrash = LiveShareManager(baseUrl, { "tok" }, pendingStore, crashingActive).apply {
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            assertTrue(beforeCrash.startSession(60, "Alex", stopOnRideEnd = true).isSuccess)
+            val crashed = runCatching { beforeCrash.stopSession("User stopped") }
+            assertTrue("Fault-injected clear() must interrupt stop path", crashed.isFailure)
+
+            // Both records survived on disk at the crash boundary.
+            assertTrue("Pending stop must be durably written BEFORE active clear", pendingStore.contains(sessionId))
+            assertEquals(sessionId, backingActive.load()?.sessionId)
+
+            // Relaunch: pending stop takes precedence -> no resurrection, no uploads, auto-retry until ack.
+            val afterCrash = LiveShareManager(baseUrl, { "tok" }, pendingStore, backingActive).apply {
+                pendingStopRetryBackoffMillis = { 20L }
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+                addStopAckListener { if (it == sessionId) stopAck.countDown() }
+            }
+            assertFalse(afterCrash.restore(hasPersistedActiveRide = true))
+            assertEquals(LiveShareStatus.IDLE, afterCrash.state.value.status)
+            assertEquals(null, backingActive.load())
+            assertTrue(afterCrash.pushLocation(12.97, 77.59, 80, 15f, 90f).isFailure)
+            assertTrue("Relaunch must retry pending stop to ack", stopAck.await(3, TimeUnit.SECONDS))
+            assertEquals(0, uploadHits.get())
             assertTrue(pendingStore.loadAll().isEmpty())
         } finally {
             server.stop(0)

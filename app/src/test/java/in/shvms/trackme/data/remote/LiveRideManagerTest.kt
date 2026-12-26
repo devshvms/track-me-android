@@ -1190,7 +1190,7 @@ class LiveRideManagerTest {
                 backend = PairedLiveRideBackend(ls2, gm2) { "uid-host" },
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             )
-            assertTrue(ls2.restore())
+            assertTrue(ls2.restore(hasPersistedActiveRide = true))
             assertTrue(gm2.restore())
 
             assertEquals(LiveRideStatus.ACTIVE, lr2.state.value.status)
@@ -1199,6 +1199,9 @@ class LiveRideManagerTest {
             assertEquals(0, lr2.state.value.watchersCount)
             assertTrue(lr2.state.value.shareLink!!.contains('#'))
 
+            // Ride-tied share stays upload-gated until TrackingService confirms the ride resumed.
+            assertTrue(ls2.pushLocation(12.97, 77.59, 80, 18f, 90f).isFailure)
+            ls2.confirmRideResumed()
             assertTrue(ls2.pushLocation(12.97, 77.59, 80, 18f, 90f).isSuccess)
             assertEquals(2, lr2.state.value.watchersCount)
             assertEquals(2, lr2.state.value.ridersCount)

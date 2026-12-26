@@ -451,6 +451,10 @@ class LiveShareManager internal constructor(
     private val stopAckListeners = CopyOnWriteArrayList<(String) -> Unit>()
     private val retryLoopLock = Any()
     private var retryLoopJob: Job? = null
+    // True after restore() brings back a ride-tied share (stopOnRideEnd = true), until
+    // TrackingService confirms the persisted ride resumed. Blocks pushLocation so a new ride can
+    // never leak coordinates onto an old link's watchers if the previous ride didn't resume.
+    @Volatile private var restoredPendingRideAttachment: Boolean = false
 
     internal var stopConflictBackoff: suspend (Int) -> Unit = { attempt -> delay(100L * (1 shl attempt)) }
     internal var locationConflictBackoff: suspend (Int) -> Unit = { attempt -> delay(100L * (1 shl attempt)) }
@@ -488,44 +492,152 @@ class LiveShareManager internal constructor(
 
     /**
      * Restores an active live share session after process death and resumes background delivery
-     * for any pending offline stops. Returns `true` iff an active session was restored.
+     * for any pending offline stops.
+     *
+     * For ride-tied shares (`stopOnRideEnd = true`), passing `hasPersistedActiveRide = false`
+     * queues a durable pending stop immediately instead of resurrecting the share. When
+     * `hasPersistedActiveRide = true`, the share is restored in a gated state that refuses
+     * `pushLocation()` until [confirmRideResumed] is called (or [abandonRestoredRideTiedShare]
+     * ends it if the ride fails to resume). Standalone shares (`stopOnRideEnd = false`) restore
+     * immediately.
+     *
+     * Returns `true` iff an active session was restored.
      */
-    fun restore(nowMillis: Long = System.currentTimeMillis()): Boolean {
+    fun restore(
+        nowMillis: Long = System.currentTimeMillis(),
+        hasPersistedActiveRide: Boolean = true,
+    ): Boolean {
         var restored = false
         val persisted = activeSessionStore.load(nowMillis)
         if (persisted != null) {
-            if (pendingStopStore.contains(persisted.sessionId)) {
-                activeSessionStore.clear()
-            } else if (_state.value.status == LiveShareStatus.IDLE) {
-                activeSessionGeneration.incrementAndGet()
-                val isPaired = persisted.pairedGroupId != null
-                _state.value = LiveShareState(
-                    status = LiveShareStatus.ACTIVE,
-                    sessionId = persisted.sessionId,
-                    shareLink = persisted.shareLink,
-                    expiresAt = Instant.ofEpochMilli(persisted.expiresAtMillis),
-                    startedAt = Instant.ofEpochMilli(persisted.startedAtMillis),
-                    stopOnRideEnd = persisted.stopOnRideEnd,
-                    notifyWatchersOnEnd = persisted.notifyWatchersOnEnd,
-                    activeViewers = 0,
-                    isLiveSharePrimary = persisted.isLiveSharePrimary,
-                    notifiedWatchersCount = persisted.notifiedWatchersCount,
-                    sharedWatcherNames = persisted.sharedWatcherNames,
-                    zeroViewersSinceEpochMs = nowMillis,
-                    isZeroViewerHibernating = false,
-                    pairedGroupId = persisted.pairedGroupId,
-                    pairedJoinCode = persisted.pairedJoinCode,
-                    liveRideRiders = if (isPaired) 1 else null,
-                    liveRideSyncRiders = if (isPaired) false else null,
-                    pairedRelayGone = false,
-                )
-                restored = true
+            when {
+                pendingStopStore.contains(persisted.sessionId) -> {
+                    activeSessionStore.clear()
+                    restoredPendingRideAttachment = false
+                }
+                persisted.stopOnRideEnd && !hasPersistedActiveRide -> {
+                    enqueuePendingStopThenClearActive(
+                        pending = buildPendingStopFromPersisted(
+                            persisted = persisted,
+                            reason = "Ride did not resume after relaunch.",
+                            nowMillis = nowMillis,
+                        ),
+                    )
+                    restoredPendingRideAttachment = false
+                }
+                _state.value.status == LiveShareStatus.IDLE -> {
+                    activeSessionGeneration.incrementAndGet()
+                    val isPaired = persisted.pairedGroupId != null
+                    restoredPendingRideAttachment = persisted.stopOnRideEnd
+                    _state.value = LiveShareState(
+                        status = LiveShareStatus.ACTIVE,
+                        sessionId = persisted.sessionId,
+                        shareLink = persisted.shareLink,
+                        expiresAt = Instant.ofEpochMilli(persisted.expiresAtMillis),
+                        startedAt = Instant.ofEpochMilli(persisted.startedAtMillis),
+                        stopOnRideEnd = persisted.stopOnRideEnd,
+                        notifyWatchersOnEnd = persisted.notifyWatchersOnEnd,
+                        activeViewers = 0,
+                        isLiveSharePrimary = persisted.isLiveSharePrimary,
+                        notifiedWatchersCount = persisted.notifiedWatchersCount,
+                        sharedWatcherNames = persisted.sharedWatcherNames,
+                        zeroViewersSinceEpochMs = nowMillis,
+                        isZeroViewerHibernating = false,
+                        pairedGroupId = persisted.pairedGroupId,
+                        pairedJoinCode = persisted.pairedJoinCode,
+                        liveRideRiders = if (isPaired) 1 else null,
+                        liveRideSyncRiders = if (isPaired) false else null,
+                        pairedRelayGone = false,
+                    )
+                    restored = true
+                }
             }
         }
         if (pendingStopStore.loadAll(nowMillis).isNotEmpty()) {
             schedulePendingStopRetry()
         }
         return restored
+    }
+
+    /**
+     * Releases the post-restore upload gate once `TrackingService.restorePersistedRide()` confirms
+     * the original unfinished ride is running again.
+     */
+    fun confirmRideResumed() {
+        restoredPendingRideAttachment = false
+    }
+
+    internal fun isAwaitingRideResumeConfirmation(): Boolean = restoredPendingRideAttachment
+
+    /**
+     * Ends a restored ride-tied share (`stopOnRideEnd = true`) through the durable pending-stop
+     * path if its ride failed to resume before a new ride can push locations to the old link.
+     * No-op for brand-new shares or standalone shares (`stopOnRideEnd = false`).
+     */
+    fun abandonRestoredRideTiedShare(
+        reason: String = "Ride did not resume.",
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!restoredPendingRideAttachment) return false
+        val current = _state.value
+        val activeSessionId = current.sessionId
+        val shouldStop = current.status == LiveShareStatus.ACTIVE &&
+            activeSessionId != null &&
+            current.stopOnRideEnd
+        restoredPendingRideAttachment = false
+        if (!shouldStop || activeSessionId == null) {
+            return false
+        }
+        val durationSecs = current.startedAt?.let {
+            java.time.Duration.between(it, Instant.ofEpochMilli(nowMillis)).seconds.coerceAtLeast(0L)
+        } ?: 0L
+        val pending = PendingLiveShareStop(
+            sessionId = activeSessionId,
+            reason = reason,
+            stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+            notifyWatchersOnEnd = false,
+            distanceKm = null,
+            durationSecs = durationSecs,
+            notifiedWatchersCount = current.notifiedWatchersCount,
+            expiresAtMillis = current.expiresAt?.toEpochMilli() ?: (nowMillis + 86_400_000L),
+        )
+        enqueuePendingStopThenClearActive(pending)
+        schedulePendingStopRetry()
+        return true
+    }
+
+    private fun buildPendingStopFromPersisted(
+        persisted: PersistedLiveShareSession,
+        reason: String,
+        nowMillis: Long,
+    ): PendingLiveShareStop {
+        val durationSecs = ((nowMillis - persisted.startedAtMillis) / 1000L).coerceAtLeast(0L)
+        return PendingLiveShareStop(
+            sessionId = persisted.sessionId,
+            reason = reason,
+            stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+            notifyWatchersOnEnd = false,
+            distanceKm = null,
+            durationSecs = durationSecs,
+            notifiedWatchersCount = persisted.notifiedWatchersCount,
+            expiresAtMillis = persisted.expiresAtMillis,
+        )
+    }
+
+    /**
+     * Crash-safe stop transition ordering:
+     * 1. Durably upsert the pending stop FIRST.
+     * 2. Only THEN clear `active_session`.
+     * A process kill between (1) and (2) leaves both records on disk, and `restore()` always
+     * gives `pendingStopStore` precedence so the watch link is still stopped and no uploads resume.
+     */
+    private fun enqueuePendingStopThenClearActive(pending: PendingLiveShareStop) {
+        activeSessionGeneration.incrementAndGet()
+        clearPresenceIfSession(pending.sessionId)
+        pendingStopStore.upsert(pending)
+        activeSessionStore.clear()
+        lastStoppedSessionId = pending.sessionId
+        _state.value = LiveShareState(status = LiveShareStatus.IDLE)
     }
 
     private fun persistActiveSession(state: LiveShareState) {
@@ -639,6 +751,7 @@ class LiveShareManager internal constructor(
                     liveRideSyncRiders = if (isPaired) false else null,
                     pairedRelayGone = false,
                 )
+                restoredPendingRideAttachment = false
                 persistActiveSession(newState)
                 _state.value = newState
 
@@ -696,6 +809,9 @@ class LiveShareManager internal constructor(
         val activeSessionId = currentState.sessionId
         if (currentState.status != LiveShareStatus.ACTIVE || activeSessionId == null) {
             return@withContext Result.failure(Exception("No active session"))
+        }
+        if (restoredPendingRideAttachment) {
+            return@withContext Result.failure(Exception("Waiting for ride resume confirmation"))
         }
 
         if (currentState.expiresAt != null && Instant.now().isAfter(currentState.expiresAt)) {
@@ -1064,13 +1180,14 @@ class LiveShareManager internal constructor(
                     notifiedWatchersCount = currentState.notifiedWatchersCount,
                     expiresAtMillis = expiresAtMillis,
                 )
-                // Stop local uploads, clear persisted active session, and persist the stop handle
-                // immediately so network failure, late responses, cancellation, or a new ride never
-                // drop the original session's stop path.
+                // Crash-safe ordering: durably persist the pending stop handle BEFORE clearing
+                // active_session so a process kill between writes leaves both records on disk
+                // (where restore() gives pendingStopStore precedence) rather than losing both.
                 activeSessionGeneration.incrementAndGet()
+                restoredPendingRideAttachment = false
                 clearPresenceIfSession(activeSessionId)
-                activeSessionStore.clear()
                 pendingStopStore.upsert(created)
+                activeSessionStore.clear()
                 lastStoppedSessionId = activeSessionId
                 _state.value = LiveShareState(
                     status = LiveShareStatus.IDLE,
