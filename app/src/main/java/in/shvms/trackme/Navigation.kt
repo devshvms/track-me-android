@@ -603,6 +603,7 @@ fun MainNavigation() {
                 repository = app.liveSessionViewerRepository,
                 isAuthenticated = currentUser != null,
                 isJoining = isJoiningLiveRide,
+                imperial = imperial,
                 errorMessage = liveRideJoinError,
                 onDismiss = {
                     pendingJoinInviteState.value = null

@@ -763,6 +763,17 @@ class LiveShareManager internal constructor(
         }
     }
 
+    /**
+     * Toggles whether trusted watchers receive a notice when the active live session stops.
+     * Takes effect on the subsequent stop request; existing links keep working until then.
+     */
+    fun setNotifyWatchersOnEnd(enabled: Boolean) {
+        val current = _state.value
+        if (current.status == LiveShareStatus.ACTIVE && current.notifyWatchersOnEnd != enabled) {
+            _state.value = current.copy(notifyWatchersOnEnd = enabled)
+        }
+    }
+
     suspend fun stopSession(
         reason: String? = null,
         stopKind: LiveShareStopKind = LiveShareStopKind.RIDER_CONFIRMED,

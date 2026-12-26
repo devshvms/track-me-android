@@ -196,6 +196,8 @@ class AppStringsLocaleCoverageTest {
                 .filter { (key, value) -> value == english[key] }
                 // The abbreviated minute unit is "min" in Spanish, French and English.
                 .filterNot { (key, _) -> key == "liveShareIntervalMinutesShort" && language in setOf("es", "fr") }
+                // "Live" is an approved German loanword per STRINGS_1.9.8_LIVE_RIDE.md.
+                .filterNot { (key, _) -> key == "liveJoinLive" && language == "de" }
                 .keys.map { "$language:$it" }
         }.sorted()
 

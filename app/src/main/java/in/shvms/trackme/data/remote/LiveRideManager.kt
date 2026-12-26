@@ -708,6 +708,9 @@ class LiveRideManager(
     }
 
     suspend fun retryPendingStops(): Result<Unit> = liveShareManager.retryPendingStops()
+
+    /** Updates whether trusted watchers are notified when the active live ride stops. */
+    fun setNotifyWatchersOnEnd(enabled: Boolean) = liveShareManager.setNotifyWatchersOnEnd(enabled)
 }
 
 internal fun formatLiveRideErrorMessage(

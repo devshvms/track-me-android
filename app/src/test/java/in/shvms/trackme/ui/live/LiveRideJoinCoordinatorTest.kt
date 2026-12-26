@@ -251,7 +251,7 @@ class LiveRideJoinCoordinatorTest {
                         invite = LiveRideDeepLink(sessionId = "sess-watch-only", inviteToken = "AbCdEfGhIjKlMnOpQrStUv"),
                         activity = LiveRideActivity.WALK,
                         snapshot = null,
-                        countsLabel = null,
+                        ridersCount = null,
                         watchersCount = null,
                         isFetchingPreview = false,
                         sessionEndedOrMissing = false,
