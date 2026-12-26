@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import `in`.shvms.trackme.ui.components.HapticFeedbackUtils.triggerPhysicalVibrate
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -62,6 +63,11 @@ fun MapControlCircleButton(
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val buttonScale = remember { Animatable(1f) }
+    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+    val borderStroke = BorderStroke(
+        width = 1.dp,
+        color = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.22f),
+    )
 
     // `Surface(onClick = …)` rather than a `.clickable` in the modifier chain. A clickable passed
     // in from outside sits above Surface's own `clip(shape)`, so its ripple and press highlight
@@ -76,7 +82,8 @@ fun MapControlCircleButton(
         },
         enabled = enabled,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = if (isLight) MaterialTheme.colorScheme.surface else Color(0xFF1A222D),
+        border = borderStroke,
         shadowElevation = LocalTrackMeElevation.current.mapOverlay,
         modifier = modifier
             .size(52.dp)
@@ -150,14 +157,21 @@ fun MapLayerHorizontalDrawerButton(
         label = "crossRotation"
     )
 
+    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+    val buttonBorder = BorderStroke(
+        width = 1.dp,
+        color = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.22f),
+    )
     val animatedBgColor by animateColorAsState(
         // The closed state was already themed; the open state was a hardcoded light grey, so on
         // the night basemap the button flashed pale when opened. surfaceContainerHighest is the
         // raised tone and works in both themes.
         targetValue = if (isDrawerOpen) {
             MaterialTheme.colorScheme.surfaceContainerHighest
-        } else {
+        } else if (isLight) {
             MaterialTheme.colorScheme.surface
+        } else {
+            Color(0xFF1A222D)
         },
         animationSpec = motion.effectsDefault.spec(),
         label = "mapLayerBgColor"
@@ -175,6 +189,7 @@ fun MapLayerHorizontalDrawerButton(
             },
             shape = CircleShape,
             color = animatedBgColor,
+            border = buttonBorder,
             shadowElevation = LocalTrackMeElevation.current.mapOverlay,
             modifier = Modifier
                 .size(52.dp)
@@ -203,7 +218,7 @@ fun MapLayerHorizontalDrawerButton(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = null,
-                        tint = Color.Black.copy(alpha = 0.85f),
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .size(26.dp)
                             .graphicsLayer {
