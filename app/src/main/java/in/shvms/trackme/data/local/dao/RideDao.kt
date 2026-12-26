@@ -76,6 +76,9 @@ interface RideDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRide(ride: RideEntity): Long
 
+    @Query("SELECT EXISTS(SELECT 1 FROM rides WHERE firestoreId = :documentId)")
+    suspend fun hasCloudRide(documentId: String): Boolean
+
     @Update
     suspend fun updateRide(ride: RideEntity): Int
 

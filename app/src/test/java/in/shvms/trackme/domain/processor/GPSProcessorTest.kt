@@ -241,6 +241,7 @@ class GPSProcessorTest {
         // test about something else entirely.
         override suspend fun countUnsyncedRides(): Int = 0
         override suspend fun getUnsyncedEligibleRideIds(): List<Long> = emptyList()
+        override suspend fun hasCloudRide(documentId: String): Boolean = false
         override suspend fun getKnownFirestoreIds(): List<String> = emptyList()
         override suspend fun recentHistorySamples(limit: Int): List<`in`.shvms.trackme.data.local.dao.RideHistoryRow> = emptyList()
         override suspend fun deletePointsForRide(rideId: Long): Int = 1
