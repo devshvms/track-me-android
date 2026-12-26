@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -246,7 +247,7 @@ internal fun LiveRideSharePill(
             contentAlignment = Alignment.Center,
             modifier = modifier
                 .height(56.dp)
-                .width(104.dp)
+                .width(92.dp)
                 .alpha(if (enabled) 1f else 0.4f)
                 .semantics(mergeDescendants = true) {
                     contentDescription = accessibilityLabel
@@ -288,6 +289,7 @@ internal fun LiveRideSharePill(
             contentColor = Color.White,
             modifier = modifier
                 .height(56.dp)
+                .widthIn(max = 112.dp)
                 .alpha(if (enabled) 1f else 0.4f)
                 .semantics(mergeDescendants = true) {
                     contentDescription = accessibilityLabel
@@ -298,7 +300,7 @@ internal fun LiveRideSharePill(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = 12.dp),
             ) {
                 Icon(
                     imageVector = Icons.Default.GroupAdd,
@@ -485,7 +487,11 @@ fun ActiveRideMapStatusColumn(
                 autoTripChainingEnabled -> Color.White
                 else -> Color.White.copy(alpha = 0.85f)
             }
-            val handsFreeState = if (autoTripChainingEnabled) strings.hudHandsFreePill else "${strings.hudHandsFreePill}, off"
+            val handsFreeState = if (autoTripChainingEnabled) {
+                strings.hudHandsFreePill
+            } else {
+                "${strings.hudHandsFreePill}, ${strings.reminderOff}"
+            }
             Surface(
                 shape = CircleShape,
                 color = pillBg,
@@ -887,7 +893,8 @@ fun ActiveRideHudPanel(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                val isPaused = trackingState == TrackingState.PAUSED ||
+                val isPaused = isAutoPaused ||
+                    trackingState == TrackingState.PAUSED ||
                     trackingState == TrackingState.GPS_LOST ||
                     trackingState == TrackingState.GPS_DISABLED ||
                     trackingState == TrackingState.STORAGE_LOW
@@ -1030,17 +1037,18 @@ internal fun UnifiedPauseStopPill(
             .background(RideHudBlue),
     ) {
         val totalWidth = maxWidth
-        val stopWidth = (totalWidth * 0.56f).coerceAtLeast(112.dp)
-        val pauseWidth = (totalWidth - stopWidth).coerceAtLeast(64.dp)
+        val minPauseWidth = 56.dp
+        val desiredStopWidth = (totalWidth * 0.56f).coerceAtLeast(112.dp)
+        val stopWidth = desiredStopWidth.coerceAtMost((totalWidth - minPauseWidth).coerceAtLeast(0.dp))
+        val pauseWidth = (totalWidth - stopWidth).coerceAtLeast(0.dp)
 
-        // Left half: Pause / Resume icon button
+        // Left half: Pause / Resume icon button (guaranteed unobstructed >= 56.dp on narrow phones)
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .width(pauseWidth + 24.dp)
+                .width(pauseWidth)
                 .fillMaxHeight()
-                .padding(end = 24.dp)
                 .clickable(enabled = controlsEnabled) {
                     if (controlsEnabled && dragOffset.value >= -10f) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1078,8 +1086,21 @@ internal fun UnifiedPauseStopPill(
                 .clip(CircleShape)
                 .background(RideHudRed),
         ) {
-            val thumbGroupWidthDp = 76.dp
-            val maxSlidePx = with(density) { (maxWidth - thumbGroupWidthDp).coerceAtLeast(1.dp).toPx() }
+            val thumbCircleWidthDp = 52.dp
+            val maxSlidePx = with(density) { (maxWidth - thumbCircleWidthDp).coerceAtLeast(1.dp).toPx() }
+
+            // Hint chevrons sit inside the red track left of the stop knob so narrow phones keep drag travel.
+            if (!isStoppingAcknowledged && maxWidth >= 84.dp) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardDoubleArrowLeft,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = thumbCircleWidthDp + 4.dp)
+                        .size(20.dp),
+                )
+            }
 
             fun requestStop() {
                 if (!enabled || isStoppingAcknowledged) return
@@ -1099,7 +1120,7 @@ internal fun UnifiedPauseStopPill(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .offset { IntOffset(dragOffset.value.roundToInt(), 0) }
-                    .width(thumbGroupWidthDp)
+                    .width(thumbCircleWidthDp)
                     .fillMaxHeight()
                     .padding(end = 4.dp)
                     .semantics(mergeDescendants = true) {
@@ -1148,31 +1169,19 @@ internal fun UnifiedPauseStopPill(
                         }
                     ),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End,
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Color.White),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardDoubleArrowLeft,
+                        imageVector = Icons.Default.Stop,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = RideHudRed,
                         modifier = Modifier.size(22.dp),
                     )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.White),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = null,
-                            tint = RideHudRed,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
                 }
             }
 

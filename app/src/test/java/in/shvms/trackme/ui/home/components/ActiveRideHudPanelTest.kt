@@ -1,11 +1,21 @@
 package `in`.shvms.trackme.ui.home.components
 
 import android.app.Application
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import `in`.shvms.trackme.data.remote.LiveRideState
 import `in`.shvms.trackme.data.remote.LiveRideStatus
 import `in`.shvms.trackme.data.remote.LiveShareState
@@ -103,9 +113,9 @@ class ActiveRideHudPanelTest {
         // No "Auto-pause" or "Hands-free" text pills.
         composeRule.onAllNodesWithText(strings.autoPauseLabel).assertCountEquals(0)
         composeRule.onAllNodesWithText(strings.hudHandsFreePill).assertCountEquals(0)
-        // Pause icon present only while paused; hands-free icon conveys off state in a11y.
+        // Pause icon present only while paused; hands-free icon conveys localized off state in a11y.
         composeRule.onNodeWithContentDescription(strings.statusPaused).assertExists()
-        composeRule.onNodeWithContentDescription("${strings.hudHandsFreePill}, off").assertExists()
+        composeRule.onNodeWithContentDescription("${strings.hudHandsFreePill}, ${strings.reminderOff}").assertExists()
         // Live chip shows numeric icons (no "2 walking · 3 watching" text); full sentence in a11y.
         composeRule.onAllNodesWithText("2 walking · 3 watching").assertCountEquals(0)
         composeRule.onNodeWithText("2").assertExists()
@@ -273,5 +283,147 @@ class ActiveRideHudPanelTest {
         composeRule.onAllNodesWithText(strings.share).assertCountEquals(0)
         composeRule.onNodeWithContentDescription(strings.liveRideTitle).performClick()
         composeRule.runOnIdle { assertEquals(2, taps) }
+    }
+
+    @Test
+    fun handsFreeOffUsesLocalizedStateInGerman() {
+        val de = getAppStrings("de")
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides de) {
+                ActiveRideMapStatusColumn(
+                    trackingState = TrackingState.TRACKING,
+                    gpsAccuracyMeters = 8f,
+                    imperialUnits = false,
+                    timeSinceLastGps = 100L,
+                    isAutoPaused = false,
+                    autoPauseEnabled = true,
+                    autoTripChainingEnabled = false,
+                    isCurrentRideAutoStarted = false,
+                    isOffline = false,
+                    groupPresencePillShown = false,
+                    pipEligible = false,
+                    onEnterPiP = null,
+                    liveRideEnabled = false,
+                    liveRideState = LiveRideState(),
+                    liveShareState = LiveShareState(),
+                    showBackToBroadcastPill = false,
+                    onOpenLiveRideSheet = null,
+                    onSendShare = {},
+                    onBackToBroadcastHud = {},
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("${de.hudHandsFreePill}, ${de.reminderOff}").assertExists()
+        composeRule.onNodeWithContentDescription("${de.hudHandsFreePill}, off").assertDoesNotExist()
+    }
+
+    @Test
+    fun autoPausedTrackingShowsResumeActionAndTriggersCallback() {
+        val strings = AppStrings()
+        var taps = 0
+        composeRule.setContent {
+            ActiveRideHudPanel(
+                trackingState = TrackingState.TRACKING,
+                distanceText = "1.20 km",
+                durationText = "00:10:00",
+                elapsedDurationText = "00:11:00",
+                speedText = "0.0 km/h",
+                avgSpeedText = "7.2 km/h",
+                paceText = "--:-- /km",
+                avgPaceText = "8:20 /km",
+                rideStartTimeMillis = 1_735_000_000_000L,
+                selectedPersona = RidePersona.WALK,
+                isAutoPaused = true,
+                timeSinceLastGps = 100L,
+                liveShareState = LiveShareState(),
+                isAuthenticated = true,
+                liveShareAuthRequired = strings.liveShareAuthRequired,
+                onPauseToggle = { taps++ },
+                onStopRide = {},
+                onStartShare = {},
+                onStopShare = {},
+                onSendShare = {},
+                onCopyShare = {},
+            )
+        }
+        composeRule.onNodeWithContentDescription(strings.pauseTracking).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(strings.resumeTracking).assertExists().performClick()
+        composeRule.runOnIdle { assertEquals(1, taps) }
+    }
+
+    @Test
+    fun narrow320dpWithLargeFontAndLongLocaleKeepsPauseUnobstructedAndDistinguishesDrag() {
+        val es = getAppStrings("es")
+        var stops = 0
+        var pauses = 0
+        composeRule.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(
+                LocalAppStrings provides es,
+                LocalDensity provides Density(base.density, fontScale = 1.3f),
+            ) {
+                ActiveRideHudPanel(
+                    trackingState = TrackingState.TRACKING,
+                    distanceText = "2.50 km",
+                    durationText = "00:25:00",
+                    elapsedDurationText = "00:26:00",
+                    speedText = "6.0 km/h",
+                    avgSpeedText = "5.8 km/h",
+                    paceText = "10:00 /km",
+                    avgPaceText = "10:20 /km",
+                    rideStartTimeMillis = 1_735_000_000_000L,
+                    selectedPersona = RidePersona.WALK,
+                    isAutoPaused = false,
+                    timeSinceLastGps = 100L,
+                    liveShareState = LiveShareState(),
+                    isAuthenticated = true,
+                    liveShareAuthRequired = es.liveShareAuthRequired,
+                    onPauseToggle = { pauses++ },
+                    onStopRide = { stops++ },
+                    onStartShare = {},
+                    onStopShare = {},
+                    onSendShare = {},
+                    onCopyShare = {},
+                    liveRideEnabled = true,
+                    liveRideState = LiveRideState(status = LiveRideStatus.IDLE),
+                    onOpenLiveRideSheet = {},
+                    modifier = Modifier.width(320.dp),
+                )
+            }
+        }
+
+        val pauseBounds = composeRule.onNodeWithContentDescription(es.pauseTracking).getUnclippedBoundsInRoot()
+        val pauseWidthDp = pauseBounds.right - pauseBounds.left
+        assertTrue("Expected unobstructed pause width >= 48dp at 320dp, got $pauseWidthDp", pauseWidthDp >= 48.dp)
+
+        // Pause remains directly tappable at 320dp with large font and Spanish Share label.
+        composeRule.onNodeWithContentDescription(es.pauseTracking).performClick()
+        composeRule.runOnIdle { assertEquals(1, pauses) }
+
+        composeRule.mainClock.autoAdvance = false
+
+        // Short accidental drag must not stop the ride.
+        val stopNode = composeRule.onNodeWithContentDescription(es.stopTracking)
+        stopNode.performTouchInput {
+            down(center)
+            moveBy(Offset(-10f, 0f))
+            moveBy(Offset(-10f, 0f))
+            up()
+        }
+        composeRule.mainClock.advanceTimeBy(700L)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { assertEquals(0, stops) }
+
+        // Deliberate full slide (in steps to cross touch slop + threshold) stops the ride.
+        stopNode.performTouchInput {
+            down(center)
+            repeat(12) {
+                moveBy(Offset(-20f, 0f))
+            }
+            up()
+        }
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { assertEquals(1, stops) }
     }
 }

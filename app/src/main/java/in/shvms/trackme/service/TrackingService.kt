@@ -1481,6 +1481,7 @@ class TrackingService : Service() {
         // into the pause and the one out of it, which is the stretch the rider covered while not
         // recording. A second marker would add nothing and could only be a guess.
         updateState(TrackingState.TRACKING)
+        trackingManager.setAutoPaused(false)
         motionSensorManager.startListening()
         if (BuildConfig.DEBUG) {
             trackingV2Estimator.resume()
