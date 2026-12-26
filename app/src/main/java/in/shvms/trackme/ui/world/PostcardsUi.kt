@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -298,7 +299,10 @@ internal fun PostcardDetailDialog(
     val scope = rememberCoroutineScope()
     val locale = remember(Locale.getDefault()) { Locale.getDefault() }
     val name = Postcards.checkpointName(state.id, strings)
+    val line = Postcards.postcardLine(state.id, strings)
     val countText = Postcards.countLabel(state, total, strings, locale)
+    val maxLineCount = if (LocalDensity.current.fontScale >= 1.3f) 3 else 2
+    val cardDescription = listOfNotNull(name, line.takeIf { it.isNotBlank() }, countText).joinToString(", ")
 
     LaunchedEffect(state.id) {
         worldEvent("postcard_viewed", "checkpoint_index" to state.index)
@@ -308,7 +312,7 @@ internal fun PostcardDetailDialog(
         }
     }
 
-    val framedBitmap by produceState<Bitmap?>(null, state.id, state.unlockDateMillis, name, countText, fallbackBitmap) {
+    val framedBitmap by produceState<Bitmap?>(null, state.id, state.unlockDateMillis, name, line, countText, maxLineCount, fallbackBitmap) {
         value = withContext(Dispatchers.IO) {
             val photo = store.loadCachedBitmap(state.id) ?: fallbackBitmap
             Postcards.renderFramedBitmap(
@@ -317,6 +321,8 @@ internal fun PostcardDetailDialog(
                 countText = countText,
                 unlockDateMillis = state.unlockDateMillis,
                 locale = locale,
+                line = line,
+                maxLineCount = maxLineCount,
             )
         }
     }
@@ -358,7 +364,7 @@ internal fun PostcardDetailDialog(
                     if (bmp != null) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
-                            contentDescription = "$name, $countText",
+                            contentDescription = cardDescription,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
