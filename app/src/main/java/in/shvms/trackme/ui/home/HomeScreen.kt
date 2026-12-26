@@ -202,7 +202,7 @@ fun HomeScreen(
     onOpenRideDetailWithExport: (Long) -> Unit = onOpenRideDetail,
     scrollToTopRequest: Int = 0,
     classicLayoutOn: Boolean = false,
-    recapPeriod: `in`.shvms.trackme.domain.home.ClassicRecapPeriod? = null,
+    recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
     classicRecapReady: Boolean = false,
     onOpenRecap: (() -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(
@@ -1593,7 +1593,7 @@ fun HomeScreen(
         `in`.shvms.trackme.ui.world.WorldHomeScreen(
             summary = uiState.dashboardSummary,
             routePoints = dashboardRoute,
-            recapPeriod = recapPeriod,
+            recapStats = recapStats,
             onRecap = onOpenRecap.takeIf { classicRecapReady },
             replayMinutes = uiState.dashboardSummary.latestActivity
                 ?.takeIf { it.localId == worldReplayRide }?.activeDurationMillis?.div(60_000.0),

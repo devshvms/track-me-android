@@ -1070,6 +1070,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val recapOutroStats: String = s("recapOutroStats", "%1\$d trips · %2\$d cities · %3\$d countries")
     val recapOutroTripsCount: String = s("recapOutroTripsCount", "%1\$d trips")
     val recapOutroCitiesCount: String = s("recapOutroCitiesCount", "%1\$d cities")
+    val recapOneCountry: String = s("recapOneCountry", "1 country")
     val recapOutroCountriesCount: String = s("recapOutroCountriesCount", "%1\$d countries")
     val recapOutroMoreTrips: String = s("recapOutroMoreTrips", "+%1\$d more trips")
     val recapMappedWith: String = s("recapMappedWith", "Mapped with TrackMe · trackme.shvms.in")
@@ -2264,6 +2265,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "recapOutroStats" to "%1\$d viajes · %2\$d ciudades · %3\$d países",
             "recapOutroTripsCount" to "%1\$d viajes",
             "recapOutroCitiesCount" to "%1\$d ciudades",
+            "recapOneCountry" to "1 país",
             "recapOutroCountriesCount" to "%1\$d países",
             "recapOutroMoreTrips" to "+%1\$d viajes más",
             "recapMappedWith" to "Mapeado con TrackMe · trackme.shvms.in",
@@ -3314,6 +3316,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "recapOutroStats" to "%1\$d trajets · %2\$d villes · %3\$d pays",
             "recapOutroTripsCount" to "%1\$d trajets",
             "recapOutroCitiesCount" to "%1\$d villes",
+            "recapOneCountry" to "1 pays",
             "recapOutroCountriesCount" to "%1\$d pays",
             "recapOutroMoreTrips" to "+%1\$d autres trajets",
             "recapMappedWith" to "Cartographié avec TrackMe · trackme.shvms.in",
@@ -4364,6 +4367,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "recapOutroStats" to "%1\$d Touren · %2\$d Städte · %3\$d Länder",
             "recapOutroTripsCount" to "%1\$d Touren",
             "recapOutroCitiesCount" to "%1\$d Städte",
+            "recapOneCountry" to "1 Land",
             "recapOutroCountriesCount" to "%1\$d Länder",
             "recapOutroMoreTrips" to "+%1\$d weitere Touren",
             "recapMappedWith" to "Kartiert mit TrackMe · trackme.shvms.in",
@@ -5414,6 +5418,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "recapOutroStats" to "%1\$d यात्राएँ · %2\$d शहर · %3\$d देश",
             "recapOutroTripsCount" to "%1\$d यात्राएँ",
             "recapOutroCitiesCount" to "%1\$d शहर",
+            "recapOneCountry" to "1 देश",
             "recapOutroCountriesCount" to "%1\$d देश",
             "recapOutroMoreTrips" to "+%1\$d और यात्राएँ",
             "recapMappedWith" to "TrackMe पर मैप किया · trackme.shvms.in",
@@ -6464,6 +6469,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "recapOutroStats" to "%1\$d件のルート · %2\$d都市 · %3\$dか国",
             "recapOutroTripsCount" to "%1\$d件のルート",
             "recapOutroCitiesCount" to "%1\$d都市",
+            "recapOneCountry" to "1か国",
             "recapOutroCountriesCount" to "%1\$dか国",
             "recapOutroMoreTrips" to "ほか%1\$d件のルート",
             "recapMappedWith" to "TrackMeで記録 · trackme.shvms.in",
@@ -7514,6 +7520,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "recapOutroStats" to "%1\$d 段行程 · %2\$d 座城市 · %3\$d 个国家",
             "recapOutroTripsCount" to "%1\$d 段行程",
             "recapOutroCitiesCount" to "%1\$d 座城市",
+            "recapOneCountry" to "1 个国家",
             "recapOutroCountriesCount" to "%1\$d 个国家",
             "recapOutroMoreTrips" to "另有 %1\$d 段行程",
             "recapMappedWith" to "由 TrackMe 绘制 · trackme.shvms.in",

@@ -167,13 +167,15 @@ fun MainNavigation() {
             awaitClose { navLifecycleOwner.lifecycle.removeObserver(observer) }
         }
     }
-    val classicRecapPeriod by remember(app, shouldObserveRecap, recapResumeTicks) {
-        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyPeriod(
+    val readyStats by remember(app, shouldObserveRecap, recapResumeTicks) {
+        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyStats(
             shouldQuery = shouldObserveRecap,
             rowsFlowProvider = { app.database.rideDao().getClassicRecapEligibleRows() },
             resumeTicks = recapResumeTicks,
         )
     }.collectAsStateWithLifecycle(initialValue = null)
+    val preparedStats by app.recapPreferencesStore.preparedStats.collectAsStateWithLifecycle()
+    val classicRecapPeriod = readyStats?.period
     val classicRecapReady = classicRecapPeriod != null
     val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { period ->
         {
@@ -382,7 +384,7 @@ fun MainNavigation() {
                             onOpenRideDetailWithExport = { id -> navController.navigate("ride_detail/$id?export=true") },
                             scrollToTopRequest = tabScrollToTopRequest,
                             classicLayoutOn = classicLayoutOn,
-                            recapPeriod = classicRecapPeriod,
+                            recapStats = readyStats?.withPreparedCountries(preparedStats),
                             classicRecapReady = classicRecapReady,
                             onOpenRecap = openClassicRecap,
                         )

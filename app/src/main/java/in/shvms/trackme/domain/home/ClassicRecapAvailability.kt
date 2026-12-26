@@ -19,6 +19,22 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 
+data class HomeRecapStats(
+    val period: ClassicRecapPeriod,
+    val startMillis: Long,
+    val trips: Int,
+    val distanceKm: Double,
+    val countries: Int? = null,
+) {
+    // Only reuse the prepared video's aggregate for a matching window and totals.
+    fun withPreparedCountries(prepared: HomeRecapStats?): HomeRecapStats {
+        if (prepared == null || period != prepared.period || startMillis != prepared.startMillis ||
+            trips != prepared.trips || kotlin.math.abs(distanceKm - prepared.distanceKm) > 0.000001
+        ) return this
+        return copy(countries = prepared.countries?.takeIf { it > 0 })
+    }
+}
+
 enum class ClassicRecapPeriod(val key: String) {
     WEEK("week"),
     MONTH("month"),
@@ -69,7 +85,17 @@ object ClassicRecapAvailability {
         clockMillis: () -> Long = System::currentTimeMillis,
         zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
         resumeTicks: Flow<Unit> = emptyFlow(),
-    ): Flow<ClassicRecapPeriod?> {
+    ): Flow<ClassicRecapPeriod?> =
+        observeReadyStats(shouldQuery, rowsFlowProvider, clockMillis, zoneIdProvider, resumeTicks)
+            .map { it?.period }.distinctUntilChanged()
+
+    fun observeReadyStats(
+        shouldQuery: Boolean,
+        rowsFlowProvider: () -> Flow<List<ClassicRecapRideRow>>,
+        clockMillis: () -> Long = System::currentTimeMillis,
+        zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
+        resumeTicks: Flow<Unit> = emptyFlow(),
+    ): Flow<HomeRecapStats?> {
         if (!shouldQuery) return flowOf(null)
         val timeTicks = flow {
             emit(clockMillis())
@@ -82,7 +108,7 @@ object ClassicRecapAvailability {
         }
         val nowTicks = merge(timeTicks, resumeTicks.map { clockMillis() })
         return combine(rowsFlowProvider(), nowTicks) { rows, now ->
-            readyPeriodFromRows(
+            readyStatsFromRows(
                 rxRecapEnabled = true,
                 rows = rows,
                 nowMillis = now,
@@ -134,7 +160,14 @@ object ClassicRecapAvailability {
         rows: List<ClassicRecapRideRow>,
         nowMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): ClassicRecapPeriod? {
+    ): ClassicRecapPeriod? = readyStatsFromRows(rxRecapEnabled, rows, nowMillis, zoneId)?.period
+
+    internal fun readyStatsFromRows(
+        rxRecapEnabled: Boolean,
+        rows: List<ClassicRecapRideRow>,
+        nowMillis: Long,
+        zoneId: ZoneId,
+    ): HomeRecapStats? {
         if (!rxRecapEnabled) return null
         val eligibleRows = rows.filter {
             !it.isSample && !it.pendingDelete && (it.endTime ?: 0L) > 0L && (it.distance ?: 0.0) > 0.0
@@ -151,7 +184,7 @@ object ClassicRecapAvailability {
             val matching = eligibleRows.filter { it.startTime in range }
             val totalKm = matching.sumOf { (it.distance ?: 0.0) / 1000.0 }
             if (matching.size >= MIN_TRIPS && totalKm >= MIN_TOTAL_KM) {
-                return period
+                return HomeRecapStats(period, range.first, matching.size, totalKm)
             }
         }
         return null

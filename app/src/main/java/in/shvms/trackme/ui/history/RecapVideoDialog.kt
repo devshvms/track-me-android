@@ -164,6 +164,13 @@ fun RecapVideoDialog(
         },
         onPeriodLoaded = { period, loaded ->
             if (loaded.selection.isEligible) {
+                app.recapPreferencesStore.preparedStats.value = `in`.shvms.trackme.domain.home.HomeRecapStats(
+                    period = `in`.shvms.trackme.domain.home.ClassicRecapPeriod.entries.first { it.toRecapPeriod() == period },
+                    startMillis = loaded.window.startMillis,
+                    trips = loaded.selection.totalTripCount,
+                    distanceKm = loaded.selection.totalKm,
+                    countries = loaded.totalCountries,
+                )
                 AnalyticsManager.trackRecapVideoOpened(period.key, source)
                 val readyKey = loaded.window.periodKey
                 if (app.recapPreferencesStore.lastReadyKey(period) != readyKey) {

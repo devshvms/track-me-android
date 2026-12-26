@@ -47,7 +47,7 @@ internal fun WorldHomeScreen(
     onSettings: () -> Unit, onProgress: () -> Unit,
     routePoints: List<HomeDashboardRoutePoint> = emptyList(),
     onRecap: (() -> Unit)? = null,
-    recapPeriod: `in`.shvms.trackme.domain.home.ClassicRecapPeriod? = null,
+    recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
     replayMinutes: Double? = null, onReplayConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -111,7 +111,6 @@ internal fun WorldHomeScreen(
     var viewed by remember { mutableStateOf(false) }
     var showWeek by remember { mutableStateOf(false) }
     var checkpoint by remember { mutableStateOf<String?>(null) }
-    var preset by remember { mutableStateOf(CameraPreset.HOME) }
     val coach = resolved && state == "day0" && progress.minutes == 0.0
     LaunchedEffect(resolved, tier) {
         val quality = tier ?: return@LaunchedEffect
@@ -204,7 +203,7 @@ internal fun WorldHomeScreen(
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.PlayCircle, null, tint = glow)
-                        val title = recapPeriod?.let {
+                        val title = recapStats?.period?.let {
                             `in`.shvms.trackme.domain.recap.RecapWindowSelector.latestReady(
                                 it.toRecapPeriod(), System.currentTimeMillis()
                             )
@@ -213,8 +212,22 @@ internal fun WorldHomeScreen(
                                 it, strings, java.util.Locale.forLanguageTag(assets.lang)
                             )
                         } ?: strings.classicRecapReadyTitle
-                        Text(title, Modifier.weight(1f).padding(horizontal = 8.dp),
-                            style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            recapStats?.let { stats ->
+                                val locale = java.util.Locale.forLanguageTag(assets.lang)
+                                val facts = buildList {
+                                    add(UnitFormatter.distance(stats.distanceKm * 1000, imperial, 1, locale))
+                                    add(String.format(locale, strings.recapOutroTripsCount, stats.trips))
+                                    stats.countries?.takeIf { it > 0 }?.let {
+                                        add(if (it == 1) strings.recapOneCountry
+                                            else String.format(locale, strings.recapOutroCountriesCount, it))
+                                    }
+                                }
+                                Text(facts.joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = .86f))
+                            }
+                        }
                         Text(strings.liveRideWatchAction, color = glow, style = MaterialTheme.typography.labelLarge)
                     }
                 }
@@ -241,31 +254,27 @@ internal fun WorldHomeScreen(
                         bridge.setProgress(progress.minutes)
                     }) { Text(strings.obSkip) }
                 }
-                if (tier != null && tier != "fallback") FilledIconButton(colors = icons, modifier = Modifier.align(Alignment.TopEnd), onClick = {
-                    preset = CameraPreset.entries[(preset.ordinal + 1) % CameraPreset.entries.size]
-                    bridge.camera(preset)
-                    worldEvent("world_camera_used", "preset" to preset.name.lowercase())
-                }) { Icon(Icons.Default.Explore, assets.text("world_map_view")) }
             }
             if (replayFrom == null && !compact) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Surface(onClick = { open("history", onHistory) }, color = paper, contentColor = ink,
                         modifier = Modifier.weight(1f).rotate(-4f), shape = RoundedCornerShape(10.dp), shadowElevation = 5.dp) {
-                        Row(Modifier.padding(8.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.padding(8.dp).heightIn(min = 56.dp)) {
                             val last = summary.latestActivity
                             if (last == null) Text(strings.navHistory)
                             else {
-                                Box {
-                                    DashboardRouteThumbnail(routePoints, Modifier.size(48.dp))
-                                    Icon(Icons.Default.Flag, null, Modifier.align(Alignment.TopEnd).size(16.dp), tint = blue)
+                                val day = java.text.SimpleDateFormat("EEE", java.util.Locale.forLanguageTag(assets.lang))
+                                    .format(java.util.Date(last.startedAtEpochMillis))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(strings.worldLastTrip.format(day), Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelSmall)
+                                    Icon(Icons.Default.Flag, null, Modifier.size(16.dp), tint = blue)
                                 }
-                                Column(Modifier.padding(start = 6.dp)) {
-                                    val day = java.text.SimpleDateFormat("EEE", java.util.Locale.forLanguageTag(assets.lang))
-                                        .format(java.util.Date(last.startedAtEpochMillis))
-                                    Text(strings.worldLastTrip.format(day), style = MaterialTheme.typography.labelSmall)
-                                    Text(UnitFormatter.rideDistance(last.distanceMeters, imperial), style = MaterialTheme.typography.labelLarge)
-                                }
+                                DashboardRouteThumbnail(routePoints, Modifier.fillMaxWidth().height(40.dp))
+                                val distance = UnitFormatter.rideDistance(last.distanceMeters, imperial)
+                                Text("${strings.personaLabel(last.persona)} · $distance",
+                                    style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -278,7 +287,7 @@ internal fun WorldHomeScreen(
                                 Text("${week.trips}/$goal", style = MaterialTheme.typography.labelSmall)
                             }
                             Column(Modifier.padding(start = 6.dp)) {
-                                Text(assets.text("world_this_week"), style = MaterialTheme.typography.labelMedium)
+                                Text(strings.dashboardThisWeek, style = MaterialTheme.typography.labelMedium)
                                 Text(UnitFormatter.rideDistance(summary.currentWeek.distanceMeters, imperial),
                                     style = MaterialTheme.typography.labelSmall)
                                 Text(formatDashboardDuration(summary.currentWeek.activeDurationMillis, strings),
@@ -292,7 +301,7 @@ internal fun WorldHomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                 if (compact) {
                     FilledIconButton(colors = icons, onClick = { open("history", onHistory) }) { Icon(Icons.Default.History, strings.navHistory) }
-                    FilledIconButton(colors = icons, onClick = { showWeek = true }) { Icon(Icons.Default.DateRange, assets.text("world_this_week")) }
+                    FilledIconButton(colors = icons, onClick = { showWeek = true }) { Icon(Icons.Default.DateRange, strings.dashboardThisWeek) }
                 }
                 Button(onClick = onMode, modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = Color.White),
@@ -312,7 +321,7 @@ internal fun WorldHomeScreen(
         }
     }
     if (showWeek) AlertDialog(onDismissRequest = { showWeek = false },
-        title = { Text(assets.text("world_this_week")) }, text = {
+        title = { Text(strings.dashboardThisWeek) }, text = {
             Column {
                 Text(assets.text("world_week_resets"))
                 @OptIn(ExperimentalLayoutApi::class)
