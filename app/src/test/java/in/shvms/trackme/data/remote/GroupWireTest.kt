@@ -300,13 +300,15 @@ class GroupWireTest {
     @Test
     fun `resolve exposes the wrapped token only when the relay sent one`() {
         val withCode = GroupWire.parseResolve(
-            """{"groupId":"g","state":"LIVE","memberCount":3,"maxMembers":5,"expiresAt":1,"wrappedToken":"v1.a.b"}""",
+            """{"groupId":"g","state":"LIVE","memberCount":3,"maxMembers":5,"expiresAt":1,"wrappedToken":"v1.a.b","liveSessionId":"sess-9"}""",
         )
         assertEquals("v1.a.b", withCode.wrappedToken)
+        assertEquals("sess-9", withCode.liveSessionId)
         val withToken = GroupWire.parseResolve(
             """{"groupId":"g","state":"LIVE","memberCount":3,"maxMembers":5,"expiresAt":1}""",
         )
         assertNull(withToken.wrappedToken)
+        assertNull(withToken.liveSessionId)
         assertEquals(3, withToken.memberCount)
     }
 

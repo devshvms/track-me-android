@@ -203,6 +203,8 @@ class AppStringsLocaleCoverageTest {
                     key in setOf("liveShareIntervalMinutesShort", "classicLevelMinutesProgress", "classicLevelMinutesOnly") &&
                         language in setOf("es", "fr")
                 }
+                // "Live" is an approved German loanword per STRINGS_1.9.8_LIVE_RIDE.md.
+                .filterNot { (key, _) -> key == "liveJoinLive" && language == "de" }
                 .keys.map { "$language:$it" }
         }.sorted()
 
