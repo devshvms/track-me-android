@@ -2,10 +2,12 @@ package `in`.shvms.trackme
 
 import `in`.shvms.trackme.data.local.runWalkRecords
 import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.*
 import `in`.shvms.trackme.ui.layout.rememberWindowClass
 import androidx.compose.runtime.*
@@ -23,6 +25,10 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -78,11 +84,14 @@ fun MainNavigation() {
     }
     val icons = tabs.map { tab ->
         when (tab) {
-            `in`.shvms.trackme.domain.home.AppTab.HOME -> Icons.Default.Home
-            `in`.shvms.trackme.domain.home.AppTab.HISTORY -> Icons.Default.History
-            `in`.shvms.trackme.domain.home.AppTab.COMMUNITY -> Icons.Default.Group
+            `in`.shvms.trackme.domain.home.AppTab.HOME ->
+                if (classicLayoutOn) Icons.Outlined.Home else Icons.Default.Home
+            `in`.shvms.trackme.domain.home.AppTab.HISTORY ->
+                if (classicLayoutOn) Icons.Outlined.Schedule else Icons.Default.History
+            `in`.shvms.trackme.domain.home.AppTab.COMMUNITY ->
+                if (classicLayoutOn) Icons.Outlined.Group else Icons.Default.Group
             `in`.shvms.trackme.domain.home.AppTab.SETTINGS ->
-                if (classicLayoutOn) Icons.Default.Person else Icons.Default.Settings
+                if (classicLayoutOn) Icons.Outlined.Person else Icons.Default.Settings
         }
     }
 
@@ -148,8 +157,10 @@ fun MainNavigation() {
             navController.popBackStack(route, inclusive = false)
         }
     }
+    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
     val shouldObserveRecap = `in`.shvms.trackme.domain.home.ClassicRecapAvailability.shouldObserve(
         classicLayoutOn = classicLayoutOn,
+        worldHome = choice.gamified,
         rxRecapEnabled = rxRecap,
         currentRoute = currentRoute,
     )
@@ -165,13 +176,15 @@ fun MainNavigation() {
             awaitClose { navLifecycleOwner.lifecycle.removeObserver(observer) }
         }
     }
-    val classicRecapPeriod by remember(app, shouldObserveRecap, recapResumeTicks) {
-        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyPeriod(
+    val readyStats by remember(app, shouldObserveRecap, recapResumeTicks) {
+        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyStats(
             shouldQuery = shouldObserveRecap,
             rowsFlowProvider = { app.database.rideDao().getClassicRecapEligibleRows() },
             resumeTicks = recapResumeTicks,
         )
     }.collectAsStateWithLifecycle(initialValue = null)
+    val preparedStats by app.recapPreferencesStore.preparedStats.collectAsStateWithLifecycle()
+    val classicRecapPeriod = readyStats?.period
     val classicRecapReady = classicRecapPeriod != null
     val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { period ->
         {
@@ -222,7 +235,6 @@ fun MainNavigation() {
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
     val exposure = app.homeExposure
-    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
     var worldVisible by remember { mutableStateOf(false) }
     val hideNavigation = choice.gamified && currentRoute == "home" && worldVisible
     val pendingInvite by app.pendingGroupInvite.collectAsState()
@@ -403,15 +415,26 @@ fun MainNavigation() {
                     enter = androidx.compose.animation.slideInVertically { it },
                     exit = androidx.compose.animation.slideOutVertically { it },
                 ) {
-                    NavigationBar {
-                        items.forEachIndexed { index, item ->
-                            NavigationBarItem(
-                                icon = { TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings") },
-                                label = { Text(item) },
-                                alwaysShowLabel = true,
-                                selected = selectedItem == index,
-                                onClick = { onTabItemTapped(routes[index]) }
-                            )
+                    if (classicLayoutOn) {
+                        ClassicBottomNavigationBar(
+                            items = items,
+                            icons = icons,
+                            routes = routes,
+                            selectedItem = selectedItem,
+                            showBulletinBadge = showBulletinBadge,
+                            onSelectRoute = ::onTabItemTapped,
+                        )
+                    } else {
+                        NavigationBar {
+                            items.forEachIndexed { index, item ->
+                                NavigationBarItem(
+                                    icon = { TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings") },
+                                    label = { Text(item) },
+                                    alwaysShowLabel = true,
+                                    selected = selectedItem == index,
+                                    onClick = { onTabItemTapped(routes[index]) }
+                                )
+                            }
                         }
                     }
                 }
@@ -465,6 +488,7 @@ fun MainNavigation() {
                             onOpenRideDetailWithExport = { id -> navController.navigate("ride_detail/$id?export=true") },
                             scrollToTopRequest = tabScrollToTopRequest,
                             classicLayoutOn = classicLayoutOn,
+                            recapStats = readyStats?.withPreparedCountries(preparedStats),
                             classicRecapReady = classicRecapReady,
                             onOpenRecap = openClassicRecap,
                         )
@@ -483,9 +507,12 @@ fun MainNavigation() {
                                 snapshot = snapshot,
                                 achievements = s.levelAchievements,
                                 strings = strings,
+                                imperial = imperial,
                                 onOpenRunWalk = if (runWalkSections.isNullOrEmpty()) null else {
                                     { navController.navigate("progress_run_walk") }
                                 },
+                                latestPersona = s.latestActivity?.persona,
+                                progressMinutes = s.gamificationActiveDurationMillis / 60_000.0,
                                 onNavigateBack = { navController.navigateUp() }
                             )
                         }
@@ -675,6 +702,47 @@ private fun TabIcon(
         }
     } else {
         Icon(icon, contentDescription = contentDescription)
+    }
+}
+
+@Composable
+internal fun ClassicBottomNavigationBar(
+    items: List<String>,
+    icons: List<androidx.compose.ui.graphics.vector.ImageVector>,
+    routes: List<String>,
+    selectedItem: Int,
+    showBulletinBadge: Boolean,
+    onSelectRoute: (String) -> Unit,
+) {
+    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+    val barBg = if (isLight) Color.White else Color(0xFF0F172A)
+    val selectedColor = if (isLight) Color(0xFF0077B6) else Color(0xFF29B6F6)
+    val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val dividerColor = if (isLight) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
+    val itemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = selectedColor,
+        selectedTextColor = selectedColor,
+        indicatorColor = Color.Transparent,
+        unselectedIconColor = unselectedColor,
+        unselectedTextColor = unselectedColor,
+    )
+    Column {
+        HorizontalDivider(thickness = 1.dp, color = dividerColor)
+        NavigationBar(
+            containerColor = barBg,
+            tonalElevation = 0.dp,
+        ) {
+            items.forEachIndexed { index, item ->
+                NavigationBarItem(
+                    icon = { TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings") },
+                    label = { Text(item) },
+                    alwaysShowLabel = true,
+                    selected = selectedItem == index,
+                    colors = itemColors,
+                    onClick = { onSelectRoute(routes[index]) },
+                )
+            }
+        }
     }
 }
 

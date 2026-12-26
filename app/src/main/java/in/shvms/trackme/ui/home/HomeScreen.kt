@@ -202,6 +202,7 @@ fun HomeScreen(
     onOpenRideDetailWithExport: (Long) -> Unit = onOpenRideDetail,
     scrollToTopRequest: Int = 0,
     classicLayoutOn: Boolean = false,
+    recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
     classicRecapReady: Boolean = false,
     onOpenRecap: (() -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(
@@ -1250,7 +1251,7 @@ fun HomeScreen(
         }
     }
     LaunchedEffect(presentationMode, showWorld, uiState.dashboardSummary.latestActivity?.localId) {
-        if (!showWorld && presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
+        if (presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
             uiState.dashboardSummary.latestActivity?.localId?.let(viewModel::loadDashboardRoute)
         }
     }
@@ -1610,6 +1611,9 @@ fun HomeScreen(
     if (showWorld) {
         `in`.shvms.trackme.ui.world.WorldHomeScreen(
             summary = uiState.dashboardSummary,
+            routePoints = dashboardRoute,
+            recapStats = recapStats,
+            onRecap = onOpenRecap.takeIf { classicRecapReady },
             replayMinutes = uiState.dashboardSummary.latestActivity
                 ?.takeIf { it.localId == worldReplayRide }?.activeDurationMillis?.div(60_000.0),
             onReplayConsumed = { worldReplayRide = null },
@@ -1674,6 +1678,7 @@ fun HomeScreen(
                 // expressions of the same number is how they drifted apart.
                 val isIdleDashboard = presentationMode == HomePresentationMode.IDLE_DASHBOARD
                 val isActiveTrackingMap = presentationMode == HomePresentationMode.ACTIVE_TRACKING_MAP
+                val hideIdleClassicMap = classicLayoutOn && isIdleDashboard
                 val mapContentPadding = PaddingValues(
                     top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
                         if (isActiveTrackingMap && activeStatusHeightDp > 0.dp) {
@@ -1694,6 +1699,15 @@ fun HomeScreen(
                     }
                 )
 
+                if (hideIdleClassicMap) {
+                    // `#artboard-Main` (shvm 26 Dec 06:28): Classic Home uses a plain theme
+                    // background with no map and no Google/TrackMe logo band above the tabs.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                    )
+                } else {
                 GoogleMap(
                     // TASK-446: always at full strength. Idle Home fades it with a scrim drawn
                     // above it instead (HomeIdleBackdrop), so Google's logo is never faded.
@@ -1886,8 +1900,10 @@ fun HomeScreen(
                     bottomOffset = mapContentPadding.calculateBottomPadding(),
                     onLightMap = isLightExportBasemap(mapType, darkTheme = mapStyle != null),
                 )
+                }
             }
 
+            val hideIdleClassicChrome = classicLayoutOn && presentationMode == HomePresentationMode.IDLE_DASHBOARD
             val scrimTopAlpha by animateFloatAsState(
                 targetValue = when {
                     // The background scrim already fades the map to ~10%, so this only has to give the
@@ -1915,6 +1931,7 @@ fun HomeScreen(
                 label = "home_idle_scrim",
             )
             val idleScrimColor = MaterialTheme.colorScheme.background
+            if (!hideIdleClassicChrome) {
             Box(
                 Modifier
                     .matchParentSize()
@@ -1938,6 +1955,7 @@ fun HomeScreen(
                         )
                     )
             )
+            }
 
             val topPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
@@ -2378,11 +2396,12 @@ fun HomeScreen(
             val dashboardVisible = presentationMode == HomePresentationMode.IDLE_DASHBOARD
             AnimatedVisibility(
                 visible = dashboardVisible,
-                // TASK-446: the deck ends above the attribution strip, so no card ever covers
-                // Google's logo, scrolled or not.
+                // TASK-446: the legacy deck ends above the attribution strip, so no card covers
+                // Google's logo. Classic Home has no map or logo band (`#artboard-Main`), so it
+                // reserves only space for the floating Start button.
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(bottom = HomeIdleBackdrop.ATTRIBUTION_STRIP_DP.dp + if (classicLayoutOn) 84.dp else 0.dp),
+                    .padding(bottom = if (classicLayoutOn) 96.dp else HomeIdleBackdrop.ATTRIBUTION_STRIP_DP.dp),
                 enter = if (animationsEnabled) {
                     slideInVertically(
                         animationSpec = tween(420, delayMillis = 320, easing = FastOutSlowInEasing),
@@ -2482,6 +2501,7 @@ fun HomeScreen(
                     classicLayoutOn = classicLayoutOn,
                     classicWeekGoal = classicWeekGoal,
                     classicRecapReady = classicRecapReady,
+                    recapStats = recapStats,
                     onOpenRecap = onOpenRecap,
                     onSelectWeekGoal = { nextGoal ->
                         `in`.shvms.trackme.domain.home.ClassicHomeLayout.saveWeeklyGoal(context, nextGoal)
@@ -2559,7 +2579,7 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .padding(horizontal = 20.dp)
-                            .padding(bottom = HomeIdleBackdrop.ATTRIBUTION_STRIP_DP.dp + 4.dp),
+                            .padding(bottom = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         minutesUntilSunset?.let { minutes ->
@@ -2831,66 +2851,80 @@ internal fun ClassicStartDock(
     onStartImmediately: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    // `#artboard-Main`: round blue Play button dead-centered above the tabs with the compact
+    // activity chip floating immediately to its left (no wide pill dock).
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilledTonalButton(
-                onClick = onOpenStartSheet,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("classic_activity_chip"),
-                shape = RoundedCornerShape(22.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                Icon(
-                    imageVector = selectedPersona.icon(),
-                    contentDescription = changeActivityLabel,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = personaLabel,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    imageVector = Icons.Default.ArrowDropDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Button(
-                onClick = onStartImmediately,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .testTag("classic_start_button"),
-                shape = RoundedCornerShape(24.dp),
+                    .padding(end = 48.dp),
+                contentAlignment = Alignment.CenterEnd,
             ) {
+                Surface(
+                    onClick = onOpenStartSheet,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("classic_activity_chip"),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = selectedPersona.icon(),
+                            contentDescription = changeActivityLabel,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = personaLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+        }
+        Surface(
+            onClick = onStartImmediately,
+            modifier = Modifier
+                .size(68.dp)
+                .testTag("classic_start_button"),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = androidx.compose.ui.graphics.Color(0xFF0077B6),
+            shadowElevation = 8.dp,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = startLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    contentDescription = startLabel,
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(34.dp),
                 )
             }
         }

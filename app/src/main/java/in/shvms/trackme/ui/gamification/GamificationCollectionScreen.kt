@@ -42,9 +42,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -90,6 +93,13 @@ import `in`.shvms.trackme.theme.LocalTrackMeSemantics
 import `in`.shvms.trackme.theme.TrackMeSemantics
 import `in`.shvms.trackme.TrackMeApp
 import `in`.shvms.trackme.data.remote.FeatureFlag
+import `in`.shvms.trackme.ui.world.PostcardAlbumSection
+import `in`.shvms.trackme.ui.world.PostcardDetailDialog
+import `in`.shvms.trackme.ui.world.PostcardState
+import `in`.shvms.trackme.ui.world.PostcardStore
+import `in`.shvms.trackme.ui.world.Postcards
+import `in`.shvms.trackme.ui.world.WorldAssets
+import `in`.shvms.trackme.ui.world.loadFallbackFrameBitmap
 
 /**
  * TASK-276: My Progress as a route rather than a dial.
@@ -117,11 +127,45 @@ fun GamificationCollectionScreen(
     imperial: Boolean = false,
     /** TASK-422: opens My Progress → Run / Walk. Null hides the way in: switch off, or nothing earned. */
     onOpenRunWalk: (() -> Unit)? = null,
+    latestPersona: RidePersona? = null,
+    progressMinutes: Double = snapshot.currentMinutes.toDouble(),
     onNavigateBack: () -> Unit,
 ) {
-    val manager = (LocalContext.current.applicationContext as? TrackMeApp)?.featureFlagsManager
+    val context = LocalContext.current
+    val manager = (context.applicationContext as? TrackMeApp)?.featureFlagsManager
     val flags = manager?.flags?.collectAsState()?.value
     val illustratedTrail = flags?.get(FeatureFlag.RX_PROGRESS_TRAIL) == true
+    val showPostcards = flags?.get(FeatureFlag.RX_HOME_WORLD) == true
+    val postcardStore = remember(context, showPostcards) {
+        if (showPostcards) PostcardStore(context.applicationContext) else null
+    }
+    var postcardVersion by remember { mutableIntStateOf(0) }
+    var selectedPostcard by remember { mutableStateOf<PostcardState?>(null) }
+    val worldAssets by produceState<WorldAssets?>(null, showPostcards) {
+        if (!showPostcards) {
+            value = null
+            return@produceState
+        }
+        val lang = Locale.getDefault().language
+        value = withContext(Dispatchers.IO) {
+            runCatching { WorldAssets(context.applicationContext, lang) }.getOrNull()
+        }
+    }
+    val fallbackBitmap by produceState<android.graphics.Bitmap?>(null, worldAssets) {
+        val loaded = worldAssets ?: run {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            loadFallbackFrameBitmap(context.applicationContext, loaded)
+        }
+    }
+    val postcardStates = remember(worldAssets, postcardStore, progressMinutes, postcardVersion) {
+        val loaded = worldAssets
+        val store = postcardStore
+        if (loaded == null || store == null) emptyList()
+        else Postcards.derive(loaded.trail, progressMinutes, store.seenIds(), store.unlockDates())
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -148,10 +192,10 @@ fun GamificationCollectionScreen(
                         }
                     }
                     val rightPane = Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp)
-                    val useLargeText = illustratedTrail && LocalDensity.current.fontScale >= ACCESSIBILITY_FONT_SCALE
+                    val scrollRight = showPostcards || (illustratedTrail && LocalDensity.current.fontScale >= ACCESSIBILITY_FONT_SCALE)
                     Column(
-                        if (useLargeText) rightPane.verticalScroll(rememberScrollState()) else rightPane,
-                        verticalArrangement = Arrangement.Center,
+                        if (scrollRight) rightPane.verticalScroll(rememberScrollState()) else rightPane,
+                        verticalArrangement = if (showPostcards) Arrangement.Top else Arrangement.Center,
                     ) {
                         // Also in landscape: without it the waypoints are tappable and undiscoverable,
                         // which is a feature nobody finds.
@@ -165,6 +209,21 @@ fun GamificationCollectionScreen(
                         Spacer(Modifier.height(12.dp))
                         MilestoneRail(snapshot, strings)
                         RunWalkLink(onOpenRunWalk, strings)
+                        if (showPostcards && postcardStore != null && postcardStates.isNotEmpty()) {
+                            Spacer(Modifier.height(14.dp))
+                            PostcardAlbumSection(
+                                states = postcardStates,
+                                strings = strings,
+                                store = postcardStore,
+                                fallbackBitmap = fallbackBitmap,
+                                refreshVersion = postcardVersion,
+                                formatMinutesToGo = { mins ->
+                                    worldAssets?.text("world_min_to_go", mins) ?: "$mins min"
+                                },
+                                onSelect = { selectedPostcard = it },
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        }
                     }
                 }
             } else {
@@ -174,7 +233,8 @@ fun GamificationCollectionScreen(
                 // so the page keeps everything on screen by making all of it unreadable. Scrolling
                 // is the lesser harm, and only here. Matches the iOS branch on `isAccessibilitySize`.
                 val accessibilityText = LocalDensity.current.fontScale >= ACCESSIBILITY_FONT_SCALE
-                val columnModifier = if (accessibilityText) {
+                val scrollPortrait = accessibilityText || showPostcards
+                val columnModifier = if (scrollPortrait) {
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                 } else {
@@ -183,7 +243,7 @@ fun GamificationCollectionScreen(
                 Column(columnModifier) {
                     // A scrolling column has no bounded height to take a weight from, so the trail
                     // is given one directly rather than shrinking to nothing.
-                    val trailModifier = if (accessibilityText) {
+                    val trailModifier = if (scrollPortrait) {
                         Modifier.fillMaxWidth().height(maxOf(availableHeight * 0.45f, 260.dp))
                     } else {
                         Modifier.fillMaxWidth().weight(1f)
@@ -206,10 +266,38 @@ fun GamificationCollectionScreen(
                     Spacer(Modifier.height(12.dp))
                     MilestoneRail(snapshot, strings)
                     RunWalkLink(onOpenRunWalk, strings)
-                    Spacer(Modifier.height(6.dp))
+                    if (showPostcards && postcardStore != null && postcardStates.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        PostcardAlbumSection(
+                            states = postcardStates,
+                            strings = strings,
+                            store = postcardStore,
+                            fallbackBitmap = fallbackBitmap,
+                            refreshVersion = postcardVersion,
+                            formatMinutesToGo = { mins ->
+                                worldAssets?.text("world_min_to_go", mins) ?: "$mins min"
+                            },
+                            onSelect = { selectedPostcard = it },
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
         }
+    }
+    val openCard = selectedPostcard
+    if (showPostcards && postcardStore != null && openCard != null) {
+        PostcardDetailDialog(
+            state = openCard,
+            total = postcardStates.size,
+            strings = strings,
+            store = postcardStore,
+            fallbackBitmap = fallbackBitmap,
+            passedPersona = latestPersona,
+            showPassedLine = !openCard.seen,
+            onSeenMarked = { postcardVersion++ },
+            onDismiss = { selectedPostcard = null },
+        )
     }
 }
 

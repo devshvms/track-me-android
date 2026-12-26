@@ -1012,7 +1012,6 @@ class LiveRideManagerTest {
         assertTrue(manager.state.value.allowsJoining)
 
         // Starting a new ride also starts with allowsJoining = true.
-        manager.setAllowsJoining(false)
         assertTrue(
             manager.startAsHost(
                 activity = LiveRideActivity.CYCLE,
@@ -1023,5 +1022,69 @@ class LiveRideManagerTest {
             ).isSuccess,
         )
         assertTrue(manager.state.value.allowsJoining)
+    }
+
+    @Test
+    fun `allowsJoining turned off before startAsHost is preserved through start and strips token from first share url`() = runBlocking {
+        var now = 4_000_000L
+        val liveShareState = MutableStateFlow(LiveShareState())
+        val groupState = MutableStateFlow(GroupSessionState())
+        val groupEndNotice = MutableStateFlow<GroupEndNotice?>(null)
+        val context = RuntimeEnvironment.getApplication()
+        val manager = LiveRideManager(
+            liveShareManager = LiveShareManager("https://example.invalid", tokenProvider = { "token" }),
+            groupSessionManager = GroupSessionManager(GroupSessionStore(context)),
+            backend = RelayBackedFakeBackend(liveShareState, groupState, groupEndNotice) { now },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            liveShareStateFlow = liveShareState,
+            groupStateFlow = groupState,
+            groupEndNoticeFlow = groupEndNotice,
+            clockMillis = { now },
+        )
+
+        // Toggle OFF before starting the ride.
+        manager.setAllowsJoining(false)
+        assertFalse(manager.state.value.allowsJoining)
+
+        // Backend returns a token-bearing shareLink; both returned and published state must preserve false.
+        val started = manager.startAsHost(
+            activity = LiveRideActivity.WALK,
+            durationMinutes = 60,
+            source = LiveRideStartSource.START_SHEET,
+            username = "Alex",
+            photoUrl = null,
+        ).getOrThrow()
+
+        assertTrue(started.shareLink!!.contains('#'))
+        assertFalse("Returned state must preserve pre-start allowsJoining=false", started.allowsJoining)
+        assertFalse("Published state must preserve pre-start allowsJoining=false", manager.state.value.allowsJoining)
+
+        val firstShareUrl = `in`.shvms.trackme.ui.live.effectiveShareUrl(
+            shareLink = started.shareLink,
+            sessionId = started.sessionId,
+            allowJoin = started.allowsJoining,
+        )
+        assertEquals("https://trackme.shvms.in/live/sess_relay_1", firstShareUrl)
+        assertFalse(firstShareUrl!!.contains('#'))
+
+        // After stopping, a genuinely new ride defaults back to allowsJoining=true (joinable link).
+        manager.stopOrLeave(LiveRideLeaveReason.RIDER_STOPPED)
+        assertTrue(manager.state.value.allowsJoining)
+
+        val nextRide = manager.startAsHost(
+            activity = LiveRideActivity.CYCLE,
+            durationMinutes = 60,
+            source = LiveRideStartSource.START_SHEET,
+            username = "Alex",
+            photoUrl = null,
+        ).getOrThrow()
+        assertTrue(nextRide.allowsJoining)
+        assertTrue(manager.state.value.allowsJoining)
+        val nextShareUrl = `in`.shvms.trackme.ui.live.effectiveShareUrl(
+            shareLink = nextRide.shareLink,
+            sessionId = nextRide.sessionId,
+            allowJoin = nextRide.allowsJoining,
+        )
+        assertTrue(nextShareUrl!!.contains('#'))
     }
 }

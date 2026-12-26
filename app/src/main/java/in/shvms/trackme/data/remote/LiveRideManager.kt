@@ -576,6 +576,7 @@ class LiveRideManager(
         notifyWatchersOnEnd: Boolean = true,
         isLiveSharePrimary: Boolean = false,
     ): Result<LiveRideState> {
+        val allowsJoining = localState.value.allowsJoining
         updateLocalState(
             localState.value.copy(
                 status = LiveRideStatus.STARTING,
@@ -608,13 +609,14 @@ class LiveRideManager(
                     expiresAtMillis = started.expiresAtMillis,
                     notifiedWatchersCount = started.notifiedWatchersCount,
                     sharedWatcherNames = started.sharedWatcherNames,
+                    allowsJoining = allowsJoining,
                 )
                 updateLocalState(activeState)
                 AnalyticsManager.trackLiveRideStarted(source)
                 Result.success(activeState)
             },
             onFailure = { error ->
-                updateLocalState(LiveRideState(status = LiveRideStatus.ERROR))
+                updateLocalState(LiveRideState(status = LiveRideStatus.ERROR, allowsJoining = allowsJoining))
                 Result.failure(error)
             },
         )

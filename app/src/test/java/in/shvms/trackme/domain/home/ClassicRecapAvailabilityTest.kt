@@ -199,6 +199,9 @@ class ClassicRecapAvailabilityTest {
         assertFalse(ClassicRecapAvailability.shouldObserve(classicLayoutOn = true, rxRecapEnabled = false, currentRoute = "home"))
         assertFalse(ClassicRecapAvailability.shouldObserve(classicLayoutOn = false, rxRecapEnabled = true, currentRoute = "home"))
         assertFalse(ClassicRecapAvailability.shouldObserve(classicLayoutOn = true, rxRecapEnabled = true, currentRoute = "history"))
+        assertTrue(ClassicRecapAvailability.shouldObserve(false, true, "home", worldHome = true))
+        assertFalse(ClassicRecapAvailability.shouldObserve(false, false, "home", worldHome = true))
+        assertFalse(ClassicRecapAvailability.shouldObserve(false, true, "history", worldHome = true))
         assertTrue(ClassicRecapAvailability.shouldObserve(classicLayoutOn = true, rxRecapEnabled = true, currentRoute = "home"))
 
         var queryInvocations = 0
