@@ -239,7 +239,8 @@ fun RideDetailScreen(
     rideId: Long,
     viewModel: RideDetailViewModel = viewModel(),
     navController: NavController? = null,
-    autoOpenExport: Boolean = false
+    autoOpenExport: Boolean = false,
+    onWorldBack: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val rideWithPoints by viewModel.rideWithPoints.collectAsState()
@@ -371,6 +372,7 @@ fun RideDetailScreen(
             var editedTitle by remember(displayTitle) { mutableStateOf(displayTitle) }
 
             TopAppBar(
+                navigationIcon = { onWorldBack?.let { `in`.shvms.trackme.WorldBackButton(it) } },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isEditing) {

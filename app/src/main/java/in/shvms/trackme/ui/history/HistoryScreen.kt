@@ -79,7 +79,8 @@ fun HistoryScreen(
     onNavigateToDetail: (Long) -> Unit,
     onNavigateToComparison: (List<Long>) -> Unit = {},
     scrollToTopRequest: Int = 0,
-    viewModel: HistoryViewModel = viewModel()
+    viewModel: HistoryViewModel = viewModel(),
+    onWorldBack: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val groupedRides by viewModel.groupedRides.collectAsState()
@@ -259,7 +260,7 @@ fun HistoryScreen(
                         }
                     }
                 } else {
-                    {}
+                    { onWorldBack?.let { `in`.shvms.trackme.WorldBackButton(it) } }
                 },
                 actions = {
                     if (selectionMode) {

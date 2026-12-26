@@ -26,6 +26,13 @@ class WorldHomeScreenTest {
         assertEquals(true, choice)
     }
 
+    @Test fun worldBackButtonUsesLocalizedAction() {
+        var backs = 0
+        rule.setContent { `in`.shvms.trackme.WorldBackButton { backs++ } }
+        rule.onNodeWithContentDescription(AppStrings().back).performClick()
+        assertEquals(1, backs)
+    }
+
     @Test fun staticHomeSharesOnlyThroughModePicker() {
         var starts = 0
         var modes = 0
@@ -44,6 +51,11 @@ class WorldHomeScreenTest {
         rule.onNodeWithText(strings.navCommunity).assertDoesNotExist()
         rule.onNodeWithText(strings.liveRideTitle).assertDoesNotExist()
         rule.onNodeWithText(strings.liveShareButton).assertDoesNotExist()
+        val play = rule.onNodeWithContentDescription(strings.notifReadyForNextTripStartAction).fetchSemanticsNode().boundsInRoot
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(root.center.x, play.center.x, 1f)
+        val chip = rule.onNodeWithText("Walk").fetchSemanticsNode().boundsInRoot
+        assertEquals(with(rule.density) { 14f * density }, play.left - chip.right, 1f)
         rule.onNodeWithText("Walk").assertIsDisplayed().performClick()
         rule.onNodeWithText(strings.classicRecapReadyTitle).assertDoesNotExist()
         rule.onNodeWithContentDescription(strings.notifReadyForNextTripStartAction).assertIsDisplayed().performClick()

@@ -193,7 +193,6 @@ fun HomeScreen(
     onHomeShown: (Boolean) -> Unit = {},
     showWorldHint: Boolean = false,
     dismissWorldHint: () -> Unit = {},
-    onWorldVisibility: (Boolean) -> Unit = {},
     onOpenSettingsTab: () -> Unit = {},
     onOpenCommunity: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
@@ -282,12 +281,6 @@ fun HomeScreen(
     val worldLanguage by app.preferencesManager.appLanguage.collectAsState()
     if (canSwitchHome && onSelectWorld != null) {
         `in`.shvms.trackme.ui.world.TrackHomeView(worldEnabled, onHomeShown)
-    }
-    if (worldEnabled) {
-        DisposableEffect(showWorld) {
-            onWorldVisibility(showWorld)
-            onDispose { onWorldVisibility(false) }
-        }
     }
     val isInteractiveMap = presentationMode != HomePresentationMode.IDLE_DASHBOARD
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current

@@ -169,7 +169,7 @@ internal fun WorldHomeScreen(
                 },
             )
         }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 28.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.weight(1f)) {
@@ -297,17 +297,14 @@ internal fun WorldHomeScreen(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                if (compact) {
-                    FilledIconButton(colors = icons, onClick = { open("history", onHistory) }) { Icon(Icons.Default.History, strings.navHistory) }
-                    FilledIconButton(colors = icons, onClick = { showWeek = true }) { Icon(Icons.Default.DateRange, strings.dashboardThisWeek) }
-                }
-                Button(onClick = onMode, modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 14.dp)) {
-                    Text(mode, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Default.ArrowDropDown, null, tint = glow)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(end = 14.dp), contentAlignment = Alignment.CenterEnd) {
+                    Button(onClick = onMode, modifier = Modifier.heightIn(min = 48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 14.dp)) {
+                        Text(mode, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.ArrowDropDown, null, tint = glow)
+                    }
                 }
                 Surface(onClick = {
                     worldEvent("home_world_start_tapped", "state" to state, "coach_shown" to coach)
@@ -316,6 +313,12 @@ internal fun WorldHomeScreen(
                     color = blue, shadowElevation = 6.dp) {
                     Icon(Icons.Default.PlayArrow, strings.notifReadyForNextTripStartAction,
                         Modifier.padding(if (compact) 10.dp else 18.dp), tint = Color.White)
+                }
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                    if (compact) {
+                        FilledIconButton(colors = icons, onClick = { open("history", onHistory) }) { Icon(Icons.Default.History, strings.navHistory) }
+                        FilledIconButton(colors = icons, onClick = { showWeek = true }) { Icon(Icons.Default.DateRange, strings.dashboardThisWeek) }
+                    }
                 }
             }
         }
