@@ -778,6 +778,19 @@ object AnalyticsManager {
         )
     }
 
+    internal fun cleanupRemovalBucket(count: Int): String = when (count) {
+        0 -> "0"
+        1 -> "1"
+        in 2..5 -> "2_5"
+        in 6..10 -> "6_10"
+        else -> "11_plus"
+    }
+
+    fun trackCloudRideCleanup(removed: Int) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture("cloud_ride_cleanup", properties = mapOf("removed_bucket" to cleanupRemovalBucket(removed)))
+    }
+
     // TASK-205 dashboard taxonomy. Every value is deliberately coarse and allowlisted here; route,
     // local ride ID, exact time, title, and raw metric history have no parameter slot.
     fun trackHomeDashboardViewed(historyBucket: String) {
