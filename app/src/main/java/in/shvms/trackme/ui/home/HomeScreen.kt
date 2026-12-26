@@ -2142,7 +2142,7 @@ fun HomeScreen(
                     enabled = hasLocationPermission,
                     onClick = {
                         if (hasNearbyGroup) {
-                            isFollowingRider = true
+                            isFollowingRider = CameraFollowPolicy.onRecentrePressed()
                             groupCameraView = resolvedGroupCameraView.other()
                             groupCameraResetToken++
                             return@MapControlCircleButton
