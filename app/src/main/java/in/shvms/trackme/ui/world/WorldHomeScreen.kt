@@ -372,8 +372,45 @@ private fun ViewSwitch(world: Boolean, select: (Boolean) -> Unit) {
 
 @Composable
 internal fun ClassicSwitch(language: String, hint: Boolean, dismiss: () -> Unit, select: (Boolean) -> Unit) {
-    Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        ViewSwitch(false, select)
+    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+    val track = if (isLight) Color(0xFFE5ECF2) else Color(0xFF1E293B)
+    val activeBg = if (isLight) Color.White else Color(0xFF334155)
+    val activeFg = if (isLight) Color(0xFF0F172A) else Color.White
+    val inactiveFg = if (isLight) Color(0xFF475569) else Color(0xFFCBD5E1)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(top = 8.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            Modifier
+                .background(track, RoundedCornerShape(24.dp))
+                .padding(3.dp)
+                .selectableGroup(),
+        ) {
+            for (option in listOf(false, true)) {
+                val active = !option
+                Surface(
+                    shape = RoundedCornerShape(21.dp),
+                    color = if (active) activeBg else Color.Transparent,
+                    shadowElevation = if (active) 2.dp else 0.dp,
+                    modifier = Modifier
+                        .selectable(active, role = Role.RadioButton, onClick = { select(option) })
+                        .sizeIn(minWidth = 64.dp, minHeight = 40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (option) "2027" else "2026",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) activeFg else inactiveFg,
+                        )
+                    }
+                }
+            }
+        }
         if (hint) {
             TextButton(onClick = { select(true) }) { Text(`in`.shvms.trackme.ui.localization.getAppStrings(language).worldTryHome) }
             LaunchedEffect(language) { delay(6000); dismiss() }

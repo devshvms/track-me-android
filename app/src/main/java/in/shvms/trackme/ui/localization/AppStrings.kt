@@ -32,6 +32,12 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val classicRecapReadyTitle: String = s("classicRecapReadyTitle", "Recap ready")
     val classicRecapReadySubtitle: String = s("classicRecapReadySubtitle", "Preview and share your trips as a short video")
     val classicWeeklyGoalRatioA11y: String = s("classicWeeklyGoalRatioA11y", "Weekly goal %1\$d of %2\$d trips")
+    val homeLiveRideBody: String = s("homeLiveRideBody", "Share one link. Friends watch, or join and ride with you.")
+    val homeWeekNudgeOne: String = s("homeWeekNudgeOne", "one more trip completes this week")
+    val homeWeekNudgeOther: String = s("homeWeekNudgeOther", "%1\$d more trips complete this week")
+    val homeWeekGoalDone: String = s("homeWeekGoalDone", "this week's goal is done")
+    val classicLevelMinutesProgress: String = s("classicLevelMinutesProgress", "%1\$d / %2\$d min")
+    val classicLevelMinutesOnly: String = s("classicLevelMinutesOnly", "%1\$d min")
 
     // Gamification
     val gamificationLevel1: String = s("gamificationLevel1", "Starter")
@@ -1721,6 +1727,12 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "classicRecapReadyTitle" to "Resumen listo",
             "classicRecapReadySubtitle" to "Previsualiza y comparte tus recorridos en un video corto",
             "classicWeeklyGoalRatioA11y" to "Meta semanal: %1\$d de %2\$d viajes",
+            "homeLiveRideBody" to "Comparte un enlace. Tus amigos te ven en el mapa o se unen a ti.",
+            "homeWeekNudgeOne" to "un viaje más y completas la semana",
+            "homeWeekNudgeOther" to "%1\$d viajes más y completas la semana",
+            "homeWeekGoalDone" to "meta de la semana cumplida",
+            "classicLevelMinutesProgress" to "%1\$d / %2\$d min",
+            "classicLevelMinutesOnly" to "%1\$d min",
             "startTracking" to "Iniciar Viaje",
             "mapLayers" to "Capas del mapa",
             "mapLayersExpanded" to "Expandido",
@@ -2772,6 +2784,12 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "classicRecapReadyTitle" to "Récap prêt",
             "classicRecapReadySubtitle" to "Prévisualisez et partagez vos trajets en courte vidéo",
             "classicWeeklyGoalRatioA11y" to "Objectif hebdo : %1\$d sur %2\$d trajets",
+            "homeLiveRideBody" to "Partagez un lien. Vos amis vous suivent sur la carte ou vous rejoignent.",
+            "homeWeekNudgeOne" to "encore un trajet pour compléter la semaine",
+            "homeWeekNudgeOther" to "encore %1\$d trajets pour compléter la semaine",
+            "homeWeekGoalDone" to "objectif de la semaine atteint",
+            "classicLevelMinutesProgress" to "%1\$d / %2\$d min",
+            "classicLevelMinutesOnly" to "%1\$d min",
             "startTracking" to "Démarrer Trajet",
             "mapLayers" to "Couches de carte",
             "mapLayersExpanded" to "Ouvert",
@@ -3823,6 +3841,12 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "classicRecapReadyTitle" to "Rückblick bereit",
             "classicRecapReadySubtitle" to "Vorschau ansehen und Touren als kurzes Video teilen",
             "classicWeeklyGoalRatioA11y" to "Wochenziel: %1\$d von %2\$d Touren",
+            "homeLiveRideBody" to "Teile einen Link. Freunde sehen zu oder machen mit.",
+            "homeWeekNudgeOne" to "noch eine Tour, dann ist die Woche komplett",
+            "homeWeekNudgeOther" to "noch %1\$d Touren, dann ist die Woche komplett",
+            "homeWeekGoalDone" to "Wochenziel erreicht",
+            "classicLevelMinutesProgress" to "%1\$d / %2\$d Min.",
+            "classicLevelMinutesOnly" to "%1\$d Min.",
             "startTracking" to "Fahrt Starten",
             "mapLayers" to "Kartenebenen",
             "mapLayersExpanded" to "Geöffnet",
@@ -4874,6 +4898,12 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "classicRecapReadyTitle" to "रीकैप तैयार है",
             "classicRecapReadySubtitle" to "अपनी यात्राओं का छोटा वीडियो देखें और शेयर करें",
             "classicWeeklyGoalRatioA11y" to "साप्ताहिक लक्ष्य: %2\$d में से %1\$d ट्रिप",
+            "homeLiveRideBody" to "एक लिंक शेयर करें। दोस्त देख सकते हैं या साथ जुड़ सकते हैं।",
+            "homeWeekNudgeOne" to "एक और ट्रिप से यह हफ़्ता पूरा होगा",
+            "homeWeekNudgeOther" to "%1\$d और ट्रिप से यह हफ़्ता पूरा होगा",
+            "homeWeekGoalDone" to "इस हफ़्ते का लक्ष्य पूरा",
+            "classicLevelMinutesProgress" to "%1\$d / %2\$d मि",
+            "classicLevelMinutesOnly" to "%1\$d मि",
             "startTracking" to "यात्रा शुरू करें",
             "mapLayers" to "मानचित्र परतें",
             "mapLayersExpanded" to "विस्तृत",
@@ -5925,6 +5955,12 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "classicRecapReadyTitle" to "リキャップの準備完了",
             "classicRecapReadySubtitle" to "記録したルートを短い動画でプレビューして共有",
             "classicWeeklyGoalRatioA11y" to "週間目標: %2\$d回中%1\$d回",
+            "homeLiveRideBody" to "リンクを1つ共有。友だちは見守ったり、一緒に参加したりできます。",
+            "homeWeekNudgeOne" to "あと1回で今週の目標達成",
+            "homeWeekNudgeOther" to "あと%1\$d回で今週の目標達成",
+            "homeWeekGoalDone" to "今週の目標を達成",
+            "classicLevelMinutesProgress" to "%1\$d / %2\$d分",
+            "classicLevelMinutesOnly" to "%1\$d分",
             "startTracking" to "記録を開始",
             "mapLayers" to "地図レイヤー",
             "mapLayersExpanded" to "展開",
@@ -6976,6 +7012,12 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "classicRecapReadyTitle" to "回顾已就绪",
             "classicRecapReadySubtitle" to "预览并将你的行程分享为短视频",
             "classicWeeklyGoalRatioA11y" to "每周目标：%1\$d/%2\$d 次",
+            "homeLiveRideBody" to "分享一个链接。朋友可以围观，也可以加入与你同行。",
+            "homeWeekNudgeOne" to "再出行 1 次即可完成本周目标",
+            "homeWeekNudgeOther" to "再出行 %1\$d 次即可完成本周目标",
+            "homeWeekGoalDone" to "本周目标已完成",
+            "classicLevelMinutesProgress" to "%1\$d / %2\$d 分钟",
+            "classicLevelMinutesOnly" to "%1\$d 分钟",
             "startTracking" to "开始记录",
             "mapLayers" to "地图图层",
             "mapLayersExpanded" to "已展开",

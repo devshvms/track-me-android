@@ -91,6 +91,14 @@ import `in`.shvms.trackme.domain.home.InsightDirection
 import `in`.shvms.trackme.domain.home.InsightMetric
 import `in`.shvms.trackme.domain.model.RidePersona
 import `in`.shvms.trackme.domain.model.usesPace
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.ui.graphics.Color
+import `in`.shvms.trackme.domain.home.HomeRecapStats
+import `in`.shvms.trackme.domain.recap.RecapReminderSchedule
+import `in`.shvms.trackme.domain.recap.RecapWindowSelector
 import `in`.shvms.trackme.ui.components.icon
 import `in`.shvms.trackme.ui.localization.AppStrings
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
@@ -152,6 +160,7 @@ internal fun HomeDashboardScreen(
     classicLayoutOn: Boolean = false,
     classicWeekGoal: Int = ClassicHomeLayout.DEFAULT_WEEKLY_GOAL,
     classicRecapReady: Boolean = false,
+    recapStats: HomeRecapStats? = null,
     onOpenRecap: (() -> Unit)? = null,
     onSelectWeekGoal: ((Int) -> Unit)? = null,
 ) {
@@ -169,16 +178,19 @@ internal fun HomeDashboardScreen(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().statusBarsPadding().testTag("home_dashboard_lazy_list"),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (classicLayoutOn) Modifier else Modifier.statusBarsPadding())
+            .testTag("home_dashboard_lazy_list"),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 16.dp,
-            top = 16.dp,
+            top = if (classicLayoutOn) 8.dp else 16.dp,
             end = 16.dp,
-            // Classic Start bar sits below the deck container; legacy radial launcher + mode strip
-            // overlay the list bottom directly.
+            // Classic Start button floats below the deck container; legacy radial launcher + mode
+            // strip overlay the list bottom directly.
             bottom = if (classicLayoutOn) 24.dp else 252.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (classicLayoutOn) 12.dp else 14.dp),
     ) {
         if (deckResolved) {
             if (isStandbyActive) {
@@ -277,22 +289,25 @@ internal fun HomeDashboardScreen(
                         }
                         ClassicHomeCard.LAST_TRIP -> summary.latestActivity?.let { recent ->
                             item(key = "classic_last_trip") {
-                                RecentActivityCard(
-                                    summary = summary,
+                                ClassicLastTripCard(
+                                    recent = recent,
+                                    dateText = classicCards.lastTripDate,
                                     routePoints = routePoints,
                                     imperial = imperial,
                                     strings = strings,
                                     onOpen = { onOpenRecent(recent.localId, recent.persona) },
-                                    onOpenHistory = onOpenHistory,
-                                    title = strings.classicLastTripTitle,
-                                    dateText = classicCards.lastTripDate,
                                     modifier = Modifier.testTag("home_classic_last_trip_card"),
                                 )
                             }
                         }
                         ClassicHomeCard.RECAP -> if (classicRecapReady && onOpenRecap != null) {
                             item(key = "classic_recap") {
-                                ClassicRecapCard(strings = strings, onClick = onOpenRecap)
+                                ClassicRecapCard(
+                                    strings = strings,
+                                    recapStats = recapStats,
+                                    imperial = imperial,
+                                    onClick = onOpenRecap,
+                                )
                             }
                         }
                         ClassicHomeCard.LIVE_RIDE -> item(key = "classic_live_ride") {
@@ -504,42 +519,60 @@ private fun ClassicThisWeekCard(
     strings: AppStrings,
     onTapGoalRing: (() -> Unit)?,
 ) {
-    val ringColor = MaterialTheme.colorScheme.primary
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val ringColor = Color(0xFF0077B6)
+    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val goalA11y = String.format(Locale.getDefault(), strings.classicWeeklyGoalRatioA11y, thisWeek.trips, thisWeek.goal)
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("home_classic_this_week_card"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_classic_this_week_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Header row: "This week" left, date range right (`#artboard-Main`).
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        strings.dashboardThisWeek,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        thisWeek.dateRange,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    strings.dashboardThisWeek,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    thisWeek.dateRange,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Ring on the left + 3 inline stats (trips, duration, distance) — no 4-week bar chart.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(24.dp))
+                        .size(66.dp)
+                        .clip(RoundedCornerShape(33.dp))
                         .then(if (onTapGoalRing != null) Modifier.clickable(onClick = onTapGoalRing) else Modifier)
                         .semantics { contentDescription = goalA11y },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Canvas(Modifier.fillMaxSize().padding(3.dp)) {
-                        val strokeWidth = 4.dp.toPx()
+                    Canvas(Modifier.fillMaxSize().padding(4.dp)) {
+                        val strokeWidth = 6.5.dp.toPx()
                         drawArc(
                             color = trackColor,
                             startAngle = -90f,
@@ -557,48 +590,190 @@ private fun ClassicThisWeekCard(
                     }
                     Text(
                         text = thisWeek.ringText,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                val distanceParts = thisWeek.distanceFormatted.split(" ", limit = 2)
+                val distValue = distanceParts.getOrNull(0) ?: thisWeek.distanceFormatted
+                val distUnit = distanceParts.getOrNull(1) ?: strings.distance
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    ClassicWeekMetric(
+                        value = thisWeek.trips.toString(),
+                        label = strings.recapOutroTripsCount
+                            .replace("%1\$d", "")
+                            .trim()
+                            .ifEmpty { strings.dashboardThisWeek },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ClassicWeekMetric(
+                        value = formatDashboardDuration(thisWeek.activeDurationMillis, strings),
+                        label = strings.movingTimeAxis,
+                        modifier = Modifier.weight(1.25f),
+                    )
+                    ClassicWeekMetric(
+                        value = distValue,
+                        label = distUnit,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Metric(strings.dashboardActivityCount.format(thisWeek.trips), strings.dashboardThisWeek)
-                Metric(formatDashboardDuration(thisWeek.activeDurationMillis, strings), strings.duration)
-                if (summary.currentWeek.distanceByPersona.isNotEmpty()) {
-                    summary.currentWeek.distanceByPersona.forEach { personaDistance ->
-                        Metric(
-                            UnitFormatter.rideDistance(personaDistance.distanceMeters, imperial),
-                            strings.personaLabel(personaDistance.persona),
-                        )
-                    }
-                } else {
-                    Metric(thisWeek.distanceFormatted, strings.distance)
-                }
-            }
-
-            if (summary.displayStreakWeeks > 1) {
+            classicWeekFooterText(summary, thisWeek, strings)?.let { footer ->
                 Text(
-                    String.format(Locale.getDefault(), strings.dashboardWeeklyStreak, summary.displayStreakWeeks),
+                    text = footer,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
+        }
+    }
+}
 
-            if (summary.lifetimeActivityCount > 0) {
-                WeeklyDurationChart(summary, strings)
-            } else {
+private fun classicWeekFooterText(
+    summary: HomeDashboardSummary,
+    thisWeek: ClassicThisWeek,
+    strings: AppStrings,
+): String? {
+    if (summary.lifetimeActivityCount == 0) {
+        return if (summary.hasSampleRide) strings.dashboardSampleRideOnly else strings.dashboardLocationAfterStart
+    }
+    val remaining = (thisWeek.goal - thisWeek.trips).coerceAtLeast(0)
+    val locale = Locale.getDefault()
+    val nudge = when (remaining) {
+        0 -> strings.homeWeekGoalDone
+        1 -> strings.homeWeekNudgeOne
+        else -> String.format(locale, strings.homeWeekNudgeOther, remaining)
+    }
+    return if (summary.displayStreakWeeks > 1) {
+        val streak = String.format(locale, strings.dashboardWeeklyStreak, summary.displayStreakWeeks)
+        "$streak · $nudge"
+    } else {
+        nudge
+    }
+}
+
+@Composable
+private fun ClassicWeekMetric(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ClassicLastTripCard(
+    recent: `in`.shvms.trackme.domain.home.RecentActivity,
+    dateText: String?,
+    routePoints: List<HomeDashboardRoutePoint>,
+    imperial: Boolean,
+    strings: AppStrings,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onOpen,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ClassicRouteThumbnail(routePoints, Modifier.size(54.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                val resolvedDate = dateText ?: ClassicHomeCards.formatTripDate(recent.startedAtEpochMillis)
                 Text(
-                    text = if (summary.hasSampleRide) strings.dashboardSampleRideOnly else strings.dashboardLocationAfterStart,
+                    text = "${strings.classicLastTripTitle} · $resolvedDate",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${strings.personaLabel(recent.persona)} · ${UnitFormatter.rideDistance(recent.distanceMeters, imperial)} · ${formatDashboardDuration(recent.activeDurationMillis, strings)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClassicRouteThumbnail(points: List<HomeDashboardRoutePoint>, modifier: Modifier = Modifier) {
+    val routeColor = Color(0xFF0077B6)
+    val bgColor = if (MaterialTheme.colorScheme.background.red > 0.5f) {
+        Color(0xFFEAF4FB)
+    } else {
+        Color(0xFF1A2A38)
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (points.size < 2) {
+            Icon(Icons.Default.Route, contentDescription = null, tint = routeColor)
+            return@Box
+        }
+        Canvas(Modifier.fillMaxSize().padding(10.dp)) {
+            val minLat = points.minOf { it.latitude }
+            val maxLat = points.maxOf { it.latitude }
+            val minLng = points.minOf { it.longitude }
+            val maxLng = points.maxOf { it.longitude }
+            val latSpan = (maxLat - minLat).takeIf { it > 0.00001 } ?: 0.001
+            val lngSpan = (maxLng - minLng).takeIf { it > 0.00001 } ?: 0.001
+            val coords = points.map { point ->
+                Offset(
+                    x = ((point.longitude - minLng) / lngSpan).toFloat() * size.width,
+                    y = (1.0 - (point.latitude - minLat) / latSpan).toFloat() * size.height,
+                )
+            }
+            val path = Path()
+            coords.forEachIndexed { index, pt ->
+                if (index == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+            }
+            drawPath(path, routeColor, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+            drawCircle(routeColor, radius = 3.5.dp.toPx(), center = coords.first())
+            drawCircle(Color(0xFF0F172A), radius = 3.5.dp.toPx(), center = coords.last())
         }
     }
 }
@@ -606,12 +781,37 @@ private fun ClassicThisWeekCard(
 @Composable
 private fun ClassicRecapCard(
     strings: AppStrings,
+    recapStats: HomeRecapStats? = null,
+    imperial: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Card(
+    val locale = Locale.getDefault()
+    val title = recapStats?.period?.let {
+        RecapWindowSelector.latestReady(it.toRecapPeriod(), System.currentTimeMillis())
+    }?.let {
+        RecapReminderSchedule.formatNotificationTitle(it, strings, locale)
+    } ?: strings.classicRecapReadyTitle
+    val subtitle = recapStats?.let { stats ->
+        buildList {
+            add(UnitFormatter.distance(stats.distanceKm * 1000, imperial, 0, locale))
+            add(String.format(locale, strings.recapOutroTripsCount, stats.trips))
+            stats.countries?.takeIf { it > 0 }?.let {
+                add(if (it == 1) strings.recapOneCountry
+                    else String.format(locale, strings.recapOutroCountriesCount, it))
+            }
+        }.joinToString(" · ")
+    } ?: strings.classicRecapReadySubtitle
+
+    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+    Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().testTag("home_classic_recap_card"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_classic_recap_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF0F172A),
+        contentColor = Color.White,
+        border = if (isLight) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
     ) {
         Row(
             modifier = Modifier
@@ -620,29 +820,59 @@ private fun ClassicRecapCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                imageVector = Icons.Default.Movie,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(2.dp, Color(0xFF29B6F6)),
+                    modifier = Modifier.size(26.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color(0xFF29B6F6),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = strings.classicRecapReadyTitle,
+                    text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = strings.classicRecapReadySubtitle,
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF29B6F6),
+            ) {
+                Text(
+                    text = strings.liveRideWatchAction,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF0A1924),
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }
@@ -985,6 +1215,7 @@ private fun LiveRideHomeCard(
     modifier: Modifier = Modifier,
 ) {
     val active = liveRideState.isActive
+    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
     val countsLabel = if (active) {
         `in`.shvms.trackme.domain.live.LiveRideCopy.formatCounts(
             activity = liveRideState.activity,
@@ -995,52 +1226,65 @@ private fun LiveRideHomeCard(
     } else {
         null
     }
-    Card(
+    Surface(
         modifier = modifier.testTag("home_live_ride_card"),
-        colors = CardDefaults.cardColors(
-            containerColor = if (active) MaterialTheme.colorScheme.surfaceContainerHigh
-            else MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MyLocation,
-                    contentDescription = null,
-                    modifier = Modifier.size(28.dp),
-                    tint = MaterialTheme.colorScheme.primary,
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = strings.liveRideTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.liveRideTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = countsLabel ?: strings.liveRideSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                FilledTonalButton(
-                    onClick = onOpenLiveRide,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("home_live_ride_cta"),
+                Text(
+                    text = countsLabel ?: strings.homeLiveRideBody,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (active) Color(0xFF0077B6) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                onClick = onOpenLiveRide,
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .testTag("home_live_ride_cta"),
+                shape = RoundedCornerShape(22.dp),
+                color = when {
+                    active -> Color(0xFF10283A)
+                    isLight -> Color(0xFFDCFCE7)
+                    else -> Color(0xFF0D281D)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (active) Color(0xFF29B6F6) else Color(0xFF16A34A),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Icon(
+                        imageVector = if (active) Icons.Default.Sensors else Icons.Outlined.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = if (active) Color(0xFF29B6F6) else Color(0xFF16A34A),
+                        modifier = Modifier.size(18.dp),
+                    )
                     Text(
-                        text = if (active) strings.liveRideManageCta else strings.liveRideCardCta,
+                        text = if (active) strings.liveRideManageCta else strings.share,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) Color(0xFF29B6F6) else if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1384,6 +1628,19 @@ internal fun formatDashboardDuration(millis: Long, strings: AppStrings): String 
     }
 }
 
+internal fun formatClassicLevelMinutes(
+    level: ClassicLevelSummary,
+    strings: AppStrings,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val next = level.nextThresholdMinutes
+    return if (next != null) {
+        String.format(locale, strings.classicLevelMinutesProgress, level.currentMinutes, next)
+    } else {
+        String.format(locale, strings.classicLevelMinutesOnly, level.currentMinutes)
+    }
+}
+
 @Composable
 private fun ProgressCard(
     snapshot: GamificationSnapshot,
@@ -1392,6 +1649,60 @@ private fun ProgressCard(
     classicLevel: ClassicLevelSummary? = null,
     modifier: Modifier = Modifier,
 ) {
+    if (classicLevel != null) {
+        val currentName = strings.levelName(classicLevel.currentLevelId)
+        val title = classicLevel.nextLevelId?.let { "$currentName → ${strings.levelName(it)}" } ?: currentName
+        Surface(
+            onClick = onOpenProgress,
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            modifier = modifier
+                .fillMaxWidth()
+                .semantics { onClick(label = strings.gamificationViewProgress, action = null) },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = formatClassicLevelMinutes(classicLevel, strings),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { classicLevel.fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = Color(0xFF0077B6),
+                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            }
+        }
+        return
+    }
     // The whole card is the target, not a button inside it. Every part of this card is about one
     // destination, so a button that repeated that in a corner was asking the rider to aim at a
     // quarter of what they were already looking at. The chevron carries the affordance the button
