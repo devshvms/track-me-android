@@ -697,7 +697,7 @@ class ClassicHomeScreenTest {
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(horizontal = 20.dp)
-                                    .padding(bottom = 12.dp),
+                                    .padding(bottom = 16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 ClassicStartDock(
@@ -716,20 +716,30 @@ class ClassicHomeScreenTest {
         }
 
         composeRule.waitForIdle()
-        val barTop = composeRule.onNodeWithTag("test_bottom_bar").getUnclippedBoundsInRoot().top
-        val startBottom = composeRule.onNodeWithTag("classic_start_button").getUnclippedBoundsInRoot().bottom
-        val gapToBar = barTop - startBottom
-        assertTrue("Expected dock pinned just above tab bar (<= 24dp gap), got $gapToBar", gapToBar in 0.dp..24.dp)
+        val barBounds = composeRule.onNodeWithTag("test_bottom_bar").getUnclippedBoundsInRoot()
+        val barHeight = barBounds.bottom - barBounds.top
+        assertTrue("Expected 77dp total bar (1dp divider + 76dp bar), got $barHeight", barHeight in 76.dp..78.dp)
+
+        val startBounds = composeRule.onNodeWithTag("classic_start_button").getUnclippedBoundsInRoot()
+        val chipBounds = composeRule.onNodeWithTag("classic_activity_chip").getUnclippedBoundsInRoot()
+        val gapToBar = barBounds.top - startBounds.bottom
+        assertTrue("Expected dock 16dp above tab bar, got $gapToBar", gapToBar in 15.dp..17.dp)
+
+        val chipGap = startBounds.left - chipBounds.right
+        assertTrue("Expected 12dp gap between activity chip and Start button, got $chipGap", chipGap in 11.dp..13.dp)
+
+        val startCenterX = (startBounds.left + startBounds.right) / 2f
+        val barCenterX = (barBounds.left + barBounds.right) / 2f
+        val centerOffset = kotlin.math.abs((startCenterX - barCenterX).value)
+        assertTrue("Expected Start button centered (offset <= 1dp), got ${centerOffset}dp", centerOffset <= 1f)
 
         composeRule.onNodeWithTag("home_dashboard_lazy_list")
             .performScrollToNode(hasTestTag("home_live_ride_card"))
         composeRule.waitForIdle()
 
         val liveCardBottom = composeRule.onNodeWithTag("home_live_ride_card").getUnclippedBoundsInRoot().bottom
-        val startTop = composeRule.onNodeWithTag("classic_start_button").getUnclippedBoundsInRoot().top
-        val chipTop = composeRule.onNodeWithTag("classic_activity_chip").getUnclippedBoundsInRoot().top
-        assertTrue("Live ride card ($liveCardBottom) overlaps Start button ($startTop)", liveCardBottom <= startTop)
-        assertTrue("Live ride card ($liveCardBottom) overlaps activity chip ($chipTop)", liveCardBottom <= chipTop)
+        assertTrue("Live ride card ($liveCardBottom) overlaps Start button (${startBounds.top})", liveCardBottom <= startBounds.top)
+        assertTrue("Live ride card ($liveCardBottom) overlaps activity chip (${chipBounds.top})", liveCardBottom <= chipBounds.top)
 
         val out = File("build/classic-home-renders").apply { mkdirs() }
         FileOutputStream(File(out, "android_classic_home_m12_dock_fix.png")).use {

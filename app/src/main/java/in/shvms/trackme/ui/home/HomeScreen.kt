@@ -2562,7 +2562,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp)
-                            .padding(bottom = 12.dp),
+                            .padding(bottom = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         minutesUntilSunset?.let { minutes ->
@@ -2834,12 +2834,10 @@ internal fun ClassicStartDock(
     onStartImmediately: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // `#artboard-Main`: round blue Play button dead-centered above the tabs with the compact
-    // activity chip floating immediately to its left (no wide pill dock).
+    // `#artboard-Main` (shvm 15:24): round 68dp blue Play button dead-centered in a 3-part row
+    // with the activity chip right-aligned in the left column, exact 12dp gap (34 + 12 = 46dp).
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -2849,7 +2847,7 @@ internal fun ClassicStartDock(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 48.dp),
+                    .padding(end = 46.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Surface(

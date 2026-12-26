@@ -2,12 +2,23 @@ package `in`.shvms.trackme
 
 import `in`.shvms.trackme.data.local.runWalkRecords
 import androidx.compose.runtime.produceState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.*
 import `in`.shvms.trackme.ui.layout.rememberWindowClass
 import androidx.compose.runtime.*
@@ -656,30 +667,54 @@ internal fun ClassicBottomNavigationBar(
     val selectedColor = if (isLight) Color(0xFF0077B6) else Color(0xFF29B6F6)
     val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
     val dividerColor = if (isLight) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
-    val itemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = selectedColor,
-        selectedTextColor = selectedColor,
-        indicatorColor = Color.Transparent,
-        unselectedIconColor = unselectedColor,
-        unselectedTextColor = unselectedColor,
-    )
-    Column {
+    // `#artboard-Main` (shvm 15:24): exactly 76dp bar height (labels + 8dp bottom padding),
+    // white with 1dp top line; system navigation area sits strictly below the bar.
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(barBg),
+    ) {
         HorizontalDivider(thickness = 1.dp, color = dividerColor)
-        NavigationBar(
-            containerColor = barBg,
-            tonalElevation = 0.dp,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(76.dp)
+                .padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEachIndexed { index, item ->
-                NavigationBarItem(
-                    icon = { TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings") },
-                    label = { Text(item) },
-                    alwaysShowLabel = true,
-                    selected = selectedItem == index,
-                    colors = itemColors,
-                    onClick = { onSelectRoute(routes[index]) },
-                )
+                val isSelected = selectedItem == index
+                val tint = if (isSelected) selectedColor else unselectedColor
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onSelectRoute(routes[index]) }
+                        .semantics {
+                            role = androidx.compose.ui.semantics.Role.Tab
+                            selected = isSelected
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.material3.LocalContentColor provides tint,
+                    ) {
+                        TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings")
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = item,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
+        Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
     }
 }
 
