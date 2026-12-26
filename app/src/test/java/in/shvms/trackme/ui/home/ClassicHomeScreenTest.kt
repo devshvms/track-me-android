@@ -554,6 +554,78 @@ class ClassicHomeScreenTest {
         }
     }
 
+    @Test
+    fun `level progress label formats localized units across all seven languages and renders Japanese`() {
+        val level = `in`.shvms.trackme.domain.home.ClassicLevelSummary(
+            currentLevelId = "moving",
+            nextLevelId = "regular",
+            currentMinutes = 164L,
+            nextThresholdMinutes = 600L,
+            minutesLabel = "164 / 600",
+            fraction = 164f / 600f,
+        )
+        val maxLevel = level.copy(nextLevelId = null, nextThresholdMinutes = null, minutesLabel = "600", fraction = 1f)
+        val expectedUnits = mapOf(
+            "en" to "164 / 600 min",
+            "es" to "164 / 600 min",
+            "fr" to "164 / 600 min",
+            "de" to "164 / 600 Min.",
+            "hi" to "164 / 600 मि",
+            "ja" to "164 / 600分",
+            "zh" to "164 / 600 分钟",
+        )
+        val expectedOnlyUnits = mapOf(
+            "en" to "164 min",
+            "es" to "164 min",
+            "fr" to "164 min",
+            "de" to "164 Min.",
+            "hi" to "164 मि",
+            "ja" to "164分",
+            "zh" to "164 分钟",
+        )
+        expectedUnits.forEach { (code, expected) ->
+            val localized = `in`.shvms.trackme.ui.localization.getAppStrings(code)
+            assertEquals("progress format mismatch for $code", expected, formatClassicLevelMinutes(level, localized, java.util.Locale.US))
+            assertEquals("max-level format mismatch for $code", expectedOnlyUnits[code], formatClassicLevelMinutes(maxLevel, localized, java.util.Locale.US))
+        }
+
+        val jaStrings = `in`.shvms.trackme.ui.localization.getAppStrings("ja")
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides jaStrings) {
+                TrackMeTheme(themeMode = 1) {
+                    HomeDashboardScreen(
+                        summary = sampleSummary(),
+                        routePoints = emptyList(),
+                        isSummaryResolved = true,
+                        isReconciling = false,
+                        groupActive = false,
+                        groupMemberCount = 0,
+                        syncNeedsAction = false,
+                        isOffline = false,
+                        locationPermissionRevoked = false,
+                        imperial = false,
+                        onOpenRecent = { _, _ -> },
+                        onOpenHistory = {},
+                        onOpenCommunity = {},
+                        onOpenProgress = {},
+                        onOpenGroupMap = {},
+                        onCreateGroup = {},
+                        onJoinGroup = {},
+                        onOpenSettings = {},
+                        onDismissPermissionNotice = {},
+                        rxLiveRide = true,
+                        classicLayoutOn = true,
+                        classicWeekGoal = 3,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("home_dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("home_classic_level_card"))
+        composeRule.onNodeWithText("164 / 600分").assertIsDisplayed()
+        composeRule.onNodeWithText("164 / 600 min").assertDoesNotExist()
+    }
+
     private fun drawRootWindow(): Bitmap {
         val global = Class.forName("android.view.WindowManagerGlobal")
         val instance = global.getMethod("getInstance").invoke(null)

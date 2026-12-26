@@ -1628,6 +1628,19 @@ internal fun formatDashboardDuration(millis: Long, strings: AppStrings): String 
     }
 }
 
+internal fun formatClassicLevelMinutes(
+    level: ClassicLevelSummary,
+    strings: AppStrings,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val next = level.nextThresholdMinutes
+    return if (next != null) {
+        String.format(locale, strings.classicLevelMinutesProgress, level.currentMinutes, next)
+    } else {
+        String.format(locale, strings.classicLevelMinutesOnly, level.currentMinutes)
+    }
+}
+
 @Composable
 private fun ProgressCard(
     snapshot: GamificationSnapshot,
@@ -1669,7 +1682,7 @@ private fun ProgressCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${classicLevel.minutesLabel} min",
+                        text = formatClassicLevelMinutes(classicLevel, strings),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
