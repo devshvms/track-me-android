@@ -649,17 +649,13 @@ class GroupSessionManager internal constructor(
     ): Result<GroupSessionState> = withContext(Dispatchers.IO) {
         try {
             val key = GroupCrypto.deriveGroupKey(token)
-            val body = JSONObject().apply {
-                put("groupId", groupId)
-                put("tokenHash", GroupCrypto.groupTokenHash(token))
-                put("roster", sealRoster(key, displayName, photoUrl))
-                // Both join paths funnel through here, so this was reporting every link-join as a
-                // code-join — to the relay as well as to analytics.
-                put("viaCode", viaCode)
-                if (!liveSessionId.isNullOrBlank()) {
-                    put("liveSessionId", liveSessionId)
-                }
-            }
+            val body = buildJoinBody(
+                groupId = groupId,
+                tokenHash = GroupCrypto.groupTokenHash(token),
+                roster = sealRoster(key, displayName, photoUrl),
+                viaCode = viaCode,
+                liveSessionId = liveSessionId,
+            )
             val joined = GroupWire.parseJoin(post(AppConfig.GROUP_JOIN_ENDPOINT, body.toString()), key)
 
             inviteToken = token
@@ -1543,6 +1539,28 @@ class GroupSessionManager internal constructor(
     }
 
     companion object {
+        /**
+         * The `POST /api/group/join` body; `liveSessionId` only for a paired Live ride group
+         * (TASK-467). Pinned with iOS by `live-ride-contract-v1.json`.
+         */
+        internal fun buildJoinBody(
+            groupId: String,
+            tokenHash: String,
+            roster: String,
+            viaCode: Boolean,
+            liveSessionId: String?,
+        ): JSONObject = JSONObject().apply {
+            put("groupId", groupId)
+            put("tokenHash", tokenHash)
+            put("roster", roster)
+            // Both join paths funnel through here, so this was reporting every link-join as a
+            // code-join — to the relay as well as to analytics.
+            put("viaCode", viaCode)
+            if (!liveSessionId.isNullOrBlank()) {
+                put("liveSessionId", liveSessionId)
+            }
+        }
+
         /** No real revision is negative, so this always reads as stale and forces a roster send. */
         const val FORCE_ROSTER_REV = -1
 
