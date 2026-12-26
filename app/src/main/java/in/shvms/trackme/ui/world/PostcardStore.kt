@@ -19,8 +19,10 @@ import `in`.shvms.trackme.ui.localization.AppStrings
 import java.io.File
 import java.io.FileOutputStream
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.ceil
 
 internal const val POSTCARD_PREFS = "trackme_postcards"
@@ -191,13 +193,26 @@ internal object Postcards {
         val textTop = imageRect.bottom + height * 0.062f
         canvas.drawText(title, pad, textTop, titlePaint)
 
-        val datePart = unlockDateMillis?.let {
-            DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(it))
-        }
+        val datePart = unlockDateMillis?.let { formatCardDate(it, locale) }
         val metaLine = if (datePart != null) "$countText · $datePart" else countText
         canvas.drawText(metaLine, pad, textTop + height * 0.045f, metaPaint)
         canvas.drawText("TrackMe World", width - pad, textTop + height * 0.045f, brandPaint)
         return out
+    }
+
+    /** Short day and month without year (e.g. "Dec 25" in en-US, "25 Dec" in en-GB), matching iOS `dMMM`. */
+    fun formatCardDate(
+        epochMillis: Long,
+        locale: Locale,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val pattern = runCatching {
+            android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMM")
+        }.getOrNull()?.takeIf { it.isNotBlank() && it != "dMMM" }
+            ?: if (locale.country.equals("US", ignoreCase = true)) "MMM d" else "d MMM"
+        return SimpleDateFormat(pattern, locale).apply {
+            this.timeZone = timeZone
+        }.format(Date(epochMillis))
     }
 }
 

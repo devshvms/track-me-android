@@ -353,6 +353,10 @@ internal fun WorldHomeScreen(
             passedPersona = summary.latestActivity?.persona,
             showPassedLine = true,
             onSeenMarked = { postcardVersion++ },
+            onSeeAll = {
+                selectedPostcard = null
+                onProgress()
+            },
             onDismiss = { selectedPostcard = null },
         )
     }

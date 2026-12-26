@@ -1096,6 +1096,10 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val recapNotifTitleMonth: String = s("recapNotifTitleMonth", "Your %1\$s recap is ready")
     val recapNotifTitleYear: String = s("recapNotifTitleYear", "Your %1\$s recap is ready")
     val postcardsTitle: String = s("postcardsTitle", "Postcards")
+    val postcardsAlbumSub: String = s("postcardsAlbumSub", "One for each place you pass in TrackMe World.")
+    val postcardsSeeAll: String = s("postcardsSeeAll", "See all postcards")
+    val postcardsPrivacy: String = s("postcardsPrivacy", "Imaginary places only. The picture never shows where you really went.")
+    val postcardsNewTag: String = s("postcardsNewTag", "New")
     val postcardCount: String = s("postcardCount", "Postcard %1\$d of %2\$d")
     val postcardNew: String = s("postcardNew", "New postcard")
     val postcardShare: String = s("postcardShare", "Share postcard")
@@ -2324,6 +2328,10 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifTitleMonth" to "Tu resumen de %1\$s está listo",
             "recapNotifTitleYear" to "Tu resumen de %1\$s está listo",
             "postcardsTitle" to "Postales",
+            "postcardsAlbumSub" to "Una por cada lugar que pasas en TrackMe World.",
+            "postcardsSeeAll" to "Ver todas las postales",
+            "postcardsPrivacy" to "Solo lugares imaginarios. La imagen nunca muestra por dónde fuiste realmente.",
+            "postcardsNewTag" to "Nueva",
             "postcardCount" to "Postal %1\$d de %2\$d",
             "postcardNew" to "Nueva postal",
             "postcardShare" to "Compartir postal",
@@ -3408,6 +3416,10 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifTitleMonth" to "Votre récap mensuel est prêt : %1\$s",
             "recapNotifTitleYear" to "Votre récap %1\$s est prêt",
             "postcardsTitle" to "Cartes postales",
+            "postcardsAlbumSub" to "Une pour chaque lieu que vous traversez dans TrackMe World.",
+            "postcardsSeeAll" to "Voir toutes les cartes postales",
+            "postcardsPrivacy" to "Uniquement des lieux imaginaires. L'image ne montre jamais votre vrai trajet.",
+            "postcardsNewTag" to "Nouvelle",
             "postcardCount" to "Carte postale %1\$d sur %2\$d",
             "postcardNew" to "Nouvelle carte postale",
             "postcardShare" to "Partager la carte postale",
@@ -4492,6 +4504,10 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifTitleMonth" to "Dein %1\$s-Rückblick ist fertig",
             "recapNotifTitleYear" to "Dein Rückblick %1\$s ist fertig",
             "postcardsTitle" to "Postkarten",
+            "postcardsAlbumSub" to "Eine für jeden Ort, den du in TrackMe World passierst.",
+            "postcardsSeeAll" to "Alle Postkarten ansehen",
+            "postcardsPrivacy" to "Nur erfundene Orte. Das Bild zeigt nie, wo du wirklich warst.",
+            "postcardsNewTag" to "Neu",
             "postcardCount" to "Postkarte %1\$d von %2\$d",
             "postcardNew" to "Neue Postkarte",
             "postcardShare" to "Postkarte teilen",
@@ -5576,6 +5592,10 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifTitleMonth" to "आपका %1\$s का रीकैप तैयार है",
             "recapNotifTitleYear" to "आपका %1\$s का रीकैप तैयार है",
             "postcardsTitle" to "पोस्टकार्ड",
+            "postcardsAlbumSub" to "TrackMe World में हर उस जगह के लिए एक, जहाँ से आप गुज़रते हैं।",
+            "postcardsSeeAll" to "सभी पोस्टकार्ड देखें",
+            "postcardsPrivacy" to "सिर्फ़ काल्पनिक जगहें। तस्वीर कभी नहीं दिखाती कि आप असल में कहाँ गए थे।",
+            "postcardsNewTag" to "नया",
             "postcardCount" to "पोस्टकार्ड %2\$d में से %1\$d",
             "postcardNew" to "नया पोस्टकार्ड",
             "postcardShare" to "पोस्टकार्ड शेयर करें",
@@ -6660,6 +6680,10 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifTitleMonth" to "%1\$sのリキャップ動画ができました",
             "recapNotifTitleYear" to "%1\$s年のリキャップ動画ができました",
             "postcardsTitle" to "ポストカード",
+            "postcardsAlbumSub" to "TrackMe World で通過した場所ごとに1枚。",
+            "postcardsSeeAll" to "すべてのポストカードを見る",
+            "postcardsPrivacy" to "架空の場所だけです。実際に行った場所が写ることはありません。",
+            "postcardsNewTag" to "NEW",
             "postcardCount" to "ポストカード %1\$d/%2\$d",
             "postcardNew" to "新しいポストカード",
             "postcardShare" to "ポストカードをシェア",
@@ -7744,6 +7768,10 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "recapNotifTitleMonth" to "你的%1\$s回顾已准备好",
             "recapNotifTitleYear" to "你的%1\$s年回顾已准备好",
             "postcardsTitle" to "明信片",
+            "postcardsAlbumSub" to "你在 TrackMe World 经过的每个地方，各有一张。",
+            "postcardsSeeAll" to "查看全部明信片",
+            "postcardsPrivacy" to "仅为虚构地点。图片绝不会显示你真实去过的地方。",
+            "postcardsNewTag" to "新",
             "postcardCount" to "明信片 %1\$d/%2\$d",
             "postcardNew" to "新明信片",
             "postcardShare" to "分享明信片",
