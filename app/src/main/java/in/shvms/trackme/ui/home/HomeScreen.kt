@@ -2288,7 +2288,7 @@ fun HomeScreen(
                             },
                             groupPresencePillShown = groupPresencePillShown,
                             onPauseToggle = {
-                                if (uiState.trackingState == TrackingState.TRACKING) {
+                                if (uiState.trackingState == TrackingState.TRACKING && !uiState.isAutoPaused) {
                                     viewModel.pauseTracking()
                                 } else {
                                     viewModel.startTracking(uiState.selectedPersona)

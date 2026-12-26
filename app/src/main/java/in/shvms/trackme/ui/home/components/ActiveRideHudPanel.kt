@@ -5,7 +5,11 @@ import android.text.format.DateFormat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,23 +34,26 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryAlert
-import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -196,12 +203,130 @@ internal object RideControlAccessibility {
     ): String = if (isStopping) strings.rideStopped else strings.rideInProgress
 }
 
+internal val RideHudPillDark = Color(0xFF101D26)
+internal val RideHudBlue = Color(0xFF29B6F6)
+internal val RideHudRed = Color(0xFFE53935)
+internal val RideHudLiveGreen = Color(0xFF22C55E)
+internal val RideHudShareGreen = Color(0xFF16A34A)
+internal val RideHudWarnAmber = Color(0xFFF59E0B)
+
+/** Signal dot color for the compact "GPS" pill (no ±m on screen; accuracy stays in a11y). */
+internal fun gpsSignalColor(accuracyMeters: Float?): Color = when {
+    accuracyMeters == null || accuracyMeters <= 0f || accuracyMeters > 30f -> RideHudRed
+    accuracyMeters > 15f -> RideHudWarnAmber
+    else -> RideHudLiveGreen
+}
+
 /**
- * TASK-469 (SCOPE_1.9.8 §15): Top-left status pills over the active ride map.
+ * Reusable Share pill matching `#artboard-Ride` (and reused by Home + Start sheet).
+ * Off: green with share-people icon + "Share".
+ * On: blue with broadcast waves and subtle animated ripple border.
+ */
+@Composable
+internal fun LiveRideSharePill(
+    isLive: Boolean,
+    shareLabel: String,
+    accessibilityLabel: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val rippleTransition = rememberInfiniteTransition(label = "liveShareRipple")
+    val ripplePulse by rippleTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "liveShareRipplePulse",
+    )
+    if (isLive) {
+        val shape = RoundedCornerShape(28.dp)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .height(56.dp)
+                .width(92.dp)
+                .alpha(if (enabled) 1f else 0.4f)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = accessibilityLabel
+                    role = Role.Button
+                    if (!enabled) disabled()
+                }
+                .clip(shape)
+                .background(Color(0xFF112A3D))
+                .border(
+                    width = 1.5.dp,
+                    color = RideHudBlue.copy(alpha = 0.55f + 0.35f * (1f - ripplePulse)),
+                    shape = shape,
+                )
+                .clickable(enabled = enabled, onClick = onClick),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .border(
+                        width = 1.dp,
+                        color = RideHudBlue.copy(alpha = 0.45f * (1f - ripplePulse)),
+                        shape = RoundedCornerShape(24.dp),
+                    ),
+            )
+            Icon(
+                imageVector = Icons.Default.Sensors,
+                contentDescription = null,
+                tint = RideHudBlue,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+    } else {
+        Surface(
+            onClick = { if (enabled) onClick() },
+            enabled = enabled,
+            shape = CircleShape,
+            color = RideHudShareGreen,
+            contentColor = Color.White,
+            modifier = modifier
+                .height(56.dp)
+                .widthIn(max = 112.dp)
+                .alpha(if (enabled) 1f else 0.4f)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = accessibilityLabel
+                    role = Role.Button
+                    if (!enabled) disabled()
+                },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.GroupAdd,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = shareLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * TASK-469 (`#artboard-Ride` parity): Top-left status pills over the active ride map.
  *
- * Shows GPS with accuracy (or GPS/storage warnings), Auto-pause, Hands-free, plus PiP/Offline when
- * relevant. During a live ride, the Live chip with counts sits directly beneath them and opens the
- * share sheet.
+ * One even horizontal row: "GPS" with green/yellow/red dot (no ±m), blinking pause icon only while
+ * paused, hands-free target icon (slashed when off). During a live ride, the compact icon-only
+ * Live chip sits beneath them and opens the share sheet.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -242,14 +367,26 @@ fun ActiveRideMapStatusColumn(
     val isPowerSaveActive = remember(isOsPowerSave, batteryLevel) {
         `in`.shvms.trackme.data.remote.LiveShareManager.isEffectivePowerSave(isOsPowerSave, batteryLevel)
     }
+    val blinkTransition = rememberInfiniteTransition(label = "rideStatusBlink")
+    val blinkAlpha by blinkTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "rideStatusBlinkAlpha",
+    )
+    val pillBg = RideHudPillDark.copy(alpha = 0.88f)
+    val isPaused = isAutoPaused || trackingState == TrackingState.PAUSED
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
@@ -286,65 +423,113 @@ fun ActiveRideMapStatusColumn(
                     },
                 )
             } else {
-                HudPill(
-                    text = LiveRideMetricFormatter.gpsAccuracyLabel(gpsAccuracyMeters, imperialUnits),
-                    icon = Icons.Default.GpsFixed,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
+                val dotColor = gpsSignalColor(gpsAccuracyMeters)
+                val accuracyA11y = LiveRideMetricFormatter.gpsAccuracyLabel(gpsAccuracyMeters, imperialUnits)
+                Surface(
+                    shape = CircleShape,
+                    color = pillBg,
+                    contentColor = Color.White,
                     shadowElevation = elevation.mapOverlay,
-                )
+                    modifier = Modifier
+                        .height(34.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = accuracyA11y },
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "GPS",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
-            if (isAutoPaused) {
-                HudPill(
-                    text = strings.hudAutoPausedPill,
-                    icon = Icons.Default.Pause,
-                    containerColor = TrackMeOrange,
-                    contentColor = Color.Black,
+            if (isPaused) {
+                val pauseA11y = if (isAutoPaused) strings.hudAutoPausedPill else strings.statusPaused
+                Surface(
+                    shape = CircleShape,
+                    color = pillBg,
+                    contentColor = RideHudBlue,
                     shadowElevation = elevation.mapOverlay,
-                )
-            } else if (trackingState == TrackingState.PAUSED) {
-                HudPill(
-                    text = strings.statusPaused,
-                    icon = Icons.Default.Pause,
-                    containerColor = TrackMeOrange,
-                    contentColor = Color.Black,
-                    shadowElevation = elevation.mapOverlay,
-                )
-            } else if (autoPauseEnabled) {
-                HudPill(
-                    text = strings.autoPauseLabel,
-                    icon = Icons.Default.PauseCircleOutline,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = elevation.mapOverlay,
-                )
+                    modifier = Modifier
+                        .height(34.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = pauseA11y },
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Pause,
+                            contentDescription = null,
+                            tint = RideHudBlue,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .alpha(blinkAlpha),
+                        )
+                    }
+                }
             }
 
-            if (autoTripChainingEnabled) {
-                HudPill(
-                    text = strings.hudHandsFreePill,
-                    icon = Icons.Default.AutoAwesome,
-                    containerColor = if (isCurrentRideAutoStarted) {
-                        CyanBright
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    contentColor = if (isCurrentRideAutoStarted) {
-                        Color.Black
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    shadowElevation = elevation.mapOverlay,
-                )
+            val handsFreeTint = when {
+                isCurrentRideAutoStarted && autoTripChainingEnabled -> CyanBright
+                autoTripChainingEnabled -> Color.White
+                else -> Color.White.copy(alpha = 0.85f)
+            }
+            val handsFreeState = if (autoTripChainingEnabled) {
+                strings.hudHandsFreePill
+            } else {
+                "${strings.hudHandsFreePill}, ${strings.reminderOff}"
+            }
+            Surface(
+                shape = CircleShape,
+                color = pillBg,
+                contentColor = handsFreeTint,
+                shadowElevation = elevation.mapOverlay,
+                modifier = Modifier
+                    .height(34.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = handsFreeState },
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.TrackChanges,
+                        contentDescription = null,
+                        tint = handsFreeTint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    if (!autoTripChainingEnabled) {
+                        Canvas(modifier = Modifier.size(18.dp)) {
+                            drawLine(
+                                color = Color.White,
+                                start = Offset(2f, 2f),
+                                end = Offset(size.width - 2f, size.height - 2f),
+                                strokeWidth = 3f,
+                            )
+                        }
+                    }
+                }
             }
 
             if (pipEligible && onEnterPiP != null) {
                 HudPill(
                     text = "PiP",
                     icon = Icons.Default.PictureInPictureAlt,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    containerColor = pillBg,
+                    contentColor = Color.White,
                     shadowElevation = elevation.mapOverlay,
                     modifier = Modifier.semantics {
                         contentDescription = strings.pipDashboardTitle
@@ -364,27 +549,85 @@ fun ActiveRideMapStatusColumn(
             }
         }
 
-        // Live chip with counts sits under the status pills and opens the share sheet (§15).
+        // Live chip: blinking green dot, persona icon + riders, eye icon + watchers (§15 / #artboard-Ride).
         if (liveRideEnabled && liveRideState.isActive) {
-            val countsLabel = LiveRideCopy.formatCounts(
+            val countsA11y = LiveRideCopy.formatCounts(
                 activity = liveRideState.activity,
                 riders = liveRideState.ridersCount,
                 watchers = liveRideState.watchersCount,
                 strings = strings,
             ) ?: LiveRideCopy.liveNoun(liveRideState.activity, strings)
-            HudPill(
-                text = countsLabel,
-                icon = Icons.Default.Sensors,
-                containerColor = CyanBright,
-                contentColor = Color.Black,
-                shadowElevation = elevation.mapOverlay,
+            Surface(
                 onClick = onOpenLiveRideSheet ?: onSendShare,
-            )
+                shape = CircleShape,
+                color = RideHudPillDark.copy(alpha = 0.88f),
+                contentColor = Color.White,
+                shadowElevation = elevation.mapOverlay,
+                modifier = Modifier
+                    .height(34.dp)
+                    .border(1.dp, RideHudLiveGreen.copy(alpha = 0.85f), CircleShape)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = countsA11y
+                        role = Role.Button
+                    },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .alpha(blinkAlpha)
+                            .background(RideHudLiveGreen),
+                    )
+                    liveRideState.ridersCount?.let { riders ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = liveRideState.activity.toRidePersona().icon(),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = riders.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    liveRideState.watchersCount?.let { watchers ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Visibility,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = watchers.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
             if (isPowerSaveActive) {
                 HudPill(
                     text = strings.hudPowerSavingPill,
                     icon = Icons.Default.BatteryAlert,
-                    containerColor = Color(0xFFF59E0B),
+                    containerColor = RideHudWarnAmber,
                     contentColor = Color.Black,
                     shadowElevation = elevation.mapOverlay,
                 )
@@ -412,7 +655,7 @@ fun ActiveRideMapStatusColumn(
                 HudPill(
                     text = strings.hudPowerSavingPill,
                     icon = Icons.Default.BatteryAlert,
-                    containerColor = Color(0xFFF59E0B),
+                    containerColor = RideHudWarnAmber,
                     contentColor = Color.Black,
                     shadowElevation = elevation.mapOverlay,
                 )
@@ -477,19 +720,19 @@ fun ActiveRideHudPanel(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         tonalElevation = elevation.level3,
         shadowElevation = elevation.level3,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Row 1: Activity + start time on the left; Share + Lock icon buttons on the right (§15).
+            // Row 1: Persona icon + "Walk · started 07:12" on left, Lock icon button on right (#artboard-Ride).
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -500,69 +743,28 @@ fun ActiveRideHudPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = selectedPersona.icon(),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    Icon(
+                        imageVector = selectedPersona.icon(),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    val headerText = if (startTimeText != null) {
+                        "${strings.personaLabel(selectedPersona)} · $startTimeText"
+                    } else {
+                        strings.personaLabel(selectedPersona)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.personaLabel(selectedPersona),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (startTimeText != null) {
-                            Text(
-                                text = startTimeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    Text(
+                        text = headerText,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
 
-                if (liveRideEnabled && onOpenLiveRideSheet != null) {
-                    val liveButtonActive = liveRideState.isActive
-                    Surface(
-                        onClick = {
-                            if (!isTouchLocked) onOpenLiveRideSheet()
-                        },
-                        enabled = !isTouchLocked,
-                        shape = CircleShape,
-                        color = if (liveButtonActive) CyanBright else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = if (liveButtonActive) Color.Black else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .alpha(if (isTouchLocked) 0.4f else 1f)
-                            .semantics {
-                                contentDescription = strings.liveRideTitle
-                                role = Role.Button
-                                if (isTouchLocked) disabled()
-                            },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                } else {
+                if (!liveRideEnabled || onOpenLiveRideSheet == null) {
                     InteractiveShareLocationButton(
                         liveShareState = liveShareState,
                         isAuthenticated = isAuthenticated,
@@ -580,7 +782,7 @@ fun ActiveRideHudPanel(
                         },
                         enabled = !isTouchLocked,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .alpha(if (isTouchLocked) 0.4f else 1f),
                     )
                 }
@@ -591,10 +793,10 @@ fun ActiveRideHudPanel(
                     },
                     enabled = !isTouchLocked,
                     shape = CircleShape,
-                    color = if (isTouchLocked) TrackMeOrange else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    color = if (isTouchLocked) TrackMeOrange else Color.Transparent,
                     contentColor = if (isTouchLocked) Color.Black else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .semantics {
                             contentDescription = if (isTouchLocked) {
                                 strings.hudTouchLockedPill
@@ -615,7 +817,7 @@ fun ActiveRideHudPanel(
                 }
             }
 
-            // Row 2: Duration and Distance, large (§15).
+            // Row 2: Duration and Distance, large (#artboard-Ride).
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -624,7 +826,6 @@ fun ActiveRideHudPanel(
                 LargeStatItem(
                     label = strings.duration,
                     value = durationText,
-                    subValue = "${strings.total} $elapsedDurationText",
                     modifier = Modifier.weight(1f),
                 )
                 LargeStatItem(
@@ -634,9 +835,7 @@ fun ActiveRideHudPanel(
                 )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
-
-            // Row 3: Pace (Walk/Run) OR Speed (Cycle/Bike/Car/Auto), each with its average. Never both (§15).
+            // Row 3: Pace (Walk/Run) OR Speed (Cycle/Bike/Car/Auto), each with its average. Never both (#artboard-Ride).
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -689,30 +888,50 @@ fun ActiveRideHudPanel(
                 )
             }
 
-            // Row 4: Pause and "Slide to finish" side by side, in today's slider style (§15).
+            // Row 4: Split Pause/Slide-to-stop pill + standalone Share pill (#artboard-Ride).
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                val isPaused = trackingState == TrackingState.PAUSED ||
+                val isPaused = isAutoPaused ||
+                    trackingState == TrackingState.PAUSED ||
                     trackingState == TrackingState.GPS_LOST ||
                     trackingState == TrackingState.GPS_DISABLED ||
                     trackingState == TrackingState.STORAGE_LOW
-                UnifiedPauseStopPill(
-                    isPaused = isPaused,
-                    strings = strings,
-                    enabled = !isTouchLocked,
-                    onPauseToggle = {
-                        if (!isTouchLocked) onPauseToggle()
-                    },
-                    onStopRide = {
-                        if (!isTouchLocked) onStopRide()
-                    },
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .alpha(if (isTouchLocked) 0.35f else 1f),
-                )
+                        .height(56.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UnifiedPauseStopPill(
+                        isPaused = isPaused,
+                        strings = strings,
+                        enabled = !isTouchLocked,
+                        onPauseToggle = {
+                            if (!isTouchLocked) onPauseToggle()
+                        },
+                        onStopRide = {
+                            if (!isTouchLocked) onStopRide()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .alpha(if (isTouchLocked) 0.35f else 1f),
+                    )
+                    if (liveRideEnabled && onOpenLiveRideSheet != null) {
+                        LiveRideSharePill(
+                            isLive = liveRideState.isActive,
+                            shareLabel = strings.share,
+                            accessibilityLabel = strings.liveRideTitle,
+                            enabled = !isTouchLocked,
+                            onClick = {
+                                if (!isTouchLocked) onOpenLiveRideSheet()
+                            },
+                        )
+                    }
+                }
 
                 if (isTouchLocked) {
                     TouchLockGuard(
@@ -732,23 +951,14 @@ private fun LargeStatItem(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    subValue: String? = null,
 ) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.Start,
     ) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
             text = value,
-            style = MaterialTheme.typography.headlineSmall.copy(
+            style = MaterialTheme.typography.headlineLarge.copy(
                 fontFeatureSettings = "tnum",
             ),
             color = MaterialTheme.colorScheme.onSurface,
@@ -756,18 +966,14 @@ private fun LargeStatItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (subValue != null) {
-            Text(
-                text = subValue,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFeatureSettings = "tnum",
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -778,10 +984,21 @@ private fun SecondaryMetricItem(
     alignment: Alignment.Horizontal,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Row(
         modifier = modifier,
-        horizontalAlignment = alignment,
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFeatureSettings = "tnum",
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -789,16 +1006,7 @@ private fun SecondaryMetricItem(
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontFeatureSettings = "tnum",
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(bottom = 1.dp),
         )
     }
 }
@@ -822,76 +1030,77 @@ internal fun UnifiedPauseStopPill(
     var isStoppingAcknowledged by remember { mutableStateOf(false) }
     val controlsEnabled = enabled && !isStoppingAcknowledged
 
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    // One pill split in half: blue pause/resume on the left, overlapping red slide-to-stop on the right (#artboard-Ride).
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(RideHudBlue),
     ) {
-        // Left: Pause / Resume button
-        Surface(
-            enabled = controlsEnabled,
-            onClick = {
-                if (controlsEnabled && dragOffset.value >= -10f) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    triggerPhysicalVibrate(context, 45L)
-                    coroutineScope.launch {
-                        pauseIconScale.animateTo(0.75f, motion.spatialFast.spec())
-                        pauseIconScale.animateTo(1f, motion.spatialFast.spec())
-                    }
-                    onPauseToggle()
-                }
-            },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+        val totalWidth = maxWidth
+        val minPauseWidth = 56.dp
+        val desiredStopWidth = (totalWidth * 0.56f).coerceAtLeast(112.dp)
+        val stopWidth = desiredStopWidth.coerceAtMost((totalWidth - minPauseWidth).coerceAtLeast(0.dp))
+        val pauseWidth = (totalWidth - stopWidth).coerceAtLeast(0.dp)
+
+        // Left half: Pause / Resume icon button (guaranteed unobstructed >= 56.dp on narrow phones)
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .weight(0.36f)
+                .align(Alignment.CenterStart)
+                .width(pauseWidth)
                 .fillMaxHeight()
+                .clickable(enabled = controlsEnabled) {
+                    if (controlsEnabled && dragOffset.value >= -10f) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        triggerPhysicalVibrate(context, 45L)
+                        coroutineScope.launch {
+                            pauseIconScale.animateTo(0.75f, motion.spatialFast.spec())
+                            pauseIconScale.animateTo(1f, motion.spatialFast.spec())
+                        }
+                        onPauseToggle()
+                    }
+                }
                 .semantics(mergeDescendants = true) {
                     contentDescription = RideControlAccessibility.pauseToggleContentDescription(isPaused, strings)
                     stateDescription = RideControlAccessibility.pauseToggleStateDescription(isPaused, strings)
                     role = Role.Button
-                    if (!controlsEnabled) {
-                        disabled()
-                    }
+                    if (!controlsEnabled) disabled()
                 },
         ) {
-            Row(
+            Icon(
+                imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                contentDescription = null,
+                tint = Color(0xFF0A1924),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .scale(pauseIconScale.value),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (isPaused) strings.hudResumeLabel else strings.unknownPauseLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+                    .size(26.dp)
+                    .scale(pauseIconScale.value),
+            )
         }
 
-        // Right: "Slide to finish" track in today's slider style (<< + white circle Stop thumb)
+        // Right half: Red slide-to-stop overlapping capsule with white circular stop knob
         BoxWithConstraints(
             modifier = Modifier
-                .weight(0.64f)
+                .align(Alignment.CenterEnd)
+                .width(stopWidth)
                 .fillMaxHeight()
                 .clip(CircleShape)
-                .background(TrackMeRed),
+                .background(RideHudRed),
         ) {
-            val thumbGroupWidthDp = 72.dp
-            val maxSlidePx = with(density) { (maxWidth - thumbGroupWidthDp).coerceAtLeast(1.dp).toPx() }
+            val thumbCircleWidthDp = 52.dp
+            val maxSlidePx = with(density) { (maxWidth - thumbCircleWidthDp).coerceAtLeast(1.dp).toPx() }
+
+            // Hint chevrons sit inside the red track left of the stop knob so narrow phones keep drag travel.
+            if (!isStoppingAcknowledged && maxWidth >= 84.dp) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardDoubleArrowLeft,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = thumbCircleWidthDp + 4.dp)
+                        .size(20.dp),
+                )
+            }
 
             fun requestStop() {
                 if (!enabled || isStoppingAcknowledged) return
@@ -906,33 +1115,12 @@ internal fun UnifiedPauseStopPill(
                 }
             }
 
-            // Track prompt
-            Box(
-                contentAlignment = Alignment.CenterStart,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 14.dp, end = thumbGroupWidthDp),
-            ) {
-                Text(
-                    text = strings.hudSlideToFinish,
-                    color = Color.White.copy(alpha = 0.92f),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 12.5.sp,
-                        lineHeight = 14.sp,
-                    ),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            // Right-side sliding Stop handle
             Box(
                 contentAlignment = Alignment.CenterEnd,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .offset { IntOffset(dragOffset.value.roundToInt(), 0) }
-                    .width(thumbGroupWidthDp)
+                    .width(thumbCircleWidthDp)
                     .fillMaxHeight()
                     .padding(end = 4.dp)
                     .semantics(mergeDescendants = true) {
@@ -981,31 +1169,19 @@ internal fun UnifiedPauseStopPill(
                         }
                     ),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End,
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Color.White),
                 ) {
-                    Text(
-                        text = "<<",
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.ExtraBold,
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = null,
+                        tint = RideHudRed,
+                        modifier = Modifier.size(22.dp),
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.White),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = null,
-                            tint = TrackMeRed,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
                 }
             }
 
@@ -1014,7 +1190,7 @@ internal fun UnifiedPauseStopPill(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(TrackMeRed)
+                        .background(RideHudRed)
                         .semantics(mergeDescendants = true) {
                             liveRegion = LiveRegionMode.Assertive
                             contentDescription = strings.rideStopped
@@ -1027,7 +1203,7 @@ internal fun UnifiedPauseStopPill(
                             tint = Color.White,
                             modifier = Modifier.size(22.dp),
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = strings.rideStopped,
                             color = Color.White,
