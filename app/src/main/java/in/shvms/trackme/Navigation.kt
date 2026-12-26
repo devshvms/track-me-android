@@ -148,8 +148,10 @@ fun MainNavigation() {
             navController.popBackStack(route, inclusive = false)
         }
     }
+    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
     val shouldObserveRecap = `in`.shvms.trackme.domain.home.ClassicRecapAvailability.shouldObserve(
         classicLayoutOn = classicLayoutOn,
+        worldHome = choice.gamified,
         rxRecapEnabled = rxRecap,
         currentRoute = currentRoute,
     )
@@ -165,13 +167,15 @@ fun MainNavigation() {
             awaitClose { navLifecycleOwner.lifecycle.removeObserver(observer) }
         }
     }
-    val classicRecapPeriod by remember(app, shouldObserveRecap, recapResumeTicks) {
-        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyPeriod(
+    val readyStats by remember(app, shouldObserveRecap, recapResumeTicks) {
+        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyStats(
             shouldQuery = shouldObserveRecap,
             rowsFlowProvider = { app.database.rideDao().getClassicRecapEligibleRows() },
             resumeTicks = recapResumeTicks,
         )
     }.collectAsStateWithLifecycle(initialValue = null)
+    val preparedStats by app.recapPreferencesStore.preparedStats.collectAsStateWithLifecycle()
+    val classicRecapPeriod = readyStats?.period
     val classicRecapReady = classicRecapPeriod != null
     val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { period ->
         {
@@ -222,7 +226,6 @@ fun MainNavigation() {
     // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
     // back yields the live HUD rather than the idle deck without anything having to remember.
     val exposure = app.homeExposure
-    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
     var worldVisible by remember { mutableStateOf(false) }
     val hideNavigation = choice.gamified && currentRoute == "home" && worldVisible
     val pendingInvite by app.pendingGroupInvite.collectAsState()
@@ -381,6 +384,7 @@ fun MainNavigation() {
                             onOpenRideDetailWithExport = { id -> navController.navigate("ride_detail/$id?export=true") },
                             scrollToTopRequest = tabScrollToTopRequest,
                             classicLayoutOn = classicLayoutOn,
+                            recapStats = readyStats?.withPreparedCountries(preparedStats),
                             classicRecapReady = classicRecapReady,
                             onOpenRecap = openClassicRecap,
                         )

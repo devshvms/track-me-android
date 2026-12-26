@@ -1,6 +1,12 @@
 package `in`.shvms.trackme.ui.world
 
 import android.content.Context
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.rotate
+import `in`.shvms.trackme.data.local.dao.HomeDashboardRoutePoint
+import `in`.shvms.trackme.domain.UnitFormatter
+import `in`.shvms.trackme.ui.home.DashboardRouteThumbnail
+import `in`.shvms.trackme.ui.home.formatDashboardDuration
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +34,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
+private val paper = Color(0xFFFFFAEF)
+private val blue = Color(0xFF046EB8)
 private val ink = Color(0xFF10293D)
 private val glow = Color(0xFF68EAF1)
 
@@ -37,6 +45,9 @@ internal fun WorldHomeScreen(
     mode: String, onStart: () -> Unit, onMode: () -> Unit,
     onHistory: () -> Unit, onSelectWorld: ((Boolean) -> Unit)?, imperial: Boolean,
     onSettings: () -> Unit, onProgress: () -> Unit,
+    routePoints: List<HomeDashboardRoutePoint> = emptyList(),
+    onRecap: (() -> Unit)? = null,
+    recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
     replayMinutes: Double? = null, onReplayConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -100,7 +111,6 @@ internal fun WorldHomeScreen(
     var viewed by remember { mutableStateOf(false) }
     var showWeek by remember { mutableStateOf(false) }
     var checkpoint by remember { mutableStateOf<String?>(null) }
-    var preset by remember { mutableStateOf(CameraPreset.HOME) }
     val coach = resolved && state == "day0" && progress.minutes == 0.0
     LaunchedEffect(resolved, tier) {
         val quality = tier ?: return@LaunchedEffect
@@ -162,33 +172,21 @@ internal fun WorldHomeScreen(
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(onClick = {
-                    val newest = unseenPostcards.lastOrNull()
-                    if (newest != null) selectedPostcard = newest else open("progress", onProgress)
-                }, color = ink, contentColor = Color.White,
-                    shape = RoundedCornerShape(20.dp), modifier = Modifier.weight(1f).semantics {
+                Box(Modifier.weight(1f)) {
+                    Surface(onClick = {
+                        val newest = unseenPostcards.lastOrNull()
+                        if (newest != null) selectedPostcard = newest else open("progress", onProgress)
+                    }, color = ink, shape = CircleShape, modifier = Modifier.size(50.dp).semantics {
                         traversalIndex = -1f
                         contentDescription = badgeSpoken
                     }) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(level, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                        Box(contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(progress = { progress.done.toFloat() / trail.checkpoints.size },
+                                modifier = Modifier.size(44.dp), color = glow, trackColor = Color.DarkGray)
+                            Text(progress.level.toString(), color = Color.White, fontWeight = FontWeight.Bold)
                             if (unseenPostcards.isNotEmpty()) {
-                                Spacer(Modifier.width(6.dp))
-                                Box(Modifier.size(8.dp).background(glow, androidx.compose.foundation.shape.CircleShape))
+                                Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(10.dp).background(glow, CircleShape))
                             }
-                        }
-                        Text("$region · " + assets.text("world_n_of_total", progress.done, trail.checkpoints.size),
-                            style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (unseenPostcards.isNotEmpty()) {
-                            Text(
-                                strings.postcardNew,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = glow,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }
@@ -199,12 +197,47 @@ internal fun WorldHomeScreen(
                 }
                 }
             }
+            if (onRecap != null && !compact && replayFrom == null) {
+                Surface(onClick = onRecap, shape = RoundedCornerShape(16.dp), color = ink,
+                    contentColor = Color.White, modifier = Modifier.padding(top = 6.dp)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.PlayCircle, null, tint = glow)
+                        val title = recapStats?.period?.let {
+                            `in`.shvms.trackme.domain.recap.RecapWindowSelector.latestReady(
+                                it.toRecapPeriod(), System.currentTimeMillis()
+                            )
+                        }?.let {
+                            `in`.shvms.trackme.domain.recap.RecapReminderSchedule.formatNotificationTitle(
+                                it, strings, java.util.Locale.forLanguageTag(assets.lang)
+                            )
+                        } ?: strings.classicRecapReadyTitle
+                        Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            recapStats?.let { stats ->
+                                val locale = java.util.Locale.forLanguageTag(assets.lang)
+                                val facts = buildList {
+                                    add(UnitFormatter.distance(stats.distanceKm * 1000, imperial, 1, locale))
+                                    add(String.format(locale, strings.recapOutroTripsCount, stats.trips))
+                                    stats.countries?.takeIf { it > 0 }?.let {
+                                        add(if (it == 1) strings.recapOneCountry
+                                            else String.format(locale, strings.recapOutroCountriesCount, it))
+                                    }
+                                }
+                                Text(facts.joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = .86f))
+                            }
+                        }
+                        Text(strings.liveRideWatchAction, color = glow, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Surface(Modifier.align(Alignment.TopStart).padding(top = 8.dp).widthIn(max = 235.dp),
-                    shape = RoundedCornerShape(16.dp), color = ink.copy(alpha = .92f), contentColor = Color.White) {
+                    shape = RoundedCornerShape(16.dp), color = Color.White, contentColor = ink, shadowElevation = 4.dp) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
                         Text(assets.text(if (progress.launchReady) "world_launch_next" else "world_next_checkpoint"),
-                            style = MaterialTheme.typography.labelSmall, color = glow)
+                            style = MaterialTheme.typography.labelSmall, color = blue)
                         Text(place, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         if (!progress.launchReady) {
                             Text(if (coach) assets.text("world_coach_first_walk", remaining, place)
@@ -221,63 +254,74 @@ internal fun WorldHomeScreen(
                         bridge.setProgress(progress.minutes)
                     }) { Text(strings.obSkip) }
                 }
-                if (tier != null && tier != "fallback") FilledIconButton(colors = icons, modifier = Modifier.align(Alignment.TopEnd), onClick = {
-                    preset = CameraPreset.entries[(preset.ordinal + 1) % CameraPreset.entries.size]
-                    bridge.camera(preset)
-                    worldEvent("world_camera_used", "preset" to preset.name.lowercase())
-                }) { Icon(Icons.Default.Explore, assets.text("world_map_view")) }
             }
-            if (replayFrom == null && !compact) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Surface(onClick = { open("history", onHistory) }, color = ink, contentColor = Color.White,
-                    modifier = Modifier.weight(1f).padding(end = 6.dp), shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(10.dp)) {
-                        val last = summary.latestActivity
-                        if (last == null) Text(strings.navHistory)
-                        else {
-                            val day = java.text.SimpleDateFormat("EEE", java.util.Locale.forLanguageTag(assets.lang))
-                                .format(java.util.Date(last.startedAtEpochMillis))
-                            Text(strings.worldLastTrip.format(day), style = MaterialTheme.typography.labelSmall)
-                            Text(`in`.shvms.trackme.domain.UnitFormatter.rideDistance(last.distanceMeters, imperial), color = glow)
+            if (replayFrom == null && !compact) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(onClick = { open("history", onHistory) }, color = paper, contentColor = ink,
+                        modifier = Modifier.weight(1f).rotate(-4f), shape = RoundedCornerShape(10.dp), shadowElevation = 5.dp) {
+                        Column(Modifier.padding(8.dp).heightIn(min = 56.dp)) {
+                            val last = summary.latestActivity
+                            if (last == null) Text(strings.navHistory)
+                            else {
+                                val day = java.text.SimpleDateFormat("EEE", java.util.Locale.forLanguageTag(assets.lang))
+                                    .format(java.util.Date(last.startedAtEpochMillis))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(strings.worldLastTrip.format(day), Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelSmall)
+                                    Icon(Icons.Default.Flag, null, Modifier.size(16.dp), tint = blue)
+                                }
+                                DashboardRouteThumbnail(routePoints, Modifier.fillMaxWidth().height(40.dp))
+                                val distance = UnitFormatter.rideDistance(last.distanceMeters, imperial)
+                                Text("${strings.personaLabel(last.persona)} · $distance",
+                                    style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                    Surface(onClick = { showWeek = true }, color = paper, contentColor = ink,
+                        modifier = Modifier.weight(1f).rotate(4f), shape = RoundedCornerShape(10.dp), shadowElevation = 5.dp) {
+                        Row(Modifier.padding(8.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(progress = { week.fill }, modifier = Modifier.size(42.dp),
+                                    color = blue, trackColor = Color(0xFFDBE3ED))
+                                Text("${week.trips}/$goal", style = MaterialTheme.typography.labelSmall)
+                            }
+                            Column(Modifier.padding(start = 6.dp)) {
+                                Text(strings.dashboardThisWeek, style = MaterialTheme.typography.labelMedium)
+                                Text(UnitFormatter.rideDistance(summary.currentWeek.distanceMeters, imperial),
+                                    style = MaterialTheme.typography.labelSmall)
+                                Text(formatDashboardDuration(summary.currentWeek.activeDurationMillis, strings),
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
-                Surface(onClick = { showWeek = true }, shape = RoundedCornerShape(20.dp), color = ink) {
-                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(progress = { week.fill }, modifier = Modifier.size(32.dp),
-                            color = glow, trackColor = Color.White.copy(alpha = .22f))
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text("${week.trips}/$goal", color = Color.White)
-                            Text(assets.text("world_this_week"), color = glow, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
             }
-            Surface(color = ink, contentColor = Color.White, shape = RoundedCornerShape(26.dp)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (compact) {
-                        IconButton(onClick = { open("history", onHistory) }) { Icon(Icons.Default.History, strings.navHistory) }
-                        TextButton(onClick = { showWeek = true }) { Text(assets.text("world_this_week"), color = glow) }
-                    }
-                    Row(Modifier.weight(1f).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = onMode, modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
-                            Text(mode, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Default.ArrowDropDown, null, tint = glow)
-                        }
-                        Button(onClick = {
-                            worldEvent("home_world_start_tapped", "state" to state, "coach_shown" to coach)
-                            onStart()
-                        }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = glow, contentColor = ink),
-                            contentPadding = PaddingValues(2.dp)) { Text(strings.notifReadyForNextTripStartAction) }
-                    }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                if (compact) {
+                    FilledIconButton(colors = icons, onClick = { open("history", onHistory) }) { Icon(Icons.Default.History, strings.navHistory) }
+                    FilledIconButton(colors = icons, onClick = { showWeek = true }) { Icon(Icons.Default.DateRange, strings.dashboardThisWeek) }
+                }
+                Button(onClick = onMode, modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 14.dp)) {
+                    Text(mode, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Default.ArrowDropDown, null, tint = glow)
+                }
+                Surface(onClick = {
+                    worldEvent("home_world_start_tapped", "state" to state, "coach_shown" to coach)
+                    onStart()
+                }, modifier = Modifier.size(if (compact) 56.dp else 84.dp), shape = CircleShape,
+                    color = blue, shadowElevation = 6.dp) {
+                    Icon(Icons.Default.PlayArrow, strings.notifReadyForNextTripStartAction,
+                        Modifier.padding(if (compact) 10.dp else 18.dp), tint = Color.White)
                 }
             }
         }
     }
     if (showWeek) AlertDialog(onDismissRequest = { showWeek = false },
-        title = { Text(assets.text("world_this_week")) }, text = {
+        title = { Text(strings.dashboardThisWeek) }, text = {
             Column {
                 Text(assets.text("world_week_resets"))
                 @OptIn(ExperimentalLayoutApi::class)

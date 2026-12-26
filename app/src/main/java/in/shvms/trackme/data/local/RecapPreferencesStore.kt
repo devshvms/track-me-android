@@ -20,6 +20,9 @@ class RecapPreferencesStore internal constructor(
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     )
 
+    // Process-local only. Home never reads tracks or starts geocoding.
+    internal val preparedStats = MutableStateFlow<`in`.shvms.trackme.domain.home.HomeRecapStats?>(null)
+
     private val _remindersEnabled = MutableStateFlow(prefs.getBoolean(KEY_REMINDERS_ENABLED, true))
     val remindersEnabled: StateFlow<Boolean> = _remindersEnabled.asStateFlow()
 

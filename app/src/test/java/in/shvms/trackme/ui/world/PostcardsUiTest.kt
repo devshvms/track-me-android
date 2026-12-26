@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -135,18 +136,18 @@ class PostcardsUiTest {
             )
         }
 
-        rule.waitUntil(10_000) { rule.onAllNodesWithText(strings.postcardNew).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText(strings.postcardNew).assertIsDisplayed().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription(strings.postcardNew, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription(strings.postcardNew, substring = true).assertIsDisplayed().performClick()
 
         rule.onNodeWithText(strings.postcardShare).assertIsDisplayed()
         rule.onNodeWithText(strings.close).assertIsDisplayed()
         assertEquals(0, progressTaps)
 
         rule.onNodeWithText(strings.close).performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText(strings.postcardNew).fetchSemanticsNodes().isEmpty() }
-        rule.onNodeWithText(strings.postcardNew).assertDoesNotExist()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription(strings.postcardNew, substring = true).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithContentDescription(strings.postcardNew, substring = true).assertDoesNotExist()
 
-        rule.onNodeWithText(strings.gamificationLevel1).performClick()
+        rule.onNodeWithContentDescription(strings.gamificationLevel1, substring = true).performClick()
         assertEquals(1, progressTaps)
     }
 
