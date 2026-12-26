@@ -1087,4 +1087,130 @@ class LiveRideManagerTest {
         )
         assertTrue(nextShareUrl!!.contains('#'))
     }
+
+    @Test
+    fun `paired host live ride resumes live share and stops cleanly after process kill`() = runBlocking {
+        val stopCount = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """
+                {
+                  "sessionId": "sess-paired-kill",
+                  "groupId": "grp-paired-kill",
+                  "joinCode": "123456",
+                  "shareLink": "https://trackme.shvms.in/live/sess-paired-kill",
+                  "expiresAt": "$expiresAtIso",
+                  "notifiedWatchersCount": 1
+                }
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-paired-kill/location") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"success":true,"activeViewers":2,"liveRide":{"riders":2,"syncRiders":true}}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-paired-kill/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            stopCount.incrementAndGet()
+            val body = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/group/sync") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"ok":true,"rev":1,"roster":[]}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val groupStore = GroupSessionStore(context).apply { clear() }
+            val pendingStore = InMemoryPendingLiveShareStopStore()
+            val activeStore = InMemoryActiveLiveShareSessionStore()
+
+            val ls1 = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            val gm1 = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val lr1 = LiveRideManager(
+                liveShareManager = ls1,
+                groupSessionManager = gm1,
+                backend = PairedLiveRideBackend(ls1, gm1) { "uid-host" },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            )
+            assertTrue(lr1.startAsHost(LiveRideActivity.CYCLE, 60, LiveRideStartSource.START_SHEET, "Alex", null).isSuccess)
+            assertNotNull(activeStore.load())
+            assertNotNull(groupStore.load())
+
+            // Simulate kill & relaunch matching TrackMeApp.onCreate ordering.
+            val ls2 = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            val gm2 = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val lr2 = LiveRideManager(
+                liveShareManager = ls2,
+                groupSessionManager = gm2,
+                backend = PairedLiveRideBackend(ls2, gm2) { "uid-host" },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            )
+            assertTrue(ls2.restore())
+            assertTrue(gm2.restore())
+
+            assertEquals(LiveRideStatus.ACTIVE, lr2.state.value.status)
+            assertEquals(LiveRideRole.HOST, lr2.state.value.role)
+            assertEquals("sess-paired-kill", lr2.state.value.sessionId)
+            assertEquals(0, lr2.state.value.watchersCount)
+            assertTrue(lr2.state.value.shareLink!!.contains('#'))
+
+            assertTrue(ls2.pushLocation(12.97, 77.59, 80, 18f, 90f).isSuccess)
+            assertEquals(2, lr2.state.value.watchersCount)
+            assertEquals(2, lr2.state.value.ridersCount)
+            assertTrue(lr2.state.value.syncRiders)
+
+            assertTrue(lr2.stopOrLeave(LiveRideLeaveReason.RIDER_STOPPED).isSuccess)
+            assertEquals(1, stopCount.get())
+            assertNull(activeStore.load())
+            assertNull(groupStore.load())
+            assertTrue(pendingStore.loadAll().isEmpty())
+        } finally {
+            server.stop(0)
+        }
+    }
 }

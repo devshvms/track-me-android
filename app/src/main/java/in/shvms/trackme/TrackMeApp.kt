@@ -344,6 +344,9 @@ class TrackMeApp : Application() {
         pipAlertStore = `in`.shvms.trackme.ui.home.components.PiPAlertStore(applicationScope)
         authManager = AuthManager()
         liveShareManager = LiveShareManager(this)
+        // Restore any active live share (and kick off retries for pending offline stops) before
+        // GroupSessionManager / LiveRideManager wire up so relays stay consistent after a kill.
+        liveShareManager.restore()
         trustedWatchersRepository = `in`.shvms.trackme.data.remote.TrustedWatchersRepository()
         trustedWatchersRepository.bindToAuth(authManager, applicationScope)
         liveSessionViewerRepository = `in`.shvms.trackme.data.remote.LiveSessionViewerRepository()

@@ -544,20 +544,43 @@ class LiveRideManager(
                 // Restored group session after process death or legacy active group.
                 val restoredSessionId = liveShare.sessionId ?: group.liveSessionId
                 val restoredActivity = group.liveActivity?.let { LiveRideActivity.fromWire(it) } ?: local.activity
+                val syncRidersActive = if (group.isLeader && liveShare.status == LiveShareStatus.ACTIVE) {
+                    liveShare.liveRideSyncRiders ?: (group.roster.size > 1)
+                } else {
+                    group.roster.size > 1 || !group.isLeader
+                }
+                val restoredRidersCount = if (group.isLeader && liveShare.status == LiveShareStatus.ACTIVE) {
+                    when {
+                        liveShare.liveRideSyncRiders == false -> 1
+                        syncRidersActive -> maxOf(group.roster.size, liveShare.liveRideRiders ?: 1)
+                        liveShare.liveRideRiders != null -> liveShare.liveRideRiders
+                        else -> group.roster.size.coerceAtLeast(1)
+                    }
+                } else {
+                    group.roster.size.coerceAtLeast(1)
+                }
+                val restoredBaseLink = liveShare.shareLink
+                    ?.substringBefore('#')
+                    ?.takeIf { it.isNotBlank() }
+                val restoredShareLink = when {
+                    restoredBaseLink != null && !group.inviteToken.isNullOrBlank() && LiveRideLink.isValidToken(group.inviteToken) ->
+                        "$restoredBaseLink#${group.inviteToken}"
+                    restoredSessionId != null -> LiveRideLink.buildShareUrl(restoredSessionId, group.inviteToken)
+                    else -> group.inviteToken?.let { "${AppConfig.LIVE_SHARE_BASE_URL}${AppConfig.GROUP_INVITE_LINK_PREFIX}$it" }
+                }
                 LiveRideState(
                     status = LiveRideStatus.ACTIVE,
                     role = if (group.isLeader) LiveRideRole.HOST else LiveRideRole.JOINED_RIDER,
                     sessionId = restoredSessionId,
                     groupId = group.groupId,
                     activity = restoredActivity,
-                    shareLink = restoredSessionId?.let { LiveRideLink.buildShareUrl(it, group.inviteToken) }
-                        ?: group.inviteToken?.let { "${AppConfig.LIVE_SHARE_BASE_URL}${AppConfig.GROUP_INVITE_LINK_PREFIX}$it" },
+                    shareLink = restoredShareLink,
                     joinCode = group.joinCode,
-                    ridersCount = group.roster.size.coerceAtLeast(1),
+                    ridersCount = restoredRidersCount,
                     watchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.activeViewers else null,
                     expiresAtMillis = group.expiresAtMillis,
                     notifiedWatchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.notifiedWatchersCount else local.notifiedWatchersCount,
-                    syncRiders = group.roster.size > 1 || !group.isLeader,
+                    syncRiders = syncRidersActive,
                     allowsJoining = local.allowsJoining,
                 )
             }

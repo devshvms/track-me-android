@@ -1245,4 +1245,308 @@ class LiveShareManagerTest {
             hasSharedPrefExclude(transferNodes.item(0) as Element, target),
         )
     }
+
+    @Test
+    fun restoreResumesActivePlainShareAcrossProcessKillAndStopsCleanly() = runBlocking {
+        val sessionId = "sess-kill-resume"
+        val expiresAt = Instant.now().plusSeconds(3600).toString()
+        val stopBodies = CopyOnWriteArrayList<JSONObject>()
+        val locationReplies = java.util.concurrent.ConcurrentLinkedQueue<String>().apply {
+            add("""{"success":true,"activeViewers":3}""")
+        }
+        val server = startMockLiveShareServer(
+            sessionId = sessionId,
+            expiresAtIso = expiresAt,
+            stopBodies = stopBodies,
+            locationReplies = locationReplies,
+        )
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val pendingStore = InMemoryPendingLiveShareStopStore()
+            val activeStore = InMemoryActiveLiveShareSessionStore()
+
+            val beforeKill = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok-1" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            assertTrue(beforeKill.startSession(60, "Alex", stopOnRideEnd = true).isSuccess)
+            assertEquals(sessionId, activeStore.load()?.sessionId)
+
+            // Simulate process death by constructing a fresh LiveShareManager backed by the same stores.
+            val afterKill = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok-2" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            assertTrue(afterKill.restore())
+            assertEquals(LiveShareStatus.ACTIVE, afterKill.state.value.status)
+            assertEquals(sessionId, afterKill.state.value.sessionId)
+            assertTrue(afterKill.state.value.stopOnRideEnd)
+
+            // Uploads continue on the exact same sessionId and update activeViewers.
+            assertTrue(afterKill.pushLocation(12.97, 77.59, 85, 18.0f, 90.0f).isSuccess)
+            assertEquals(3, afterKill.state.value.activeViewers)
+
+            // Stop clears active store, sends /stop, and leaves pending stops empty.
+            assertTrue(afterKill.stopSession("Ended after kill").isSuccess)
+            assertEquals(1, stopBodies.size)
+            assertEquals("Ended after kill", stopBodies[0].getString("stopReason"))
+            assertEquals(null, activeStore.load())
+            assertTrue(pendingStore.loadAll().isEmpty())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun restoreRejectsExpiredAndAlreadyPendingStopSessions() = runBlocking {
+        val expiredStore = InMemoryActiveLiveShareSessionStore().apply {
+            save(
+                PersistedLiveShareSession(
+                    sessionId = "sess-expired",
+                    shareLink = "https://trackme.shvms.in/live/sess-expired",
+                    expiresAtMillis = 1_000L,
+                    startedAtMillis = 500L,
+                    stopOnRideEnd = true,
+                    notifyWatchersOnEnd = true,
+                    isLiveSharePrimary = false,
+                    notifiedWatchersCount = 0,
+                    sharedWatcherNames = emptyList(),
+                    pairedGroupId = null,
+                    pairedJoinCode = null,
+                ),
+            )
+        }
+        val expiredMgr = LiveShareManager(
+            baseUrl = "http://127.0.0.1:1",
+            tokenProvider = { "tok" },
+            pendingStopStore = InMemoryPendingLiveShareStopStore(),
+            activeSessionStore = expiredStore,
+        )
+        assertFalse(expiredMgr.restore(nowMillis = 2_000L))
+        assertEquals(LiveShareStatus.IDLE, expiredMgr.state.value.status)
+        assertEquals(null, expiredStore.load(nowMillis = 0L))
+
+        val sessionId = "sess-pending-block"
+        val stopAck = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/$sessionId/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val activeStore = InMemoryActiveLiveShareSessionStore().apply {
+                save(
+                    PersistedLiveShareSession(
+                        sessionId = sessionId,
+                        shareLink = "https://trackme.shvms.in/live/$sessionId",
+                        expiresAtMillis = System.currentTimeMillis() + 60_000L,
+                        startedAtMillis = System.currentTimeMillis() - 10_000L,
+                        stopOnRideEnd = true,
+                        notifyWatchersOnEnd = false,
+                        isLiveSharePrimary = false,
+                        notifiedWatchersCount = 0,
+                        sharedWatcherNames = emptyList(),
+                        pairedGroupId = null,
+                        pairedJoinCode = null,
+                    ),
+                )
+            }
+            val pendingStore = InMemoryPendingLiveShareStopStore().apply {
+                upsert(
+                    PendingLiveShareStop(
+                        sessionId = sessionId,
+                        reason = "Offline stop",
+                        stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+                        notifyWatchersOnEnd = false,
+                        distanceKm = 0.7,
+                        durationSecs = 120,
+                        notifiedWatchersCount = 0,
+                        expiresAtMillis = System.currentTimeMillis() + 60_000L,
+                    ),
+                )
+            }
+            val mgr = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                pendingStopRetryBackoffMillis = { 20L }
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+                addStopAckListener { if (it == sessionId) stopAck.countDown() }
+            }
+            assertFalse(mgr.restore())
+            assertEquals(LiveShareStatus.IDLE, mgr.state.value.status)
+            assertEquals(null, activeStore.load())
+            assertTrue("restore() must auto-retry pending offline stops", stopAck.await(2, TimeUnit.SECONDS))
+            assertTrue(pendingStore.loadAll().isEmpty())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun offlineStopAutomaticallyRetriesWithoutNetworkCallback() = runBlocking {
+        val sessionId = "sess-auto-retry"
+        val stopStatus = AtomicInteger(503)
+        val stopAttempts = AtomicInteger(0)
+        val stopAck = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """
+                {
+                  "sessionId": "$sessionId",
+                  "shareLink": "https://trackme.shvms.in/live/$sessionId",
+                  "expiresAt": "${Instant.now().plusSeconds(3600)}",
+                  "notifiedWatchersCount": 0
+                }
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/$sessionId/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            stopAttempts.incrementAndGet()
+            val code = stopStatus.get()
+            val body = """{"ok":${code == 200}}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(code, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val pendingStore = InMemoryPendingLiveShareStopStore()
+            val activeStore = InMemoryActiveLiveShareSessionStore()
+            val mgr = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                pendingStopRetryBackoffMillis = { 25L }
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+                addStopAckListener { if (it == sessionId) stopAck.countDown() }
+            }
+            assertTrue(mgr.startSession(60, "Alex", stopOnRideEnd = true).isSuccess)
+            assertTrue(mgr.stopSession("Offline stop", distanceKm = 0.7).isFailure)
+            assertEquals(null, activeStore.load())
+            assertTrue(pendingStore.contains(sessionId))
+
+            // Server recovers without any manual retryPendingStops() call or NetworkCallback.
+            stopStatus.set(200)
+            assertTrue("Background retry loop must deliver stop", stopAck.await(3, TimeUnit.SECONDS))
+            assertTrue(stopAttempts.get() >= 2)
+            assertTrue(pendingStore.loadAll().isEmpty())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun offlineStopSurvivesKillAndRefreshesExpiredTokenOn401() = runBlocking {
+        val sessionId = "sess-401-retry"
+        val serverOnline = AtomicInteger(0)
+        val forceRefreshed = AtomicInteger(0)
+        val stopAck = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """
+                {
+                  "sessionId": "$sessionId",
+                  "shareLink": "https://trackme.shvms.in/live/$sessionId",
+                  "expiresAt": "${Instant.now().plusSeconds(3600)}",
+                  "notifiedWatchersCount": 0
+                }
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/$sessionId/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            val auth = exchange.requestHeaders.getFirst("Authorization")
+            val (code, payload) = when {
+                serverOnline.get() == 0 -> 503 to """{"error":"offline"}"""
+                auth == "Bearer stale-token" -> 401 to """{"error":"expired"}"""
+                else -> 200 to """{"success":true}"""
+            }
+            val body = payload.toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(code, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val pendingStore = InMemoryPendingLiveShareStopStore()
+            val activeStore = InMemoryActiveLiveShareSessionStore()
+
+            val firstMgr = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "stale-token" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                pendingStopRetryBackoffMillis = { 5_000L }
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            assertTrue(firstMgr.startSession(60, "Alex", stopOnRideEnd = true).isSuccess)
+            assertTrue(firstMgr.stopSession("Offline stop").isFailure)
+            assertEquals(null, activeStore.load())
+            assertTrue(pendingStore.contains(sessionId))
+
+            // Simulate process kill & relaunch once server is back online with an expired cached token.
+            serverOnline.set(1)
+            val relaunched = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { refresh ->
+                    if (refresh) {
+                        forceRefreshed.incrementAndGet()
+                        "fresh-token"
+                    } else {
+                        "stale-token"
+                    }
+                },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                pendingStopRetryBackoffMillis = { 20L }
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+                addStopAckListener { if (it == sessionId) stopAck.countDown() }
+            }
+            assertFalse(relaunched.restore())
+            assertTrue("Relaunch restore must retry and refresh token on 401", stopAck.await(3, TimeUnit.SECONDS))
+            assertEquals(1, forceRefreshed.get())
+            assertTrue(pendingStore.loadAll().isEmpty())
+        } finally {
+            server.stop(0)
+        }
+    }
 }
