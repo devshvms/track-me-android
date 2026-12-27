@@ -139,8 +139,9 @@ class LiveRideSheetsParityTest {
         composeRule.onNodeWithTag("live_share_link_button").performClick()
         assertEquals(sampleFullUrl, sharedUrl)
 
-        // Turning "Let friends join" OFF strips #token from Copy & Share
+        // Turning "Let friends join" OFF strips #token from Copy & Share and switches to watch-only copy
         composeRule.onNodeWithTag("live_share_allow_join_switch").performClick()
+        composeRule.onNodeWithText(strings.liveShareBodyWatchOnly).assertIsDisplayed()
         composeRule.onNodeWithTag("live_share_copy_button").performClick()
         assertEquals(sampleWatchOnlyUrl, copiedUrl)
         composeRule.onNodeWithTag("live_share_link_button").performClick()
@@ -551,9 +552,55 @@ class LiveRideSheetsParityTest {
             }
         }
         composeRule.onNodeWithText("trackme.shvms.in/live/8f3k2q").assertIsDisplayed()
+        composeRule.onNodeWithText(strings.liveShareBodyWatchOnly).assertIsDisplayed()
         composeRule.onNodeWithTag("live_share_allow_join_switch").assertDoesNotExist()
         composeRule.onNodeWithTag("live_share_manage_watchers").assertIsDisplayed()
         composeRule.onNodeWithTag("live_share_stop_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `pre-start sheet switches to watch-only body copy when let friends join is toggled off`() {
+        var allowJoin by mutableStateOf(true)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                TrackMeTheme(themeMode = 1) {
+                    Surface(modifier = Modifier.fillMaxWidth()) {
+                        LiveRideShareSheetContent(
+                            liveRideState = LiveRideState(),
+                            activity = LiveRideActivity.CYCLE,
+                            isAuthenticated = true,
+                            isRecordingActive = false,
+                            trustedWatchers = emptyList(),
+                            allowJoin = allowJoin,
+                            onToggleAllowJoin = { allowJoin = it },
+                            onDismiss = {},
+                            onStartLiveRide = { _, _ -> },
+                            onStopOrLeave = {},
+                            onShareLink = {},
+                            onCopyLink = {},
+                            onInviteWatcher = {},
+                            onToggleWatcherAutoNotify = { _, _ -> },
+                            onRemoveWatcher = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText(strings.liveShareBodyRide).assertIsDisplayed()
+        composeRule.onNodeWithTag("live_share_allow_join_switch").performClick()
+        composeRule.onNodeWithText(strings.liveShareBodyWatchOnly).assertIsDisplayed()
+    }
+
+    @Test
+    fun `formatLiveRideShareMessage uses watch-only copy without valid join token`() {
+        assertEquals(
+            "Join or watch my live ride on TrackMe: $sampleFullUrl",
+            formatLiveRideShareMessage(LiveRideActivity.CYCLE, sampleFullUrl, strings),
+        )
+        assertEquals(
+            "Watch me live on the map: $sampleWatchOnlyUrl",
+            formatLiveRideShareMessage(LiveRideActivity.CYCLE, sampleWatchOnlyUrl, strings),
+        )
     }
 
     private fun drawRootWindow(): Bitmap {

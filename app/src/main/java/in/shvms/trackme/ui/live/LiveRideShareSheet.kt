@@ -196,6 +196,11 @@ internal fun LiveRideShareSheetContent(
             .orEmpty()
     }
 
+    val isWatchOnlyCopy = if (isActive) {
+        !LiveRideLink.carriesJoinToken(effectiveShareUrl)
+    } else {
+        !allowJoin
+    }
     val cardBg = if (isLight) Color(0xFFF1F5F9) else Color(0xFF1A222D)
     val linkBoxBg = if (isLight) Color(0xFFF1F5F9) else Color(0xFF161D26)
     val dividerColor = if (isLight) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.08f)
@@ -239,9 +244,9 @@ internal fun LiveRideShareSheetContent(
             }
         }
 
-        // Activity-specific body copy
+        // Activity-specific body copy (watch-only when E1 fallback or "Let friends join" is off)
         Text(
-            text = liveShareBodyCopy(effectiveActivity, strings),
+            text = liveShareBodyCopy(effectiveActivity, strings, watchOnly = isWatchOnlyCopy),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -748,12 +753,31 @@ internal fun effectiveShareUrl(
     return shareLink?.substringBefore('#')?.takeIf { it.isNotBlank() }
 }
 
-internal fun liveShareBodyCopy(activity: LiveRideActivity, strings: AppStrings): String =
-    when (activity.wordingFamily) {
-        LiveRideActivity.WordingFamily.WALK -> strings.liveShareBodyWalk
-        LiveRideActivity.WordingFamily.RUN -> strings.liveShareBodyRun
-        LiveRideActivity.WordingFamily.RIDE -> strings.liveShareBodyRide
-        LiveRideActivity.WordingFamily.DRIVE -> strings.liveShareBodyDrive
+internal fun formatLiveRideShareMessage(
+    activity: LiveRideActivity,
+    shareLink: String,
+    strings: AppStrings,
+): String = if (LiveRideLink.carriesJoinToken(shareLink)) {
+    val noun = `in`.shvms.trackme.domain.live.LiveRideCopy.liveNoun(activity, strings)
+    String.format(Locale.getDefault(), strings.liveRideShareMessage, noun, shareLink)
+} else {
+    String.format(Locale.getDefault(), strings.liveShareMessageWatchOnly, shareLink)
+}
+
+internal fun liveShareBodyCopy(
+    activity: LiveRideActivity,
+    strings: AppStrings,
+    watchOnly: Boolean = false,
+): String =
+    if (watchOnly) {
+        strings.liveShareBodyWatchOnly
+    } else {
+        when (activity.wordingFamily) {
+            LiveRideActivity.WordingFamily.WALK -> strings.liveShareBodyWalk
+            LiveRideActivity.WordingFamily.RUN -> strings.liveShareBodyRun
+            LiveRideActivity.WordingFamily.RIDE -> strings.liveShareBodyRide
+            LiveRideActivity.WordingFamily.DRIVE -> strings.liveShareBodyDrive
+        }
     }
 
 internal fun formatNotifyWatchersSub(count: Int, strings: AppStrings): String {

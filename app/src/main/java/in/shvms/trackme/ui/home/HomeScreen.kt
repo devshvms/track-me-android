@@ -505,11 +505,14 @@ fun HomeScreen(
             sessionId = state.sessionId,
             allowJoin = state.allowsJoining,
         ) ?: return
-        val noun = `in`.shvms.trackme.domain.live.LiveRideCopy.liveNoun(state.activity, strings)
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, strings.liveRideTitle)
-            val message = String.format(Locale.getDefault(), strings.liveRideShareMessage, noun, shareLink)
+            val message = `in`.shvms.trackme.ui.live.formatLiveRideShareMessage(
+                activity = state.activity,
+                shareLink = shareLink,
+                strings = strings,
+            )
             putExtra(Intent.EXTRA_TEXT, message)
         }
         AnalyticsManager.trackLiveRideLinkShared(
