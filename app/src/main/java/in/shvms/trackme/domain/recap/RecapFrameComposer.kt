@@ -55,6 +55,7 @@ class RecapKeyframes(
     val overviews: Map<Int, RecapKeyframe>,
     val final: RecapKeyframe,
     val cacheKey: RecapKeyframeCacheKey? = null,
+    val isComplete: Boolean = true,
 )
 
 /** Country label span along a trip (`startFraction` in `0f..1f` along drawn progress). */
