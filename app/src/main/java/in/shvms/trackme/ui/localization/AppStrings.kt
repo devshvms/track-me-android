@@ -8,6 +8,9 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
 
     val worldLastTrip = s("worldLastTrip", "Last trip · %1\$s")
     val worldTryHome = s("worldTryHome", "Try the 2027 home")
+    val worldPausedBattery = s("worldPausedBattery", "3D is paused while power saving is on")
+    val worldPausedMotion = s("worldPausedMotion", "3D is paused because animations are off")
+    val worldShow3d = s("worldShow3d", "Show 3D")
 
     // General
     val appName: String = s("appName", "TrackMe")
@@ -1382,6 +1385,9 @@ fun getAppStrings(languageCode: String): AppStrings {
 private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "Último viaje · %1\$s",
             "worldTryHome" to "Prueba el inicio de 2027",
+            "worldPausedBattery" to "El 3D está en pausa mientras el ahorro de energía está activo",
+            "worldPausedMotion" to "El 3D está en pausa porque las animaciones están desactivadas",
+            "worldShow3d" to "Mostrar 3D",
             "dashboardStartPersona" to "Iniciar %1\$s",
             "dashboardChangeActivity" to "Cambiar actividad",
             "dashboardThisWeek" to "Esta semana",
@@ -2503,6 +2509,9 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "Dernier trajet · %1\$s",
             "worldTryHome" to "Essayez l’accueil 2027",
+            "worldPausedBattery" to "La 3D est en pause tant que l’économie d’énergie est active",
+            "worldPausedMotion" to "La 3D est en pause car les animations sont désactivées",
+            "worldShow3d" to "Afficher la 3D",
             "dashboardStartPersona" to "Démarrer %1\$s",
             "dashboardChangeActivity" to "Changer d’activité",
             "dashboardThisWeek" to "Cette semaine",
@@ -3624,6 +3633,9 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "Letzte Aktivität · %1\$s",
             "worldTryHome" to "Probiere den Startbildschirm 2027 aus",
+            "worldPausedBattery" to "3D ist pausiert, solange der Energiesparmodus aktiv ist",
+            "worldPausedMotion" to "3D ist pausiert, weil Animationen ausgeschaltet sind",
+            "worldShow3d" to "3D anzeigen",
             "dashboardStartPersona" to "%1\$s starten",
             "dashboardChangeActivity" to "Aktivität ändern",
             "dashboardThisWeek" to "Diese Woche",
@@ -4745,6 +4757,9 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "पिछली यात्रा · %1\$s",
             "worldTryHome" to "2027 की होम स्क्रीन आज़माएँ",
+            "worldPausedBattery" to "बैटरी बचत चालू होने पर 3D रुका हुआ है",
+            "worldPausedMotion" to "एनिमेशन बंद होने के कारण 3D रुका हुआ है",
+            "worldShow3d" to "3D दिखाएँ",
             "dashboardStartPersona" to "%1\$s शुरू करें",
             "dashboardChangeActivity" to "गतिविधि बदलें",
             "dashboardThisWeek" to "इस सप्ताह",
@@ -5866,6 +5881,9 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "前回のアクティビティ · %1\$s",
             "worldTryHome" to "2027年のホームを試す",
+            "worldPausedBattery" to "省電力モード中は3Dを一時停止しています",
+            "worldPausedMotion" to "アニメーションがオフのため3Dを一時停止しています",
+            "worldShow3d" to "3Dを表示",
             "dashboardStartPersona" to "%1\$sを開始",
             "dashboardChangeActivity" to "アクティビティを変更",
             "dashboardThisWeek" to "今週",
@@ -6987,6 +7005,9 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "上次行程 · %1\$s",
             "worldTryHome" to "试试 2027 主屏幕",
+            "worldPausedBattery" to "省电模式开启时 3D 已暂停",
+            "worldPausedMotion" to "由于动画已关闭，3D 已暂停",
+            "worldShow3d" to "显示 3D",
             "dashboardStartPersona" to "开始%1\$s",
             "dashboardChangeActivity" to "更改活动",
             "dashboardThisWeek" to "本周",

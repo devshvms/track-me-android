@@ -35,6 +35,30 @@ import java.util.Calendar
 import java.util.Locale
 
 private const val PAGE = "file:///android_asset/world/world.html"
+internal const val WORLD_MAX_RETRIES = 2
+
+internal fun worldLoadTimeoutMillis(attempt: Int, lost: Boolean): Long {
+    val factor = attempt.coerceAtLeast(0) + 1L
+    return (if (lost) 2_000L else 5_000L) * factor
+}
+
+internal fun resolveWorldFallbackReason(
+    motion: Boolean,
+    battery: Boolean,
+    forceLive3D: Boolean,
+    failure: String?,
+): String? = when {
+    !forceLive3D && !motion -> "reduce_motion"
+    !forceLive3D && battery -> "battery"
+    else -> failure
+}
+
+internal fun loadCheckpointFallbackBitmap(context: Context, checkpointId: String?): android.graphics.Bitmap? {
+    if (checkpointId.isNullOrBlank() || checkpointId.contains('/') || checkpointId.contains("..")) return null
+    return runCatching {
+        context.assets.open("world/fallback/checkpoints/$checkpointId.webp").use { BitmapFactory.decodeStream(it) }
+    }.getOrNull()
+}
 
 // Month is zero-based, as in Calendar and the renderer. No location permission.
 internal fun fallbackFrame(data: JSONObject, country: String, month: Int, hour: Double): String? =
@@ -117,20 +141,41 @@ internal fun WorldSurface(
     onTap: (String) -> Unit, onTier: (String) -> Unit,
     postcardTargets: List<String> = emptyList(),
     onPostcardSnapshot: (id: String, url: String) -> Unit = { _, _ -> },
+    forceLive3D: Boolean = false,
+    onFallbackReason: (String?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var battery by remember { mutableStateOf(context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var webKey by remember { mutableIntStateOf(0) }
     var loaded by remember { mutableStateOf(false) }
     var rendered by remember { mutableStateOf(false) }
     var hostFrame by remember { mutableStateOf(false) }
     var lost by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
-    val fallback = when {
-        !motion -> "reduce_motion"
-        battery -> "battery"
-        else -> failure
+    val fallback = resolveWorldFallbackReason(
+        motion = motion,
+        battery = battery,
+        forceLive3D = forceLive3D,
+        failure = failure,
+    )
+    val latestOnFallbackReason by rememberUpdatedState(onFallbackReason)
+    LaunchedEffect(fallback) {
+        latestOnFallbackReason(fallback)
+    }
+    fun recordFailure(reason: String) {
+        if (attempt < WORLD_MAX_RETRIES) {
+            attempt++
+            webKey++
+            loaded = false
+            rendered = false
+            hostFrame = false
+            lost = false
+        } else {
+            failure = reason
+        }
     }
     // Emergency cover while decoding or if the bundled frame cannot be read.
     val art = when (progress.level) {
@@ -141,14 +186,19 @@ internal fun WorldSurface(
         5 -> R.drawable.progress_trail_enduring_desert
         else -> R.drawable.progress_trail_pathfinder_harbour
     }
+    val checkpointId = assets.trail.checkpoints.getOrNull((progress.done - 1).coerceAtLeast(0))?.id
     val cache = remember(assets) { File(context.cacheDir, "world-${assets.lang}.png") }
-    val frame by produceState<android.graphics.Bitmap?>(null, cache, fallback, running) {
+    val frame by produceState<android.graphics.Bitmap?>(null, cache, checkpointId, progress.done, fallback, running) {
         if (!running) return@produceState
         value = withContext(Dispatchers.IO) {
-            val cached = if (fallback == null && cache.isFile) {
+            val cached = if (cache.isFile) {
                 runCatching { BitmapFactory.decodeFile(cache.path) }.getOrNull()
             } else null
-            cached ?: loadFallbackFrameBitmap(context, assets)
+            cached ?: if (progress.done > 1) {
+                loadCheckpointFallbackBitmap(context, checkpointId)
+            } else {
+                loadFallbackFrameBitmap(context, assets) ?: loadCheckpointFallbackBitmap(context, checkpointId)
+            }
         }
     }
     @Composable fun cover(opacity: Float = 1f) {
@@ -165,6 +215,11 @@ internal fun WorldSurface(
             if (event == Lifecycle.Event.ON_STOP) running = false
             if (event == Lifecycle.Event.ON_START) {
                 battery = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                if (failure != null) {
+                    failure = null
+                    attempt = 0
+                    webKey++
+                }
                 running = true
             }
         }
@@ -205,7 +260,7 @@ internal fun WorldSurface(
                     if (rendered) latestTier(tier)
                 }
                 is WorldEvent.Tap -> latestTap(event.id)
-                WorldEvent.Failed -> failure = "no_webgl"
+                WorldEvent.Failed -> recordFailure("no_webgl")
                 WorldEvent.Lost -> lost = true
                 WorldEvent.Restored -> lost = false
                 is WorldEvent.SnapshotFailed -> {
@@ -259,15 +314,15 @@ internal fun WorldSurface(
             if (inFlightPostcard?.second === done) inFlightPostcard = null
         }
     }
-    val web = remember(bridge) {
+    val web = remember(bridge, webKey) {
         runCatching { localPage(context, bridge, {
             bridge.init(context.resources.displayMetrics.density, assets.lang, assets.strings, assets.data)
             loaded = true
-        }, { failure = "no_webgl" }) }.getOrNull()
+        }, { recordFailure("no_webgl") }) }.getOrNull()
     }
     if (web == null) {
         cover()
-        LaunchedEffect(Unit) { failure = "no_webgl" }
+        LaunchedEffect(webKey) { recordFailure("no_webgl") }
         return
     }
     DisposableEffect(web) {
@@ -298,10 +353,12 @@ internal fun WorldSurface(
             }
         }
     }
-    LaunchedEffect(running, loaded, rendered, lost, resolved, hostFrame) {
-        if (running && (lost || !loaded || !rendered || (resolved && !hostFrame))) {
-            delay(if (lost) 2000 else 5000)
-            failure = if (lost) "context_lost" else "no_webgl"
+    LaunchedEffect(running, loaded, rendered, lost, resolved, hostFrame, attempt, webKey) {
+        if (loaded && rendered && hostFrame && !lost) {
+            attempt = 0
+        } else if (running && (lost || !loaded || !rendered || (resolved && !hostFrame))) {
+            delay(worldLoadTimeoutMillis(attempt, lost))
+            recordFailure(if (lost) "context_lost" else "no_webgl")
         }
     }
     val alpha by animateFloatAsState(if (loaded && rendered && resolved && hostFrame && !lost) 0f else 1f, label = "World")

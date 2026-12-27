@@ -75,7 +75,6 @@ internal fun PostcardAlbumSection(
     states: List<PostcardState>,
     strings: AppStrings,
     store: PostcardStore,
-    fallbackBitmap: Bitmap?,
     refreshVersion: Int,
     formatMinutesToGo: (Int) -> String = { "$it min" },
     onSelect: (PostcardState) -> Unit,
@@ -118,7 +117,6 @@ internal fun PostcardAlbumSection(
                             total = states.size,
                             strings = strings,
                             store = store,
-                            fallbackBitmap = fallbackBitmap,
                             locale = locale,
                             refreshVersion = refreshVersion,
                             formatMinutesToGo = formatMinutesToGo,
@@ -141,7 +139,6 @@ private fun PostcardTile(
     total: Int,
     strings: AppStrings,
     store: PostcardStore,
-    fallbackBitmap: Bitmap?,
     locale: Locale,
     refreshVersion: Int,
     formatMinutesToGo: (Int) -> String,
@@ -150,12 +147,14 @@ private fun PostcardTile(
 ) {
     val shape = RoundedCornerShape(12.dp)
     if (state.unlocked) {
+        val appContext = LocalContext.current.applicationContext
         val name = Postcards.checkpointName(state.id, strings)
         val countLabel = Postcards.countLabel(state, total, strings, locale)
-        val thumb by produceState<Bitmap?>(null, state.id, refreshVersion) {
-            value = withContext(Dispatchers.IO) { store.loadCachedBitmap(state.id) }
+        val image by produceState<Bitmap?>(null, state.id, refreshVersion) {
+            value = withContext(Dispatchers.IO) {
+                store.loadCachedBitmap(state.id) ?: store.loadBundledCheckpointBitmap(appContext, state.id)
+            }
         }
-        val image = thumb ?: fallbackBitmap
         Box(
             modifier = modifier
                 .aspectRatio(0.8f)
@@ -175,9 +174,10 @@ private fun PostcardTile(
                     }
                 },
         ) {
-            if (image != null) {
+            val bmp = image
+            if (bmp != null) {
                 Image(
-                    bitmap = image.asImageBitmap(),
+                    bitmap = bmp.asImageBitmap(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -288,7 +288,6 @@ internal fun PostcardDetailDialog(
     total: Int,
     strings: AppStrings,
     store: PostcardStore,
-    fallbackBitmap: Bitmap?,
     passedPersona: RidePersona? = null,
     showPassedLine: Boolean = false,
     onSeenMarked: () -> Unit = {},
@@ -312,9 +311,10 @@ internal fun PostcardDetailDialog(
         }
     }
 
-    val framedBitmap by produceState<Bitmap?>(null, state.id, state.unlockDateMillis, name, line, countText, maxLineCount, fallbackBitmap) {
+    val framedBitmap by produceState<Bitmap?>(null, state.id, state.unlockDateMillis, name, line, countText, maxLineCount) {
+        val appContext = context.applicationContext
         value = withContext(Dispatchers.IO) {
-            val photo = store.loadCachedBitmap(state.id) ?: fallbackBitmap
+            val photo = store.loadCachedBitmap(state.id) ?: store.loadBundledCheckpointBitmap(appContext, state.id)
             Postcards.renderFramedBitmap(
                 photo = photo,
                 title = name,

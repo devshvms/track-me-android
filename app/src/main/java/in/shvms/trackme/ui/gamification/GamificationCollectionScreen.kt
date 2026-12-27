@@ -99,7 +99,6 @@ import `in`.shvms.trackme.ui.world.PostcardState
 import `in`.shvms.trackme.ui.world.PostcardStore
 import `in`.shvms.trackme.ui.world.Postcards
 import `in`.shvms.trackme.ui.world.WorldAssets
-import `in`.shvms.trackme.ui.world.loadFallbackFrameBitmap
 
 /**
  * TASK-276: My Progress as a route rather than a dial.
@@ -151,13 +150,13 @@ fun GamificationCollectionScreen(
             runCatching { WorldAssets(context.applicationContext, lang) }.getOrNull()
         }
     }
-    val fallbackBitmap by produceState<android.graphics.Bitmap?>(null, worldAssets) {
-        val loaded = worldAssets ?: run {
-            value = null
-            return@produceState
-        }
-        value = withContext(Dispatchers.IO) {
-            loadFallbackFrameBitmap(context.applicationContext, loaded)
+    LaunchedEffect(worldAssets, postcardStore, progressMinutes, showPostcards) {
+        val loaded = worldAssets ?: return@LaunchedEffect
+        val store = postcardStore ?: return@LaunchedEffect
+        if (!showPostcards) return@LaunchedEffect
+        val unlockedIds = loaded.trail.checkpoints.filter { it.at <= progressMinutes }.map { it.id }
+        if (store.seedExistingUnlockedIfNeeded(unlockedIds)) {
+            postcardVersion++
         }
     }
     val postcardStates = remember(worldAssets, postcardStore, progressMinutes, postcardVersion) {
@@ -215,7 +214,6 @@ fun GamificationCollectionScreen(
                                 states = postcardStates,
                                 strings = strings,
                                 store = postcardStore,
-                                fallbackBitmap = fallbackBitmap,
                                 refreshVersion = postcardVersion,
                                 formatMinutesToGo = { mins ->
                                     worldAssets?.text("world_min_to_go", mins) ?: "$mins min"
@@ -272,7 +270,6 @@ fun GamificationCollectionScreen(
                             states = postcardStates,
                             strings = strings,
                             store = postcardStore,
-                            fallbackBitmap = fallbackBitmap,
                             refreshVersion = postcardVersion,
                             formatMinutesToGo = { mins ->
                                 worldAssets?.text("world_min_to_go", mins) ?: "$mins min"
@@ -292,7 +289,6 @@ fun GamificationCollectionScreen(
             total = postcardStates.size,
             strings = strings,
             store = postcardStore,
-            fallbackBitmap = fallbackBitmap,
             passedPersona = latestPersona,
             showPassedLine = !openCard.seen,
             onSeenMarked = { postcardVersion++ },

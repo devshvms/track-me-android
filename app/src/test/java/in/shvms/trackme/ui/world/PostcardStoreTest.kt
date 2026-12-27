@@ -237,4 +237,66 @@ class PostcardStoreTest {
         assertTrue("Expected 25 & Dec without year in en-GB, got $gb", gb.contains("25") && gb.contains("Dec") && !gb.contains("2026"))
         assertTrue("Expected 25 & Dez without year in de, got $de", de.contains("25") && de.contains("Dez") && !de.contains("2026"))
     }
+
+    @Test
+    fun `seedExistingUnlockedIfNeeded marks all prior checkpoints seen except newest and is idempotent`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("test_postcards_seed_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val dir = File(app.cacheDir, "test_postcards_seed_cache").apply { deleteRecursively() }
+        val store = PostcardStore(prefs, dir)
+        val trail = loadTrail()
+        val pastDesertGate = trail.checkpoints.take(15).map { it.id }
+
+        assertTrue(store.seedExistingUnlockedIfNeeded(pastDesertGate))
+        val seededStates = Postcards.derive(trail, progressMinutes = 3000.0, seenIds = store.seenIds())
+        assertEquals(listOf("desertgate"), Postcards.unseenUnlocked(seededStates).map { it.id })
+
+        // Subsequent launch with a newly earned checkpoint must NOT auto-mark desertgate or mesa seen.
+        val afterMesa = trail.checkpoints.take(16).map { it.id }
+        assertFalse(store.seedExistingUnlockedIfNeeded(afterMesa))
+        val laterStates = Postcards.derive(trail, progressMinutes = 3600.0, seenIds = store.seenIds())
+        assertEquals(listOf("desertgate", "mesa"), Postcards.unseenUnlocked(laterStates).map { it.id })
+    }
+
+    @Test
+    fun `all 23 bundled checkpoint fallback webps exist and unknown id returns null`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("test_postcards_bundled_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val dir = File(app.cacheDir, "test_postcards_bundled_cache").apply { deleteRecursively() }
+        val store = PostcardStore(prefs, dir)
+        val trail = loadTrail()
+
+        assertEquals(23, trail.checkpoints.size)
+        val hashes = mutableSetOf<String>()
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        for (cp in trail.checkpoints) {
+            val bytes = app.assets.open("world/fallback/checkpoints/${cp.id}.webp").use { it.readBytes() }
+            assertTrue("Empty WebP for ${cp.id}", bytes.size > 1000)
+            val hash = md.digest(bytes).joinToString("") { "%02x".format(it) }
+            assertTrue("Duplicate WebP for ${cp.id}", hashes.add(hash))
+        }
+        assertNull(store.loadBundledCheckpointBitmap(app, "does_not_exist"))
+        assertNull(store.loadBundledCheckpointBitmap(app, "../marina"))
+    }
+
+    @Test
+    fun `world pause banner strings exist and are localized across 7 languages`() {
+        val en = getAppStrings("en")
+        assertEquals("3D is paused while power saving is on", en.worldPausedBattery)
+        assertEquals("3D is paused because animations are off", en.worldPausedMotion)
+        assertEquals("Show 3D", en.worldShow3d)
+        for (lang in SUPPORTED_LANGUAGE_CODES) {
+            val s = getAppStrings(lang)
+            assertTrue("worldPausedBattery blank in $lang", s.worldPausedBattery.isNotBlank())
+            assertTrue("worldPausedMotion blank in $lang", s.worldPausedMotion.isNotBlank())
+            assertTrue("worldShow3d blank in $lang", s.worldShow3d.isNotBlank())
+            if (lang != "en") {
+                assertFalse("worldPausedBattery English in $lang", s.worldPausedBattery == en.worldPausedBattery)
+                assertFalse("worldPausedMotion English in $lang", s.worldPausedMotion == en.worldPausedMotion)
+                assertFalse("worldShow3d English in $lang", s.worldShow3d == en.worldShow3d)
+            }
+        }
+    }
 }
