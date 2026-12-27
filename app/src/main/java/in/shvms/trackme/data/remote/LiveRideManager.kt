@@ -612,7 +612,13 @@ class LiveRideManager(
                     expiresAtMillis = group.expiresAtMillis,
                     notifiedWatchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.notifiedWatchersCount else local.notifiedWatchersCount,
                     syncRiders = syncRidersActive,
-                    allowsJoining = local.allowsJoining,
+                    // TASK-468: after process death `local` is a fresh state (joinable). The host's
+                    // choice survives with the share it was saved with.
+                    allowsJoining = if (group.isLeader && liveShare.status == LiveShareStatus.ACTIVE) {
+                        liveShare.allowsJoining
+                    } else {
+                        local.allowsJoining
+                    },
                 )
             }
             else -> local
@@ -666,6 +672,8 @@ class LiveRideManager(
                     allowsJoining = allowsJoining,
                 )
                 updateLocalState(activeState)
+                // Kept with the share so a restore after process death keeps it (TASK-468).
+                liveShareManager.setAllowsJoining(allowsJoining)
                 AnalyticsManager.trackLiveRideStarted(source)
                 Result.success(activeState)
             },
@@ -772,12 +780,16 @@ class LiveRideManager(
     /** Updates whether trusted watchers are notified when the active live ride stops. */
     fun setNotifyWatchersOnEnd(enabled: Boolean) = liveShareManager.setNotifyWatchersOnEnd(enabled)
 
-    /** Keeps the client-only "Let friends join" toggle for the current session; resets on new ride or stop. */
+    /**
+     * Keeps the client-only "Let friends join" toggle for the current session; resets on new ride or
+     * stop. Also kept with the active share, so it survives process death (TASK-468).
+     */
     fun setAllowsJoining(enabled: Boolean) {
         val current = localState.value
         if (current.allowsJoining != enabled) {
             updateLocalState(current.copy(allowsJoining = enabled))
         }
+        liveShareManager.setAllowsJoining(enabled)
     }
 }
 

@@ -1343,4 +1343,173 @@ class LiveRideManagerTest {
             server.stop(0)
         }
     }
+
+    // TASK-468 (Codex 27 Dec): "Let friends join" off must survive process death. Before the fix the
+    // restore rebuilt it from a fresh state (joinable), so a restored watch-only ride shared join links.
+    @Test
+    fun `allowsJoining off survives process death so the restored share link stays watch-only`() = runBlocking {
+        val now = System.currentTimeMillis()
+        val token = "AbCdEfGhIjKlMnOpQrStUv"
+        val context = RuntimeEnvironment.getApplication()
+        val activeStore = InMemoryActiveLiveShareSessionStore().apply {
+            save(
+                PersistedLiveShareSession(
+                    sessionId = "sess_kill_1",
+                    shareLink = "https://trackme.shvms.in/live/sess_kill_1",
+                    expiresAtMillis = now + 3_600_000L,
+                    startedAtMillis = now,
+                    stopOnRideEnd = false,
+                    notifyWatchersOnEnd = true,
+                    isLiveSharePrimary = false,
+                    notifiedWatchersCount = 0,
+                    sharedWatcherNames = emptyList(),
+                    pairedGroupId = "grp_kill_1",
+                    pairedJoinCode = "ABCDEF",
+                ),
+            )
+        }
+        // What the group store brings back after a kill: the host's paired group with its token.
+        val groupState = MutableStateFlow(
+            GroupSessionState(
+                status = GroupSessionStatus.LIVE,
+                groupId = "grp_kill_1",
+                isLeader = true,
+                inviteToken = token,
+                liveSessionId = "sess_kill_1",
+                expiresAtMillis = now + 3_600_000L,
+                roster = listOf(GroupWire.RosterEntry("host", "Alex", "AL", null)),
+            ),
+        )
+        val groupEndNotice = MutableStateFlow<GroupEndNotice?>(null)
+        // One app process: a share manager restored from the stores, and a Live ride manager over it.
+        fun process(): LiveRideManager {
+            val share = LiveShareManager(
+                baseUrl = "https://example.invalid",
+                tokenProvider = { "token" },
+                pendingStopStore = InMemoryPendingLiveShareStopStore(),
+                activeSessionStore = activeStore,
+            )
+            assertTrue(share.restore(hasPersistedActiveRide = true))
+            return LiveRideManager(
+                liveShareManager = share,
+                groupSessionManager = GroupSessionManager(GroupSessionStore(context)),
+                backend = RelayBackedFakeBackend(MutableStateFlow(LiveShareState()), groupState, groupEndNotice) { now },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                groupStateFlow = groupState,
+                groupEndNoticeFlow = groupEndNotice,
+                clockMillis = { now },
+            )
+        }
+
+        val first = process()
+        assertEquals(LiveRideStatus.ACTIVE, first.state.value.status)
+        first.setAllowsJoining(false)
+        assertFalse(first.state.value.allowsJoining)
+
+        // Process death: fresh managers over the same stores.
+        val restored = process().state.value
+        assertEquals(LiveRideStatus.ACTIVE, restored.status)
+        assertTrue(restored.shareLink!!.endsWith("#$token"))
+        assertFalse("Let friends join must survive process death", restored.allowsJoining)
+        val shareUrl = `in`.shvms.trackme.ui.live.effectiveShareUrl(
+            shareLink = restored.shareLink,
+            sessionId = restored.sessionId,
+            allowJoin = restored.allowsJoining,
+        )
+        assertEquals("https://trackme.shvms.in/live/sess_kill_1", shareUrl)
+    }
+
+    @Test
+    fun `saved share keeps allowsJoining and a session saved without it restores watch-only`() {
+        val context = RuntimeEnvironment.getApplication()
+        val store = SharedPreferencesActiveLiveShareSessionStore(context).apply { clear() }
+        val now = System.currentTimeMillis()
+        val session = PersistedLiveShareSession(
+            sessionId = "sess_saved_1",
+            shareLink = "https://trackme.shvms.in/live/sess_saved_1",
+            expiresAtMillis = now + 3_600_000L,
+            startedAtMillis = now,
+            stopOnRideEnd = false,
+            notifyWatchersOnEnd = true,
+            isLiveSharePrimary = false,
+            notifiedWatchersCount = 0,
+            sharedWatcherNames = emptyList(),
+            pairedGroupId = "grp_saved_1",
+            pairedJoinCode = "ABCDEF",
+            allowsJoining = false,
+        )
+        store.save(session)
+        assertFalse(store.load(now)!!.allowsJoining)
+        store.save(session.copy(allowsJoining = true))
+        assertTrue(store.load(now)!!.allowsJoining)
+
+        // A share saved by 1.9.8 (138), before the key existed, restores watch-only, as iOS does.
+        val prefs = context.getSharedPreferences(
+            SharedPreferencesPendingLiveShareStopStore.PREFS_NAME,
+            android.content.Context.MODE_PRIVATE,
+        )
+        val saved = JSONObject(prefs.getString("active_session", null)!!).apply { remove("allowsJoining") }
+        prefs.edit().putString("active_session", saved.toString()).commit()
+        assertFalse(store.load(now)!!.allowsJoining)
+        store.clear()
+    }
+
+    @Test
+    fun `allowsJoining off before start is kept with the started share`() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/") { exchange ->
+            val path = exchange.requestURI.path
+            exchange.requestBody.readBytes()
+            val body = when (path) {
+                "/api/track/start" ->
+                    """{"sessionId":"sess-join-off","shareLink":"https://trackme.shvms.in/live/sess-join-off","expiresAt":"$expiresAtIso","notifiedWatchersCount":0}"""
+                else -> """{"success":true}"""
+            }.toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val groupStore = GroupSessionStore(context).apply { clear() }
+            val activeStore = InMemoryActiveLiveShareSessionStore()
+            val liveShareManager = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                pendingStopStore = InMemoryPendingLiveShareStopStore(),
+                activeSessionStore = activeStore,
+            )
+            val groupSessionManager = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val manager = LiveRideManager(
+                liveShareManager = liveShareManager,
+                groupSessionManager = groupSessionManager,
+                backend = PairedLiveRideBackend(liveShareManager, groupSessionManager) { "uid-host" },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            )
+
+            manager.setAllowsJoining(false)
+            assertTrue(
+                manager.startAsHost(
+                    activity = LiveRideActivity.WALK,
+                    durationMinutes = 60,
+                    source = LiveRideStartSource.START_SHEET,
+                    username = "Alex",
+                    photoUrl = null,
+                ).isSuccess,
+            )
+            assertFalse(liveShareManager.state.value.allowsJoining)
+            assertFalse("The saved share must keep joining off", activeStore.load()!!.allowsJoining)
+        } finally {
+            server.stop(0)
+        }
+    }
 }

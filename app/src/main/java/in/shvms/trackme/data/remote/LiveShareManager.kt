@@ -69,6 +69,12 @@ data class LiveShareState(
     val lastSuccessfulLocationElapsed: Long? = null,
     val locationDegradedSinceElapsed: Long? = null,
     val lastLocationFailureKind: GroupPresencePolicy.FailureKind? = null,
+    /**
+     * TASK-468: the Live ride's "Let friends join", kept with the share so a restore after process
+     * death keeps the rider's choice (iOS keeps it the same way, `LiveShareRecovery.allowsJoining`).
+     * A new share starts joinable, as a new ride does.
+     */
+    val allowsJoining: Boolean = true,
 )
 
 class LiveShareHttpException(
@@ -253,6 +259,7 @@ internal data class PersistedLiveShareSession(
     val sharedWatcherNames: List<String>,
     val pairedGroupId: String?,
     val pairedJoinCode: String?,
+    val allowsJoining: Boolean = true,
 )
 
 internal interface ActiveLiveShareSessionStore {
@@ -324,6 +331,7 @@ internal class SharedPreferencesActiveLiveShareSessionStore(
             put("sharedWatcherNames", namesArray)
             if (session.pairedGroupId != null) put("pairedGroupId", session.pairedGroupId)
             if (session.pairedJoinCode != null) put("pairedJoinCode", session.pairedJoinCode)
+            put("allowsJoining", session.allowsJoining)
         }
         // commit(), not apply(): written on the live-share start/update path so it survives a sudden kill.
         prefs.edit().putString(KEY_ACTIVE_SESSION, json.toString()).commit()
@@ -365,6 +373,9 @@ internal class SharedPreferencesActiveLiveShareSessionStore(
             pairedJoinCode = obj.optString("pairedJoinCode").takeIf {
                 obj.has("pairedJoinCode") && !obj.isNull("pairedJoinCode") && it.isNotBlank()
             },
+            // A session saved before this key existed restores watch-only, as iOS does
+            // (`stored.allowsJoining ?? false`): never more open than the rider may have chosen.
+            allowsJoining = obj.optBoolean("allowsJoining", false),
         )
     }
 
@@ -552,6 +563,7 @@ class LiveShareManager internal constructor(
                         liveRideRiders = if (isPaired) 1 else null,
                         liveRideSyncRiders = if (isPaired) false else null,
                         pairedRelayGone = false,
+                        allowsJoining = persisted.allowsJoining,
                     )
                     restored = true
                 }
@@ -662,6 +674,7 @@ class LiveShareManager internal constructor(
                 sharedWatcherNames = state.sharedWatcherNames,
                 pairedGroupId = state.pairedGroupId,
                 pairedJoinCode = state.pairedJoinCode,
+                allowsJoining = state.allowsJoining,
             ),
         )
     }
@@ -1169,6 +1182,18 @@ class LiveShareManager internal constructor(
         val current = _state.value
         if (current.status == LiveShareStatus.ACTIVE && current.notifyWatchersOnEnd != enabled) {
             val updated = current.copy(notifyWatchersOnEnd = enabled)
+            _state.value = updated
+            if (updated.sessionId != null) {
+                persistActiveSession(updated)
+            }
+        }
+    }
+
+    /** TASK-468: keeps the Live ride's "Let friends join" with the active share so a restore keeps it. */
+    fun setAllowsJoining(enabled: Boolean) {
+        val current = _state.value
+        if (current.status == LiveShareStatus.ACTIVE && current.allowsJoining != enabled) {
+            val updated = current.copy(allowsJoining = enabled)
             _state.value = updated
             if (updated.sessionId != null) {
                 persistActiveSession(updated)
