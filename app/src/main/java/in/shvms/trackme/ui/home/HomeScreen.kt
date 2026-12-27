@@ -224,6 +224,7 @@ fun HomeScreen(
     var pendingDirectLiveShareNotifyOnEnd by remember { mutableStateOf(true) }
     var showFullRideHudForPrimaryShare by rememberSaveable { mutableStateOf(false) }
     var openSharesheetOnLiveShareReady by remember { mutableStateOf(false) }
+    var pendingWatchOnlyNotice by rememberSaveable { mutableStateOf(false) }
     val messenger = rememberMessenger()
     val mapStyle = rememberMapStyle()
     val app = context.applicationContext as TrackMeApp
@@ -288,6 +289,7 @@ fun HomeScreen(
     var isLifecycleVisible by remember { mutableStateOf(true) }
     var thermalLevel by remember { mutableStateOf(`in`.shvms.trackme.domain.tracking.ThermalLevel.NOMINAL) }
     val isInteractiveMapState = rememberUpdatedState(isInteractiveMap)
+    val watchOnlyNoticeState = rememberUpdatedState(strings.liveRideWatchOnlyNotice)
     DisposableEffect(lifecycleOwner, context) {
         val powerManager = context.getSystemService(android.os.PowerManager::class.java)
         val thermalListener = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && powerManager != null) {
@@ -313,6 +315,10 @@ fun HomeScreen(
             isLifecycleVisible = nextVisible
             app.trackingManager.setMapVisible(isInteractiveMapState.value && nextVisible)
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (pendingWatchOnlyNotice) {
+                    pendingWatchOnlyNotice = false
+                    messenger.show(watchOnlyNoticeState.value, duration = SnackbarDuration.Long)
+                }
                 val fineNow = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.ACCESS_FINE_LOCATION
@@ -499,12 +505,12 @@ fun HomeScreen(
     fun shareLiveRideLink(
         state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
         urlOverride: String? = null,
-    ) {
+    ): Boolean {
         val shareLink = urlOverride ?: `in`.shvms.trackme.ui.live.effectiveShareUrl(
             shareLink = state.shareLink,
             sessionId = state.sessionId,
             allowJoin = state.allowsJoining,
-        ) ?: return
+        ) ?: return false
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, strings.liveRideTitle)
@@ -521,6 +527,7 @@ fun HomeScreen(
             watchersCount = state.watchersCount,
         )
         context.startActivity(Intent.createChooser(sendIntent, strings.liveRideTitle))
+        return true
     }
 
     // §8's "clear notice", on Home as well as in the Community tab.
@@ -1554,11 +1561,17 @@ fun HomeScreen(
                             )
                             result.onSuccess { started ->
                                 copyLiveRideLink(showToast = false, state = started)
-                                if (autoWatchers.isEmpty()) {
+                                val openedChooser = if (autoWatchers.isEmpty()) {
                                     shareLiveRideLink(state = started)
+                                } else {
+                                    false
                                 }
                                 if (started.groupId == null) {
-                                    messenger.show(strings.liveRideWatchOnlyNotice, duration = SnackbarDuration.Long)
+                                    if (openedChooser) {
+                                        pendingWatchOnlyNotice = true
+                                    } else {
+                                        messenger.show(strings.liveRideWatchOnlyNotice, duration = SnackbarDuration.Long)
+                                    }
                                 }
                             }.onFailure { err ->
                                 messenger.show(
@@ -2053,7 +2066,11 @@ fun HomeScreen(
                         sessionActive = true,
                         sessionStartedElapsed = groupSession.sessionStartedElapsed,
                         lastSuccessfulSyncElapsed = groupSession.lastSuccessfulSyncElapsed,
-                        lastOwnPositionAckElapsed = groupSession.lastOwnPositionAckElapsed,
+                        lastOwnPositionAckElapsed = if (groupSession.isDemandSyncSuspended) {
+                            uiState.liveShareState.lastSuccessfulLocationElapsed
+                        } else {
+                            groupSession.lastOwnPositionAckElapsed
+                        },
                         lastFailureKind = groupSession.lastSyncFailureKind,
                         isSharingPosition = groupSession.isSharingPosition,
                         isRideRecording = uiState.trackingState != TrackingState.IDLE,
@@ -2062,6 +2079,9 @@ fun HomeScreen(
                         syncIntervalSec = groupSession.syncIntervalSec,
                         nowElapsed = presenceTick,
                         demandSyncSuspended = groupSession.isDemandSyncSuspended,
+                        lastSuccessfulLocationElapsed = uiState.liveShareState.lastSuccessfulLocationElapsed,
+                        locationDegradedSinceElapsed = uiState.liveShareState.locationDegradedSinceElapsed,
+                        lastLocationFailureKind = uiState.liveShareState.lastLocationFailureKind,
                     ),
                 )
                 // The shield is suppressed only for the states that contradict it — a status

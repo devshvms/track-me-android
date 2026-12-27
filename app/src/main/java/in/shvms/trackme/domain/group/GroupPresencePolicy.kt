@@ -111,10 +111,13 @@ object GroupPresencePolicy {
         val nowElapsed: Long,
         /**
          * True while a paired Live ride host has no other riders in the group and encrypted group
-         * sync is intentionally paused (`liveRide.syncRiders == false`). Prevents a false
-         * "unavailable · retrying" pill while `/location` uploads continue healthy.
+         * sync is intentionally paused (`liveRide.syncRiders == false`). Upload health comes from
+         * the live-share `/location` fields below instead of group sync.
          */
         val demandSyncSuspended: Boolean = false,
+        val lastSuccessfulLocationElapsed: Long? = null,
+        val locationDegradedSinceElapsed: Long? = null,
+        val lastLocationFailureKind: FailureKind? = null,
     )
 
     /**
@@ -147,7 +150,12 @@ object GroupPresencePolicy {
             input.selfStatus?.isAlert == true && !input.selfStatusAcknowledged
 
         if (paused) {
-            val cause = if (input.lastFailureKind == FailureKind.NO_INTERNET) Cause.LOCAL else Cause.RELAY
+            val effectiveFailureKind = if (input.demandSyncSuspended) {
+                input.lastLocationFailureKind
+            } else {
+                input.lastFailureKind
+            }
+            val cause = if (effectiveFailureKind == FailureKind.NO_INTERNET) Cause.LOCAL else Cause.RELAY
             // The composed case. An undelivered alert is the most consequential true thing on
             // screen, so it displaces the "last shared" clause rather than queueing behind it.
             if (alertUndelivered) {
@@ -174,7 +182,11 @@ object GroupPresencePolicy {
      * here would have left them silently believing they were visible.
      */
     private fun isPaused(input: Input): Boolean {
-        if (input.demandSyncSuspended) return false
+        if (input.demandSyncSuspended) {
+            val failedSince = input.locationDegradedSinceElapsed ?: return false
+            val reference = input.lastSuccessfulLocationElapsed ?: failedSince
+            return (input.nowElapsed - reference) >= pauseThresholdMillis(input.syncIntervalSec)
+        }
         val reference = input.lastSuccessfulSyncElapsed ?: input.sessionStartedElapsed
         return (input.nowElapsed - reference) >= pauseThresholdMillis(input.syncIntervalSec)
     }
