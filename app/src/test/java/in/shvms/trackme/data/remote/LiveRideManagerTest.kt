@@ -1343,4 +1343,151 @@ class LiveRideManagerTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `allowsJoining false survives process kill and resets after restored session ends`() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """
+                {
+                  "sessionId": "sess-watchonly-kill",
+                  "groupId": "grp-watchonly-kill",
+                  "joinCode": "654321",
+                  "shareLink": "https://trackme.shvms.in/live/sess-watchonly-kill",
+                  "expiresAt": "$expiresAtIso",
+                  "notifiedWatchersCount": 0
+                }
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-watchonly-kill/stop") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/group/sync") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"ok":true,"rev":1,"roster":[]}""".toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val pendingStore = InMemoryPendingLiveShareStopStore()
+            val activeStore = InMemoryActiveLiveShareSessionStore()
+            val groupStore = GroupSessionStore(context)
+            groupStore.clear()
+
+            val ls1 = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            val gm1 = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val lr1 = LiveRideManager(
+                liveShareManager = ls1,
+                groupSessionManager = gm1,
+                backend = PairedLiveRideBackend(ls1, gm1) { "uid-host" },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            )
+            lr1.setAllowsJoining(false)
+            assertTrue(lr1.startAsHost(LiveRideActivity.CYCLE, 60, LiveRideStartSource.START_SHEET, "Alex", null).isSuccess)
+            assertFalse("persisted session must record allowsJoining=false", activeStore.load()!!.allowsJoining)
+
+            // Simulate process death & relaunch.
+            val ls2 = LiveShareManager(
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                pendingStopStore = pendingStore,
+                activeSessionStore = activeStore,
+            ).apply {
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+            val gm2 = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val lr2 = LiveRideManager(
+                liveShareManager = ls2,
+                groupSessionManager = gm2,
+                backend = PairedLiveRideBackend(ls2, gm2) { "uid-host" },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            )
+            assertTrue(ls2.restore(hasPersistedActiveRide = true))
+            assertTrue(gm2.restore())
+
+            assertFalse("restored host must keep allowsJoining=false", lr2.state.value.allowsJoining)
+            val restoredShareUrl = `in`.shvms.trackme.ui.live.effectiveShareUrl(
+                shareLink = lr2.state.value.shareLink,
+                sessionId = lr2.state.value.sessionId,
+                allowJoin = lr2.state.value.allowsJoining,
+            )
+            assertEquals("https://trackme.shvms.in/live/sess-watchonly-kill", restoredShareUrl)
+            assertFalse("outbound restored share url must omit #token", restoredShareUrl!!.contains('#'))
+
+            // Stopping the restored session resets allowsJoining back to true for the next ride.
+            assertTrue(lr2.stopOrLeave(LiveRideLeaveReason.RIDER_STOPPED).isSuccess)
+            assertTrue(lr2.state.value.allowsJoining)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `legacy persisted live share without allowsJoining key restores fail-closed watch-only`() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences(SharedPreferencesPendingLiveShareStopStore.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val futureMs = System.currentTimeMillis() + 3_600_000L
+        prefs.edit().putString(
+            "active_session",
+            """
+            {
+              "sessionId": "sess-legacy",
+              "shareLink": "https://trackme.shvms.in/live/sess-legacy#tok",
+              "expiresAtMillis": $futureMs,
+              "startedAtMillis": ${futureMs - 60_000L},
+              "stopOnRideEnd": true,
+              "notifyWatchersOnEnd": true,
+              "isLiveSharePrimary": false,
+              "notifiedWatchersCount": 0,
+              "sharedWatcherNames": [],
+              "pairedGroupId": "grp-legacy",
+              "pairedJoinCode": "111222"
+            }
+            """.trimIndent(),
+        ).commit()
+        val store = SharedPreferencesActiveLiveShareSessionStore(context)
+        val loaded = store.load()
+        assertNotNull(loaded)
+        assertFalse("legacy record missing allowsJoining must fail closed to false", loaded!!.allowsJoining)
+        store.clear()
+    }
 }

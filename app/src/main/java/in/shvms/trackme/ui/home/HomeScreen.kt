@@ -287,7 +287,7 @@ fun HomeScreen(
     // Keep the existing dashboard whenever it owns an actionable notice or a live session.
     val canSwitchHome = presentationMode == HomePresentationMode.IDLE_DASHBOARD &&
         !showDiscardRideDialog && !showStandbyOneTapNotice && !locationPermissionRevokedNotice &&
-        !uiState.isStandbyActive &&
+        !uiState.isStandbyActive && (rxLiveRide || activeWatcherInvite == null) &&
         uiState.liveShareState.status != LiveShareStatus.ACTIVE &&
         uiState.liveShareState.status != LiveShareStatus.STARTING
     val showWorld = worldEnabled && canSwitchHome

@@ -200,7 +200,7 @@ internal fun WorldHomeScreen(
                 }
                 }
             }
-            if (watcherInboxInvite != null && replayFrom == null) {
+            if (rxLiveRide && watcherInboxInvite != null && replayFrom == null) {
                 `in`.shvms.trackme.ui.live.LiveRideInviteCard(
                     invite = watcherInboxInvite,
                     strings = strings,

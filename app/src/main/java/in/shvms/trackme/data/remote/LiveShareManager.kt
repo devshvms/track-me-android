@@ -66,6 +66,7 @@ data class LiveShareState(
     val liveRideRiders: Int? = null,
     val liveRideSyncRiders: Boolean? = null,
     val pairedRelayGone: Boolean = false,
+    val allowsJoining: Boolean = true,
     val lastSuccessfulLocationElapsed: Long? = null,
     val locationDegradedSinceElapsed: Long? = null,
     val lastLocationFailureKind: GroupPresencePolicy.FailureKind? = null,
@@ -253,6 +254,7 @@ internal data class PersistedLiveShareSession(
     val sharedWatcherNames: List<String>,
     val pairedGroupId: String?,
     val pairedJoinCode: String?,
+    val allowsJoining: Boolean = false,
 )
 
 internal interface ActiveLiveShareSessionStore {
@@ -324,6 +326,7 @@ internal class SharedPreferencesActiveLiveShareSessionStore(
             put("sharedWatcherNames", namesArray)
             if (session.pairedGroupId != null) put("pairedGroupId", session.pairedGroupId)
             if (session.pairedJoinCode != null) put("pairedJoinCode", session.pairedJoinCode)
+            put("allowsJoining", session.allowsJoining)
         }
         // commit(), not apply(): written on the live-share start/update path so it survives a sudden kill.
         prefs.edit().putString(KEY_ACTIVE_SESSION, json.toString()).commit()
@@ -365,6 +368,8 @@ internal class SharedPreferencesActiveLiveShareSessionStore(
             pairedJoinCode = obj.optString("pairedJoinCode").takeIf {
                 obj.has("pairedJoinCode") && !obj.isNull("pairedJoinCode") && it.isNotBlank()
             },
+            // Fail closed to watch-only when restoring a legacy record written before this field existed.
+            allowsJoining = obj.optBoolean("allowsJoining", false),
         )
     }
 
@@ -552,6 +557,7 @@ class LiveShareManager internal constructor(
                         liveRideRiders = if (isPaired) 1 else null,
                         liveRideSyncRiders = if (isPaired) false else null,
                         pairedRelayGone = false,
+                        allowsJoining = persisted.allowsJoining,
                     )
                     restored = true
                 }
@@ -662,6 +668,7 @@ class LiveShareManager internal constructor(
                 sharedWatcherNames = state.sharedWatcherNames,
                 pairedGroupId = state.pairedGroupId,
                 pairedJoinCode = state.pairedJoinCode,
+                allowsJoining = state.allowsJoining,
             ),
         )
     }
@@ -1169,6 +1176,18 @@ class LiveShareManager internal constructor(
         val current = _state.value
         if (current.status == LiveShareStatus.ACTIVE && current.notifyWatchersOnEnd != enabled) {
             val updated = current.copy(notifyWatchersOnEnd = enabled)
+            _state.value = updated
+            if (updated.sessionId != null) {
+                persistActiveSession(updated)
+            }
+        }
+    }
+
+    /** Persists the host's "Let friends join" toggle across process death for the active session. */
+    fun setAllowsJoining(enabled: Boolean) {
+        val current = _state.value
+        if (current.status == LiveShareStatus.ACTIVE && current.allowsJoining != enabled) {
+            val updated = current.copy(allowsJoining = enabled)
             _state.value = updated
             if (updated.sessionId != null) {
                 persistActiveSession(updated)
