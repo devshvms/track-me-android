@@ -355,6 +355,36 @@ internal class PostcardStore(
         return runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
     }
 
+    /**
+     * Loads the bundled pre-rendered picture for [id] from `world/fallback/checkpoints/<id>.webp`.
+     * Never falls back to the starting-city frame for another place.
+     */
+    fun loadBundledCheckpointBitmap(context: Context, id: String): Bitmap? {
+        if (id.isBlank() || id.contains('/') || id.contains("..")) return null
+        return runCatching {
+            context.assets.open("world/fallback/checkpoints/$id.webp").use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+    }
+
+    /**
+     * On the first launch with postcards, marks every already-unlocked checkpoint except the
+     * newest one as seen so returning riders do not get a backlog of "New" tags.
+     * Idempotent: returns `false` on subsequent calls once initialized.
+     */
+    fun seedExistingUnlockedIfNeeded(unlockedIds: List<String>): Boolean {
+        if (prefs.getBoolean(KEY_SEEN_INITIALIZED, false)) return false
+        val editor = prefs.edit().putBoolean(KEY_SEEN_INITIALIZED, true)
+        val toMarkSeen = if (unlockedIds.size > 1) unlockedIds.dropLast(1) else emptyList()
+        val current = seenIds()
+        val next = current + toMarkSeen
+        val changed = next.size != current.size
+        if (changed) {
+            editor.putStringSet(KEY_SEEN, next)
+        }
+        editor.apply()
+        return changed
+    }
+
     fun sharePostcardIntent(
         context: Context,
         state: PostcardState,
@@ -378,6 +408,7 @@ internal class PostcardStore(
 
     companion object {
         private const val KEY_SEEN = "seen_ids"
+        private const val KEY_SEEN_INITIALIZED = "seen_initialized"
         private const val KEY_DATE_PREFIX = "date_"
     }
 }

@@ -115,4 +115,37 @@ class WorldHomeScreenTest {
         assertEquals(true, isFreshHomeInstall(3000, 63000))
         assertEquals(false, isFreshHomeInstall(3000, 63001))
     }
+
+    @Test fun fallbackPolicyRespectsForceLive3DOverrideAndStillSurfacesFailures() {
+        assertEquals("reduce_motion", resolveWorldFallbackReason(motion = false, battery = false, forceLive3D = false, failure = null))
+        assertEquals("battery", resolveWorldFallbackReason(motion = true, battery = true, forceLive3D = false, failure = null))
+        assertEquals(null, resolveWorldFallbackReason(motion = false, battery = true, forceLive3D = true, failure = null))
+        assertEquals("no_webgl", resolveWorldFallbackReason(motion = false, battery = true, forceLive3D = true, failure = "no_webgl"))
+        assertEquals("context_lost", resolveWorldFallbackReason(motion = true, battery = false, forceLive3D = false, failure = "context_lost"))
+    }
+
+    @Test fun retryTimeoutsEscalateForSlowStartAndContextLoss() {
+        assertEquals(5_000L, worldLoadTimeoutMillis(attempt = 0, lost = false))
+        assertEquals(10_000L, worldLoadTimeoutMillis(attempt = 1, lost = false))
+        assertEquals(15_000L, worldLoadTimeoutMillis(attempt = 2, lost = false))
+        assertEquals(2_000L, worldLoadTimeoutMillis(attempt = 0, lost = true))
+        assertEquals(4_000L, worldLoadTimeoutMillis(attempt = 1, lost = true))
+        assertEquals(6_000L, worldLoadTimeoutMillis(attempt = 2, lost = true))
+    }
+
+    @Test fun pausedMotionBannerShowsReasonAndShow3DAction() {
+        val strings = AppStrings()
+        rule.setContent {
+            WorldHomeScreen(
+                summary = HomeDashboardSummary.empty(0), resolved = true, language = "en", motion = false,
+                mode = "Walk", onStart = {}, onMode = {}, onHistory = {},
+                onSelectWorld = {}, imperial = false, onSettings = {}, onProgress = {},
+            )
+        }
+        rule.waitUntil(10000) {
+            rule.onAllNodesWithText(strings.worldPausedMotion).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText(strings.worldPausedMotion).assertIsDisplayed()
+        rule.onNodeWithText(strings.worldShow3d).assertIsDisplayed()
+    }
 }

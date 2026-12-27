@@ -78,6 +78,14 @@ internal fun WorldHomeScreen(
     var postcardVersion by remember { mutableIntStateOf(0) }
     var selectedPostcard by remember { mutableStateOf<PostcardState?>(null) }
     val progress = trail.at(summary.gamificationActiveDurationMillis / 60000.0)
+    val unlockedIds = remember(trail, progress.minutes) {
+        trail.checkpoints.filter { it.at <= progress.minutes }.map { it.id }
+    }
+    LaunchedEffect(resolved, unlockedIds) {
+        if (resolved && postcardStore.seedExistingUnlockedIfNeeded(unlockedIds)) {
+            postcardVersion++
+        }
+    }
     val postcardStates = remember(trail, progress.minutes, postcardVersion) {
         Postcards.derive(
             trail = trail,
@@ -88,12 +96,12 @@ internal fun WorldHomeScreen(
     }
     val unseenPostcards = remember(postcardStates) { Postcards.unseenUnlocked(postcardStates) }
     val missingPostcardSnapshots = remember(postcardStates, postcardVersion) {
-        postcardStates.filter { it.unlocked && !postcardStore.hasCachedImage(it.id) }.map { it.id }
-    }
-    val fallbackBitmap by produceState<android.graphics.Bitmap?>(null, assets) {
-        value = withContext(Dispatchers.IO) { loadFallbackFrameBitmap(context.applicationContext, assets) }
+        // Bundled WebPs cover all checkpoints; capture only the newest unlocked card live to avoid a startup burst.
+        postcardStates.filter { it.unlocked && !postcardStore.hasCachedImage(it.id) }.takeLast(1).map { it.id }
     }
     val scope = rememberCoroutineScope()
+    var forceLive3D by remember { mutableStateOf(false) }
+    var fallbackReason by remember { mutableStateOf<String?>(null) }
     var goal by remember { mutableIntStateOf(prefs.getInt("goal", 3).coerceIn(1, 7)) }
     val week = WeekRing(summary.currentWeek.activityCount, goal)
     val level = listOf(strings.gamificationLevel1, strings.gamificationLevel2, strings.gamificationLevel3,
@@ -170,6 +178,8 @@ internal fun WorldHomeScreen(
                         }
                     }
                 },
+                forceLive3D = forceLive3D,
+                onFallbackReason = { fallbackReason = it },
             )
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 28.dp)) {
@@ -198,6 +208,40 @@ internal fun WorldHomeScreen(
                 FilledIconButton(colors = icons, onClick = { open("settings", onSettings) }) {
                     Icon(Icons.Default.Settings, strings.navSettings)
                 }
+                }
+            }
+            if (!forceLive3D && (fallbackReason == "battery" || fallbackReason == "reduce_motion")) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ink.copy(alpha = 0.88f),
+                    contentColor = Color.White,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (fallbackReason == "battery") strings.worldPausedBattery else strings.worldPausedMotion,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { forceLive3D = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = strings.worldShow3d,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = glow,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
             if (rxLiveRide && watcherInboxInvite != null && replayFrom == null) {
@@ -361,7 +405,6 @@ internal fun WorldHomeScreen(
             total = postcardStates.size,
             strings = strings,
             store = postcardStore,
-            fallbackBitmap = fallbackBitmap,
             passedPersona = summary.latestActivity?.persona,
             showPassedLine = true,
             onSeenMarked = { postcardVersion++ },
