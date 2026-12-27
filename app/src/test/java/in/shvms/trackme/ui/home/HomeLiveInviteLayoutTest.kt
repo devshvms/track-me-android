@@ -97,7 +97,9 @@ class HomeLiveInviteLayoutTest {
         insight = null,
     )
 
-    private fun outDir(): File = File("/Users/shvms/future/track-me-workspace/qa/1.9.8/p0-2054").apply { mkdirs() }
+    // Review screenshots go to the module's build folder (the test's working directory), so the
+    // tests also run on CI runners, where a path on a developer's machine does not exist.
+    private fun outDir(): File = File("build/test-screens/p0-2054").apply { mkdirs() }
 
     private fun savePng(name: String) {
         val global = Class.forName("android.view.WindowManagerGlobal")
