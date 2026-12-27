@@ -1295,6 +1295,8 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveShareBodyRun: String = s("liveShareBodyRun", "Anyone with the link can watch you on a map. Friends with TrackMe can also join and run with you.")
     val liveShareBodyRide: String = s("liveShareBodyRide", "Anyone with the link can watch you on a map. Friends with TrackMe can also join and ride with you.")
     val liveShareBodyDrive: String = s("liveShareBodyDrive", "Anyone with the link can watch you on a map. Friends with TrackMe can also join and drive with you.")
+    val liveShareBodyWatchOnly: String = s("liveShareBodyWatchOnly", "Anyone with the link can watch you on a map.")
+    val liveShareMessageWatchOnly: String = s("liveShareMessageWatchOnly", "Watch me live on the map: %1\$s")
     val liveShareCopy: String = s("liveShareCopy", "Copy")
     val liveShareCopied: String = s("liveShareCopied", "Link copied")
     val liveShareLink: String = s("liveShareLink", "Share link")
@@ -2461,6 +2463,8 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveShareBodyRun" to "Cualquiera con el enlace puede verte en un mapa. Tus amigos con TrackMe también pueden unirse y correr contigo.",
             "liveShareBodyRide" to "Cualquiera con el enlace puede verte en un mapa. Tus amigos con TrackMe también pueden unirse y rodar contigo.",
             "liveShareBodyDrive" to "Cualquiera con el enlace puede verte en un mapa. Tus amigos con TrackMe también pueden unirse y conducir contigo.",
+            "liveShareBodyWatchOnly" to "Cualquiera con el enlace puede verte en un mapa.",
+            "liveShareMessageWatchOnly" to "Sígueme en vivo en el mapa: %1\$s",
             "liveShareCopy" to "Copiar",
             "liveShareCopied" to "Enlace copiado",
             "liveShareLink" to "Compartir enlace",
@@ -3580,6 +3584,8 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveShareBodyRun" to "Toute personne ayant le lien peut vous suivre sur une carte. Vos amis qui ont TrackMe peuvent aussi vous rejoindre et courir avec vous.",
             "liveShareBodyRide" to "Toute personne ayant le lien peut vous suivre sur une carte. Vos amis qui ont TrackMe peuvent aussi vous rejoindre et rouler avec vous.",
             "liveShareBodyDrive" to "Toute personne ayant le lien peut vous suivre sur une carte. Vos amis qui ont TrackMe peuvent aussi vous rejoindre et conduire avec vous.",
+            "liveShareBodyWatchOnly" to "Toute personne ayant le lien peut vous suivre sur une carte.",
+            "liveShareMessageWatchOnly" to "Suivez-moi en direct sur la carte : %1\$s",
             "liveShareCopy" to "Copier",
             "liveShareCopied" to "Lien copié",
             "liveShareLink" to "Partager le lien",
@@ -4699,6 +4705,8 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveShareBodyRun" to "Alle mit dem Link sehen dich auf einer Karte. Freunde mit TrackMe können auch mitlaufen.",
             "liveShareBodyRide" to "Alle mit dem Link sehen dich auf einer Karte. Freunde mit TrackMe können auch mitfahren.",
             "liveShareBodyDrive" to "Alle mit dem Link sehen dich auf einer Karte. Freunde mit TrackMe können auch mitfahren.",
+            "liveShareBodyWatchOnly" to "Alle mit dem Link sehen dich auf einer Karte.",
+            "liveShareMessageWatchOnly" to "Verfolge mich live auf der Karte: %1\$s",
             "liveShareCopy" to "Kopieren",
             "liveShareCopied" to "Link kopiert",
             "liveShareLink" to "Link teilen",
@@ -5818,6 +5826,8 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveShareBodyRun" to "लिंक वाला कोई भी आपको मैप पर देख सकता है। TrackMe वाले दोस्त जुड़कर आपके साथ दौड़ भी सकते हैं।",
             "liveShareBodyRide" to "लिंक वाला कोई भी आपको मैप पर देख सकता है। TrackMe वाले दोस्त जुड़कर आपके साथ राइड भी कर सकते हैं।",
             "liveShareBodyDrive" to "लिंक वाला कोई भी आपको मैप पर देख सकता है। TrackMe वाले दोस्त जुड़कर आपके साथ ड्राइव भी कर सकते हैं।",
+            "liveShareBodyWatchOnly" to "लिंक वाला कोई भी आपको मैप पर देख सकता है।",
+            "liveShareMessageWatchOnly" to "मुझे मैप पर लाइव देखें: %1\$s",
             "liveShareCopy" to "कॉपी करें",
             "liveShareCopied" to "लिंक कॉपी हो गया",
             "liveShareLink" to "लिंक शेयर करें",
@@ -6937,6 +6947,8 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveShareBodyRun" to "リンクを知っている人は誰でも地図であなたを見られます。TrackMeを使っている友だちは参加して一緒に走ることもできます。",
             "liveShareBodyRide" to "リンクを知っている人は誰でも地図であなたを見られます。TrackMeを使っている友だちは参加して一緒にライドすることもできます。",
             "liveShareBodyDrive" to "リンクを知っている人は誰でも地図であなたを見られます。TrackMeを使っている友だちは参加して一緒にドライブすることもできます。",
+            "liveShareBodyWatchOnly" to "リンクを知っている人は誰でも地図であなたを見られます。",
+            "liveShareMessageWatchOnly" to "地図でライブ中の私を見てね：%1\$s",
             "liveShareCopy" to "コピー",
             "liveShareCopied" to "リンクをコピーしました",
             "liveShareLink" to "リンクを共有",
@@ -8056,6 +8068,8 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveShareBodyRun" to "任何拿到链接的人都能在地图上看到你。有 TrackMe 的朋友还可以加入，和你一起跑步。",
             "liveShareBodyRide" to "任何拿到链接的人都能在地图上看到你。有 TrackMe 的朋友还可以加入，和你一起骑行。",
             "liveShareBodyDrive" to "任何拿到链接的人都能在地图上看到你。有 TrackMe 的朋友还可以加入，和你一起驾车。",
+            "liveShareBodyWatchOnly" to "任何拥有链接的人都可以在地图上看到你。",
+            "liveShareMessageWatchOnly" to "在地图上实时看我的位置：%1\$s",
             "liveShareCopy" to "复制",
             "liveShareCopied" to "链接已复制",
             "liveShareLink" to "分享链接",

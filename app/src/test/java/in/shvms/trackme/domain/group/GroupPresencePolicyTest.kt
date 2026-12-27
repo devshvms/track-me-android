@@ -270,4 +270,53 @@ class GroupPresencePolicyTest {
         ) as GroupPresencePolicy.Pill.Paused
         assertEquals(PresenceAge.Bucket.Unknown, pill.lastShared)
     }
+
+    @Test
+    fun `demand-suspended paired host hides false pill when healthy and shows paused when location uploads fail`() {
+        val healthy = input(
+            lastSync = null,
+            sessionStarted = now - 5 * 60_000L,
+            failure = GroupPresencePolicy.FailureKind.SERVICE_UNAVAILABLE,
+        ).copy(
+            demandSyncSuspended = true,
+            lastSuccessfulLocationElapsed = now - 35_000L,
+            locationDegradedSinceElapsed = null,
+        )
+        assertEquals(GroupPresencePolicy.Pill.None, GroupPresencePolicy.evaluate(healthy))
+
+        val relayFailing = healthy.copy(
+            lastSuccessfulLocationElapsed = now - 45_000L,
+            locationDegradedSinceElapsed = now - 35_000L,
+            lastLocationFailureKind = GroupPresencePolicy.FailureKind.SERVICE_UNAVAILABLE,
+        )
+        val relayPill = GroupPresencePolicy.evaluate(relayFailing) as GroupPresencePolicy.Pill.Paused
+        assertEquals(GroupPresencePolicy.Cause.RELAY, relayPill.cause)
+
+        val offlineFailing = relayFailing.copy(
+            lastLocationFailureKind = GroupPresencePolicy.FailureKind.NO_INTERNET,
+            lastOwnPositionAckElapsed = now - 45_000L,
+        )
+        val offlinePill = GroupPresencePolicy.evaluate(offlineFailing) as GroupPresencePolicy.Pill.Paused
+        assertEquals(GroupPresencePolicy.Cause.LOCAL, offlinePill.cause)
+        assertEquals(PresenceAge.Bucket.Seconds(45), offlinePill.lastShared)
+
+        // Never succeeded yet, failing for >= 30s -> still surfaces paused from failure start.
+        val neverSucceeded = healthy.copy(
+            lastSuccessfulLocationElapsed = null,
+            locationDegradedSinceElapsed = now - 35_000L,
+            lastLocationFailureKind = GroupPresencePolicy.FailureKind.SERVICE_UNAVAILABLE,
+        )
+        assertTrue(GroupPresencePolicy.evaluate(neverSucceeded) is GroupPresencePolicy.Pill.Paused)
+
+        // Recovery clears immediately.
+        val recovered = relayFailing.copy(
+            lastSuccessfulLocationElapsed = now,
+            locationDegradedSinceElapsed = null,
+            lastLocationFailureKind = null,
+        )
+        assertEquals(GroupPresencePolicy.Pill.None, GroupPresencePolicy.evaluate(recovered))
+
+        val active = healthy.copy(demandSyncSuspended = false)
+        assertTrue(GroupPresencePolicy.evaluate(active) is GroupPresencePolicy.Pill.Paused)
+    }
 }

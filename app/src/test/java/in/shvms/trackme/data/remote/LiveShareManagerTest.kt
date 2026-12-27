@@ -1722,4 +1722,74 @@ class LiveShareManagerTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `pushLocation records upload success and failure health and clears failure on recovery`() = runBlocking {
+        val statusCode = AtomicInteger(200)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val expires = Instant.now().plusSeconds(3600).toString()
+            val body = """{"sessionId":"sess-health","shareLink":"https://trackme.shvms.in/live/sess-health","expiresAt":"$expires"}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/track/sess-health/location") { exchange ->
+            exchange.requestBody.readBytes()
+            val code = statusCode.get()
+            val body = if (code == 200) """{"success":true,"activeViewers":0}""" else """{"error":"down"}"""
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(code, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            var nowElapsed = 10_000L
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "tok" },
+                pendingStopStore = InMemoryPendingLiveShareStopStore(),
+                activeSessionStore = InMemoryActiveLiveShareSessionStore(),
+            ).apply {
+                elapsedClock = { nowElapsed }
+                onSessionStartedTelemetry = { _, _ -> }
+                onTripAssuranceEnabledTelemetry = {}
+                onSessionEndedTelemetry = { _, _ -> }
+                onTripAssuranceEndSentTelemetry = { _, _ -> }
+            }
+
+            assertTrue(manager.startSession(60, "Alex", stopOnRideEnd = true).isSuccess)
+            assertTrue(manager.pushLocation(12.97, 77.59, 80, 15f, 90f).isSuccess)
+            assertEquals(10_000L, manager.state.value.lastSuccessfulLocationElapsed)
+            assertEquals(null, manager.state.value.locationDegradedSinceElapsed)
+            assertEquals(null, manager.state.value.lastLocationFailureKind)
+
+            // 503 failure records degradedStart & SERVICE_UNAVAILABLE while preserving last success.
+            statusCode.set(503)
+            nowElapsed = 20_000L
+            assertTrue(manager.pushLocation(12.97, 77.59, 80, 15f, 90f).isFailure)
+            assertEquals(10_000L, manager.state.value.lastSuccessfulLocationElapsed)
+            assertEquals(20_000L, manager.state.value.locationDegradedSinceElapsed)
+            assertEquals(
+                `in`.shvms.trackme.domain.group.GroupPresencePolicy.FailureKind.SERVICE_UNAVAILABLE,
+                manager.state.value.lastLocationFailureKind,
+            )
+
+            // Subsequent 503 preserves original degradedStart timestamp.
+            nowElapsed = 50_000L
+            assertTrue(manager.pushLocation(12.97, 77.59, 80, 15f, 90f).isFailure)
+            assertEquals(20_000L, manager.state.value.locationDegradedSinceElapsed)
+
+            // Recovery clears failure state immediately.
+            statusCode.set(200)
+            nowElapsed = 60_000L
+            assertTrue(manager.pushLocation(12.97, 77.59, 80, 15f, 90f).isSuccess)
+            assertEquals(60_000L, manager.state.value.lastSuccessfulLocationElapsed)
+            assertEquals(null, manager.state.value.locationDegradedSinceElapsed)
+            assertEquals(null, manager.state.value.lastLocationFailureKind)
+        } finally {
+            server.stop(0)
+        }
+    }
 }

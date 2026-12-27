@@ -2,6 +2,7 @@ package `in`.shvms.trackme.data.remote
 
 import `in`.shvms.trackme.analytics.AnalyticsManager
 import `in`.shvms.trackme.config.AppConfig
+import `in`.shvms.trackme.domain.group.GroupPresencePolicy
 import `in`.shvms.trackme.domain.live.LiveRideActivity
 import `in`.shvms.trackme.ui.localization.AppStrings
 import android.content.Context
@@ -65,6 +66,9 @@ data class LiveShareState(
     val liveRideRiders: Int? = null,
     val liveRideSyncRiders: Boolean? = null,
     val pairedRelayGone: Boolean = false,
+    val lastSuccessfulLocationElapsed: Long? = null,
+    val locationDegradedSinceElapsed: Long? = null,
+    val lastLocationFailureKind: GroupPresencePolicy.FailureKind? = null,
 )
 
 class LiveShareHttpException(
@@ -938,6 +942,11 @@ class LiveShareManager internal constructor(
                             initialToken = token,
                         )
                     } else {
+                        recordLocationFailure(
+                            activeSessionId = activeSessionId,
+                            requestGeneration = requestGeneration,
+                            kind = GroupPresencePolicy.FailureKind.SERVICE_UNAVAILABLE,
+                        )
                         Result.failure(LiveShareHttpException(statusCode, errorCode = code))
                     }
                 }
@@ -956,10 +965,50 @@ class LiveShareManager internal constructor(
                     }
                     Result.failure(LiveShareHttpException(statusCode))
                 }
-                else -> Result.failure(Exception("Failed to push location: $statusCode"))
+                else -> {
+                    recordLocationFailure(
+                        activeSessionId = activeSessionId,
+                        requestGeneration = requestGeneration,
+                        kind = if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED ||
+                            statusCode == HttpURLConnection.HTTP_FORBIDDEN
+                        ) {
+                            GroupPresencePolicy.FailureKind.AUTH
+                        } else {
+                            GroupPresencePolicy.FailureKind.SERVICE_UNAVAILABLE
+                        },
+                    )
+                    Result.failure(Exception("Failed to push location: $statusCode"))
+                }
             }
         } catch (e: Exception) {
+            recordLocationFailure(
+                activeSessionId = activeSessionId,
+                requestGeneration = requestGeneration,
+                kind = if (e is java.io.IOException) {
+                    GroupPresencePolicy.FailureKind.NO_INTERNET
+                } else {
+                    GroupPresencePolicy.FailureKind.SERVICE_UNAVAILABLE
+                },
+            )
             Result.failure(e)
+        }
+    }
+
+    private fun recordLocationFailure(
+        activeSessionId: String,
+        requestGeneration: Long,
+        kind: GroupPresencePolicy.FailureKind,
+    ) {
+        val latest = _state.value
+        if (latest.status == LiveShareStatus.ACTIVE &&
+            latest.sessionId == activeSessionId &&
+            activeSessionGeneration.get() == requestGeneration
+        ) {
+            val nowElapsed = elapsedClock()
+            _state.value = latest.copy(
+                locationDegradedSinceElapsed = latest.locationDegradedSinceElapsed ?: nowElapsed,
+                lastLocationFailureKind = kind,
+            )
         }
     }
 
@@ -989,8 +1038,9 @@ class LiveShareManager internal constructor(
             latest.sessionId == activeSessionId &&
             activeSessionGeneration.get() == requestGeneration
         ) {
+            val nowElapsed = elapsedClock()
             presence = activeSessionId to presenceTrack(activeSessionId)
-                .after(LivePresence.parse(body, elapsedClock()))
+                .after(LivePresence.parse(body, nowElapsed))
             val nowMs = System.currentTimeMillis()
             val nextSyncRiders = hostHint?.syncRiders ?: latest.liveRideSyncRiders
             val nextRiders = hostHint?.riders ?: latest.liveRideRiders
@@ -1004,20 +1054,16 @@ class LiveShareManager internal constructor(
                 zeroViewersSinceEpochMs = nextZeroSince,
                 nowEpochMs = nowMs,
             )
-            if (latest.activeViewers != viewers ||
-                latest.zeroViewersSinceEpochMs != hibernation.zeroViewersSinceEpochMs ||
-                latest.isZeroViewerHibernating != hibernation.isHibernating ||
-                latest.liveRideRiders != nextRiders ||
-                latest.liveRideSyncRiders != nextSyncRiders
-            ) {
-                _state.value = latest.copy(
-                    activeViewers = viewers,
-                    zeroViewersSinceEpochMs = hibernation.zeroViewersSinceEpochMs,
-                    isZeroViewerHibernating = hibernation.isHibernating,
-                    liveRideRiders = nextRiders,
-                    liveRideSyncRiders = nextSyncRiders,
-                )
-            }
+            _state.value = latest.copy(
+                activeViewers = viewers,
+                zeroViewersSinceEpochMs = hibernation.zeroViewersSinceEpochMs,
+                isZeroViewerHibernating = hibernation.isHibernating,
+                liveRideRiders = nextRiders,
+                liveRideSyncRiders = nextSyncRiders,
+                lastSuccessfulLocationElapsed = nowElapsed,
+                locationDegradedSinceElapsed = null,
+                lastLocationFailureKind = null,
+            )
         }
     }
 

@@ -87,4 +87,17 @@ class LiveRideLinkTest {
             LiveRideLink.buildShareUrl("sess_1", "invalid"),
         )
     }
+
+    @Test
+    fun `carriesJoinToken accepts only live session links with valid fragment token`() {
+        assertTrue(LiveRideLink.carriesJoinToken("https://trackme.shvms.in/live/sess_1#$validToken"))
+        assertTrue(LiveRideLink.carriesJoinToken("https://trackme.shvms.in/live/sess_1?ref=wa#$validToken"))
+        assertFalse(LiveRideLink.carriesJoinToken("https://trackme.shvms.in/live/sess_1"))
+        assertFalse(LiveRideLink.carriesJoinToken("https://trackme.shvms.in/live/sess_1?foo=bar"))
+        assertFalse(LiveRideLink.carriesJoinToken("https://trackme.shvms.in/live/#$validToken"))
+        assertFalse(LiveRideLink.carriesJoinToken("https://trackme.shvms.in/g#$validToken"))
+        assertFalse(LiveRideLink.carriesJoinToken("https://trackme.shvms.in/live/sess_1#short"))
+        assertFalse(LiveRideLink.carriesJoinToken(""))
+        assertFalse(LiveRideLink.carriesJoinToken(null))
+    }
 }

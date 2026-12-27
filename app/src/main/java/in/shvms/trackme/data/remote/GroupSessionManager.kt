@@ -120,6 +120,11 @@ data class GroupSessionState(
     val lastSyncFailureKind: GroupPresencePolicy.FailureKind? = null,
     val liveSessionId: String? = null,
     val liveActivity: String? = null,
+    /**
+     * True while a paired host has no other riders and group sync is intentionally paused
+     * (`deferSync = true` or `liveRide.syncRiders == false`). Never shows the orange retrying pill.
+     */
+    val isDemandSyncSuspended: Boolean = false,
 ) {
     val isActive: Boolean
         get() = status == GroupSessionStatus.PREPARING ||
@@ -500,6 +505,7 @@ class GroupSessionManager internal constructor(
             roster = selfRoster,
             liveSessionId = sessionId,
             liveActivity = activityWireValue,
+            isDemandSyncSuspended = deferSync,
         )
         if (!deferSync) {
             startSyncLoop()
@@ -515,12 +521,15 @@ class GroupSessionManager internal constructor(
         val current = _state.value
         if (!current.isActive) return
         if (enabled) {
+            if (current.isDemandSyncSuspended) {
+                _state.value = current.copy(isDemandSyncSuspended = false)
+            }
             if (demandSyncSuspended || syncJob?.isActive != true) {
                 demandSyncSuspended = false
                 startSyncLoop()
             }
         } else {
-            val needsSuspend = !demandSyncSuspended || syncJob?.isActive == true ||
+            val needsSuspend = !demandSyncSuspended || !current.isDemandSyncSuspended || syncJob?.isActive == true ||
                 current.positions.isNotEmpty() || current.roster.size > 1 || current.degradedSince != null
             demandSyncSuspended = true
             syncJob?.cancel()
@@ -540,6 +549,7 @@ class GroupSessionManager internal constructor(
                     consecutiveFailures = 0,
                     degradedSince = null,
                     lastSyncFailureKind = null,
+                    isDemandSyncSuspended = true,
                 )
             }
         }

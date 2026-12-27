@@ -188,12 +188,29 @@ class PairedLiveRideBackend(
         if (result.isFailure) {
             val err = result.exceptionOrNull()
             val code = (err as? LiveShareHttpException)?.errorCode
+            val isLiveRideDisabled = err is LiveShareHttpException &&
+                err.statusCode == LiveShareManager.HTTP_CONFLICT &&
+                code == "LIVE_RIDE_DISABLED"
             val isCollision = err is LiveShareHttpException &&
                 err.statusCode == LiveShareManager.HTTP_CONFLICT &&
                 code in setOf("TOKEN_IN_USE", "CODE_IN_USE", "ID_IN_USE")
             val shouldSameMaterialRetry = err !is LiveShareHttpException &&
                 err !is GroupSignedOutException
             when {
+                isLiveRideDisabled -> {
+                    // TASK-468 E1: relay has Live ride switched off -> fall back once to a plain
+                    // watch-only live share (no liveRide body, no error toast).
+                    result = liveShareManager.startSession(
+                        durationMinutes = clampedDuration,
+                        username = username,
+                        stopOnRideEnd = true,
+                        watcherUids = watcherUids,
+                        isLiveSharePrimary = isLiveSharePrimary,
+                        sharedWatcherNames = sharedWatcherNames,
+                        notifyWatchersOnEnd = notifyWatchersOnEnd,
+                        liveRide = null,
+                    )
+                }
                 isCollision -> {
                     // Generate fresh token/code material on a rare code/token collision.
                     attempt = buildAttempt(activity, groupName, username, photoUrl, uid)
@@ -227,11 +244,25 @@ class PairedLiveRideBackend(
         val liveState = result.getOrElse { return Result.failure(it) }
         val sessionId = liveState.sessionId
             ?: return Result.failure(IllegalStateException("Missing live session ID"))
-        val groupId = liveState.pairedGroupId
-            ?: return Result.failure(IllegalStateException("Missing paired live group ID"))
-        val joinCode = liveState.pairedJoinCode ?: attempt.joinCode
         val expiresAtMillis = liveState.expiresAt?.toEpochMilli()
             ?: (System.currentTimeMillis() + clampedDuration * 60_000L)
+        val groupId = liveState.pairedGroupId
+        if (groupId == null) {
+            // TASK-468 E1: either LIVE_RIDE_DISABLED fell back to a plain start, or a pre-TASK-467
+            // relay ignored `liveRide` and returned a plain share. Keep it as watch-only.
+            return Result.success(
+                LiveRideBackend.StartedLiveRide(
+                    sessionId = sessionId,
+                    groupId = null,
+                    shareLink = LiveRideLink.buildShareUrl(sessionId = sessionId, inviteToken = null),
+                    joinCode = null,
+                    expiresAtMillis = expiresAtMillis,
+                    notifiedWatchersCount = liveState.notifiedWatchersCount,
+                    sharedWatcherNames = sharedWatcherNames,
+                ),
+            )
+        }
+        val joinCode = liveState.pairedJoinCode ?: attempt.joinCode
 
         groupSessionManager.adoptPairedGroupSession(
             groupId = groupId,
