@@ -224,6 +224,7 @@ class GPSProcessorTest {
         override fun getAllRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
         override suspend fun getAllRidesWithPointsSync(): List<RideWithPoints> = emptyList()
         override fun getAllCompletedRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
+        override fun getClassicRecapEligibleRows(): Flow<List<`in`.shvms.trackme.data.local.dao.ClassicRecapRideRow>> = flowOf(emptyList())
         override fun getAllCompletedRideSummaries(): Flow<List<HistoryRideSummary>> = flowOf(emptyList())
         override fun getGroupRideSummaries(): Flow<List<HistoryRideSummary>> = flowOf(emptyList())
         override suspend fun getUncompletedRides(): List<RideEntity> = emptyList()
@@ -240,6 +241,7 @@ class GPSProcessorTest {
         // test about something else entirely.
         override suspend fun countUnsyncedRides(): Int = 0
         override suspend fun getUnsyncedEligibleRideIds(): List<Long> = emptyList()
+        override suspend fun hasCloudRide(documentId: String): Boolean = false
         override suspend fun getKnownFirestoreIds(): List<String> = emptyList()
         override suspend fun recentHistorySamples(limit: Int): List<`in`.shvms.trackme.data.local.dao.RideHistoryRow> = emptyList()
         override suspend fun deletePointsForRide(rideId: Long): Int = 1

@@ -1,6 +1,10 @@
 package `in`.shvms.trackme.ui.history
 
 import android.app.Application
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 import androidx.room.withTransaction
 import `in`.shvms.trackme.data.local.*
 import `in`.shvms.trackme.data.remote.FeatureFlag
@@ -529,46 +533,22 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     companion object {
-        fun getTimeGroupForRide(startTimeMillis: Long, nowMillis: Long = System.currentTimeMillis()): TimeGroup {
-            val rideCal = java.util.Calendar.getInstance().apply { timeInMillis = startTimeMillis }
-            val nowCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
-
-            val rideYear = rideCal.get(java.util.Calendar.YEAR)
-            val nowYear = nowCal.get(java.util.Calendar.YEAR)
-
-            val rideDayOfYear = rideCal.get(java.util.Calendar.DAY_OF_YEAR)
-            val nowDayOfYear = nowCal.get(java.util.Calendar.DAY_OF_YEAR)
-
-            if (rideYear == nowYear && rideDayOfYear == nowDayOfYear) {
-                return TimeGroup.TODAY
+        fun getTimeGroupForRide(
+            startTimeMillis: Long,
+            nowMillis: Long = System.currentTimeMillis(),
+            zone: ZoneId = ZoneId.systemDefault(),
+        ): TimeGroup {
+            val ride = Instant.ofEpochMilli(startTimeMillis).atZone(zone).toLocalDate()
+            val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+            val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            return when {
+                ride == today -> TimeGroup.TODAY
+                ride == today.minusDays(1) -> TimeGroup.YESTERDAY
+                ride >= monday && ride < monday.plusWeeks(1) -> TimeGroup.THIS_WEEK
+                ride.year != today.year -> TimeGroup.EARLIER
+                ride.month == today.month -> TimeGroup.THIS_MONTH
+                else -> TimeGroup.THIS_YEAR
             }
-
-            val yesterdayCal = java.util.Calendar.getInstance().apply {
-                timeInMillis = nowMillis
-                add(java.util.Calendar.DAY_OF_YEAR, -1)
-            }
-            if (rideYear == yesterdayCal.get(java.util.Calendar.YEAR) &&
-                rideDayOfYear == yesterdayCal.get(java.util.Calendar.DAY_OF_YEAR)) {
-                return TimeGroup.YESTERDAY
-            }
-
-            val rideWeekOfYear = rideCal.get(java.util.Calendar.WEEK_OF_YEAR)
-            val nowWeekOfYear = nowCal.get(java.util.Calendar.WEEK_OF_YEAR)
-            if (rideYear == nowYear && rideWeekOfYear == nowWeekOfYear) {
-                return TimeGroup.THIS_WEEK
-            }
-
-            val rideMonth = rideCal.get(java.util.Calendar.MONTH)
-            val nowMonth = nowCal.get(java.util.Calendar.MONTH)
-            if (rideYear == nowYear && rideMonth == nowMonth) {
-                return TimeGroup.THIS_MONTH
-            }
-
-            if (rideYear == nowYear) {
-                return TimeGroup.THIS_YEAR
-            }
-
-            return TimeGroup.EARLIER
         }
     }
 

@@ -88,8 +88,12 @@ class AppStringsLocaleCoverageTest {
      * Raised to 51 on 2026-12-20 for `de:unknownPauseLabel` and `fr:unknownPauseLabel`
      * (TASK-419). Both German and French legitimately use `"Pause"` — identical spelling to English,
      * while es/hi/ja/zh carry distinct translations.
+     * Raised to 55 on 2026-12-26 for `de:checkpointCanyon`, `fr:checkpointCanyon`,
+     * `fr:checkpointGlacier`, and `fr:checkpointMesa` (TASK-458 / STRINGS_1.9.8_POSTCARDS.md).
+     * German and French genuinely spell "Canyon" identically to English, and French genuinely
+     * spells "Glacier" and "Mesa" identically to English.
      */
-    private val maxEntriesIdenticalToEnglish = 51
+    private val maxEntriesIdenticalToEnglish = 55
 
     /** Every `val x: String = s("x", …)` field on the base class, derived from its getters. */
     private fun declaredStringKeys(): Set<String> =
@@ -195,7 +199,12 @@ class AppStringsLocaleCoverageTest {
             getAppStrings(language).overrides
                 .filter { (key, value) -> value == english[key] }
                 // The abbreviated minute unit is "min" in Spanish, French and English.
-                .filterNot { (key, _) -> key == "liveShareIntervalMinutesShort" && language in setOf("es", "fr") }
+                .filterNot { (key, _) ->
+                    key in setOf("liveShareIntervalMinutesShort", "classicLevelMinutesProgress", "classicLevelMinutesOnly") &&
+                        language in setOf("es", "fr")
+                }
+                // "Live" is an approved German loanword per STRINGS_1.9.8_LIVE_RIDE.md.
+                .filterNot { (key, _) -> key == "liveJoinLive" && language == "de" }
                 .keys.map { "$language:$it" }
         }.sorted()
 
@@ -244,6 +253,23 @@ class AppStringsLocaleCoverageTest {
             val formatted = String.format(java.util.Locale.US, strings.liveViewerDistanceLabel, "14.2 km")
             assertTrue("formatted distance label must contain 14.2 km in $code", formatted.contains("14.2 km"))
             assertTrue("formatted distance label must not contain raw %1\$s specifier in $code", !formatted.contains("%1\$s"))
+        }
+    }
+
+    @Test
+    fun `recap outro segment strings resolve and format in all supported locales`() {
+        SUPPORTED_LANGUAGE_CODES.forEach { code ->
+            val strings = getAppStrings(code)
+            listOf(
+                strings.recapOutroTripsCount,
+                strings.recapOutroCitiesCount,
+                strings.recapOutroCountriesCount,
+            ).forEach { template ->
+                assertTrue("recap outro segment empty for $code", template.isNotBlank())
+                val formatted = String.format(java.util.Locale.US, template, 3)
+                assertTrue("formatted segment must contain count 3 in $code: $formatted", formatted.contains("3"))
+                assertTrue("formatted segment must not leave raw %1\$d in $code", !formatted.contains("%1\$d"))
+            }
         }
     }
 }

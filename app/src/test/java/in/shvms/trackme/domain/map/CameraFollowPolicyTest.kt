@@ -114,7 +114,7 @@ class CameraFollowPolicyTest {
         // Q1's sharpest edge, and the easiest thing to reintroduce by reflex: "a rider who zoomed
         // out to 14 to see the group and is still following should stay at 14." newLatLngZoom in
         // the follow effect would silently re-break exactly the complaint this item exists for.
-        val follow = bodyOf(homeScreenSource(), "LaunchedEffect(uiState.pathPoints, isFollowingRider, isRecording)")
+        val follow = bodyOf(homeScreenSource(), "LaunchedEffect(uiState.pathPoints, isFollowingRider, isRecording, resolvedGroupCameraView, hasNearbyGroup)")
         assertFalse(
             "the follow effect forces a zoom level — see SCOPE_1.7.3 §1, zoom is left alone while following",
             follow.contains("newLatLngZoom"),

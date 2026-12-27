@@ -249,7 +249,7 @@ internal object PiPDashboardPolicy {
         val secondaryMetric = PiPMetricPolicy.secondaryMetric(persona)
         val distance = LiveRideMetricFormatter.distance(distanceMeters, imperial)
         val secondary = when (secondaryMetric) {
-            PiPSecondaryMetric.PACE -> LiveRideMetricFormatter.pace(speedMps)
+            PiPSecondaryMetric.PACE -> LiveRideMetricFormatter.pace(speedMps, imperial)
             PiPSecondaryMetric.SPEED -> LiveRideMetricFormatter.speed(speedMps, imperial)
         }
         val secondaryLabel = when (secondaryMetric) {
@@ -267,10 +267,7 @@ internal object PiPDashboardPolicy {
         // no indication of what it counted. Split here rather than in the composable: the unit label
         // comes from the formatter's own helper, so the two can never disagree about the mode.
         val secondaryUnit = when (secondaryMetric) {
-            // PiP shows kilometre-pace in both unit modes, matching the active HUD, so the unit is
-            // "/km" even for an imperial rider. Passing `imperial` here would label the same number
-            // "/mi" and be wrong by a factor of 1.6.
-            PiPSecondaryMetric.PACE -> UnitFormatter.paceUnitLabel(imperial = false)
+            PiPSecondaryMetric.PACE -> UnitFormatter.paceUnitLabel(imperial)
             PiPSecondaryMetric.SPEED -> UnitFormatter.speedUnitLabel(imperial)
         }
         return PiPDashboardUiState(

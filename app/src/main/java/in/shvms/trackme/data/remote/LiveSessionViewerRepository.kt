@@ -86,6 +86,7 @@ data class LiveSessionSnapshot(
     val path: List<LiveViewerPoint>,
     val isPaused: Boolean = false,
     val pauseReason: String? = null,
+    val liveRide: `in`.shvms.trackme.domain.live.LiveRideMetadata? = null,
 ) {
     val isActive: Boolean
         get() = status.equals("active", ignoreCase = true) || status.equals("paused", ignoreCase = true)
@@ -843,6 +844,24 @@ class LiveSessionViewerRepository {
                 } else {
                     null
                 }
+                val liveRideMeta = json.optJSONObject("liveRide")?.let { liveRideObj ->
+                    val activity = `in`.shvms.trackme.domain.live.LiveRideActivity.fromWire(
+                        liveRideObj.optString("activity", "").ifBlank { null },
+                    )
+                    val riders = if (liveRideObj.has("riders") && !liveRideObj.isNull("riders")) {
+                        liveRideObj.optInt("riders", -1).takeIf { it >= 0 }
+                    } else null
+                    val watchers = if (liveRideObj.has("watchers") && !liveRideObj.isNull("watchers")) {
+                        liveRideObj.optInt("watchers", -1).takeIf { it >= 0 }
+                    } else null
+                    `in`.shvms.trackme.domain.live.LiveRideMetadata(
+                        activity = activity,
+                        counts = `in`.shvms.trackme.domain.live.LiveRideCounts(
+                            riders = riders,
+                            watchers = watchers,
+                        ),
+                    )
+                }
 
                 LiveSessionSnapshot(
                     sessionId = sessionId,
@@ -858,6 +877,7 @@ class LiveSessionViewerRepository {
                     path = path,
                     isPaused = snapshotPaused,
                     pauseReason = snapshotPauseReason,
+                    liveRide = liveRideMeta,
                 )
             }.getOrNull()
         }

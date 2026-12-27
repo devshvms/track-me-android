@@ -35,8 +35,10 @@ import androidx.compose.ui.draw.drawWithCache
 import `in`.shvms.trackme.theme.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.isActive
 import androidx.core.content.ContextCompat
 import `in`.shvms.trackme.TrackMeApp
 import `in`.shvms.trackme.BuildConfig
@@ -57,6 +59,7 @@ import androidx.compose.animation.core.*
 import kotlinx.coroutines.launch
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import `in`.shvms.trackme.ui.home.components.ActiveRideHudPanel
+import `in`.shvms.trackme.ui.home.components.ActiveRideMapStatusColumn
 import `in`.shvms.trackme.ui.home.components.LiveShareBroadcastHudPanel
 import `in`.shvms.trackme.ui.home.components.LiveShareSetupSheet
 import `in`.shvms.trackme.ui.home.components.QuickActivityModeStrip
@@ -80,6 +83,7 @@ import `in`.shvms.trackme.ui.home.components.GroupMapButton
 import `in`.shvms.trackme.ui.home.components.PiPModePolicy
 import `in`.shvms.trackme.ui.home.components.toPiPRideState
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import `in`.shvms.trackme.ui.home.components.MemberMarkerPolicy
 import `in`.shvms.trackme.ui.home.components.rememberMemberAvatarCache
 import `in`.shvms.trackme.ui.home.components.rememberHeadingTailBuffer
@@ -185,12 +189,22 @@ internal object HomeIdleBackdrop {
 
 @Composable
 fun HomeScreen(
+    worldEnabled: Boolean = false,
+    onSelectWorld: ((Boolean) -> Unit)? = null,
+    onHomeShown: (Boolean) -> Unit = {},
+    showWorldHint: Boolean = false,
+    dismissWorldHint: () -> Unit = {},
+    onOpenSettingsTab: () -> Unit = {},
     onOpenCommunity: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenProgress: () -> Unit = {},
     onOpenRideDetail: (Long) -> Unit = {},
     onOpenRideDetailWithExport: (Long) -> Unit = onOpenRideDetail,
     scrollToTopRequest: Int = 0,
+    classicLayoutOn: Boolean = false,
+    recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
+    classicRecapReady: Boolean = false,
+    onOpenRecap: (() -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(
         factory = HomeViewModelFactory(
             (LocalContext.current.applicationContext as TrackMeApp).trackingManager,
@@ -210,9 +224,15 @@ fun HomeScreen(
     var pendingDirectLiveShareNotifyOnEnd by remember { mutableStateOf(true) }
     var showFullRideHudForPrimaryShare by rememberSaveable { mutableStateOf(false) }
     var openSharesheetOnLiveShareReady by remember { mutableStateOf(false) }
+    var pendingWatchOnlyNotice by rememberSaveable { mutableStateOf(false) }
     val messenger = rememberMessenger()
     val mapStyle = rememberMapStyle()
     val app = context.applicationContext as TrackMeApp
+    val classicWeekGoal by remember(context) {
+        `in`.shvms.trackme.domain.home.ClassicHomeLayout.observeWeeklyGoal(context)
+    }.collectAsState(
+        initial = `in`.shvms.trackme.domain.home.ClassicHomeLayout.readWeeklyGoal(context),
+    )
     val imperialUnits by app.preferencesManager.unitSystem.collectAsState()
     val pipDashboardEnabled by app.preferencesManager.pipDashboardEnabled.collectAsState()
     val uiPreferences = remember {
@@ -243,17 +263,44 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsState()
     val dashboardRoute by viewModel.dashboardRoute.collectAsState()
     val groupSession by app.groupSessionManager.state.collectAsState()
+    val featureFlags by app.featureFlagsManager.flags.collectAsState()
+    val rxLiveRide = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE] == true
+    val liveRideState by app.liveRideManager.state.collectAsState()
     val isOffline = rememberIsOffline()
     var explicitGroupMap by rememberSaveable { mutableStateOf(false) }
     val presentationMode = HomePresentationModePolicy.resolve(
         isTrackingIdle = uiState.trackingState == TrackingState.IDLE,
         explicitGroupMap = explicitGroupMap,
     )
+    val locationPermissionRevokedNotice by app.locationPermissionRevokedNotice.collectAsState()
+    var inviteClockMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(uiState.watcherInboxInvite) {
+        val expiresAt = uiState.watcherInboxInvite?.expiresAt ?: return@LaunchedEffect
+        val waitMs = (expiresAt.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0L)
+        if (waitMs > 0L) delay(waitMs + 250L)
+        inviteClockMillis = System.currentTimeMillis()
+        viewModel.refreshWatcherInbox()
+    }
+    val activeWatcherInvite = uiState.watcherInboxInvite?.takeIf { invite ->
+        invite.expiresAt == null || invite.expiresAt.toEpochMilli() > inviteClockMillis
+    }
+    // Keep the existing dashboard whenever it owns an actionable notice or a live session.
+    val canSwitchHome = presentationMode == HomePresentationMode.IDLE_DASHBOARD &&
+        !showDiscardRideDialog && !showStandbyOneTapNotice && !locationPermissionRevokedNotice &&
+        !uiState.isStandbyActive && (rxLiveRide || activeWatcherInvite == null) &&
+        uiState.liveShareState.status != LiveShareStatus.ACTIVE &&
+        uiState.liveShareState.status != LiveShareStatus.STARTING
+    val showWorld = worldEnabled && canSwitchHome
+    val worldLanguage by app.preferencesManager.appLanguage.collectAsState()
+    if (canSwitchHome && onSelectWorld != null) {
+        `in`.shvms.trackme.ui.world.TrackHomeView(worldEnabled, onHomeShown)
+    }
     val isInteractiveMap = presentationMode != HomePresentationMode.IDLE_DASHBOARD
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var isLifecycleVisible by remember { mutableStateOf(true) }
     var thermalLevel by remember { mutableStateOf(`in`.shvms.trackme.domain.tracking.ThermalLevel.NOMINAL) }
     val isInteractiveMapState = rememberUpdatedState(isInteractiveMap)
+    val watchOnlyNoticeState = rememberUpdatedState(strings.liveRideWatchOnlyNotice)
     DisposableEffect(lifecycleOwner, context) {
         val powerManager = context.getSystemService(android.os.PowerManager::class.java)
         val thermalListener = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && powerManager != null) {
@@ -279,6 +326,10 @@ fun HomeScreen(
             isLifecycleVisible = nextVisible
             app.trackingManager.setMapVisible(isInteractiveMapState.value && nextVisible)
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (pendingWatchOnlyNotice) {
+                    pendingWatchOnlyNotice = false
+                    messenger.show(watchOnlyNoticeState.value, duration = SnackbarDuration.Long)
+                }
                 val fineNow = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.ACCESS_FINE_LOCATION
@@ -382,7 +433,6 @@ fun HomeScreen(
         explicitGroupMap = false
     }
     val recoveryNotice by app.recoveryNotice.collectAsState()
-    val locationPermissionRevokedNotice by app.locationPermissionRevokedNotice.collectAsState()
     // B1: durable one-shot post-ride reveal (null unless a good ride was just saved).
     val pendingReveal by app.pendingRevealStore.pending.collectAsState()
     // B2: weekly recap for a completed week (null unless one is pending on foreground).
@@ -440,6 +490,55 @@ fun HomeScreen(
             putExtra(Intent.EXTRA_TEXT, message)
         }
         context.startActivity(Intent.createChooser(sendIntent, strings.liveShareButton))
+    }
+
+    fun copyLiveRideLink(
+        showToast: Boolean = true,
+        state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
+        urlOverride: String? = null,
+    ) {
+        val shareLink = urlOverride ?: `in`.shvms.trackme.ui.live.effectiveShareUrl(
+            shareLink = state.shareLink,
+            sessionId = state.sessionId,
+            allowJoin = state.allowsJoining,
+        ) ?: return
+        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = android.content.ClipData.newPlainText("Live Ride Link", shareLink)
+        clipboard.setPrimaryClip(clip)
+        AnalyticsManager.trackLiveRideLinkShared(
+            target = `in`.shvms.trackme.domain.live.LiveRideLinkShareTarget.COPY,
+            ridersCount = state.ridersCount,
+            watchersCount = state.watchersCount,
+        )
+        if (showToast) messenger.show(strings.linkCopied)
+    }
+
+    fun shareLiveRideLink(
+        state: `in`.shvms.trackme.data.remote.LiveRideState = liveRideState,
+        urlOverride: String? = null,
+    ): Boolean {
+        val shareLink = urlOverride ?: `in`.shvms.trackme.ui.live.effectiveShareUrl(
+            shareLink = state.shareLink,
+            sessionId = state.sessionId,
+            allowJoin = state.allowsJoining,
+        ) ?: return false
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, strings.liveRideTitle)
+            val message = `in`.shvms.trackme.ui.live.formatLiveRideShareMessage(
+                activity = state.activity,
+                shareLink = shareLink,
+                strings = strings,
+            )
+            putExtra(Intent.EXTRA_TEXT, message)
+        }
+        AnalyticsManager.trackLiveRideLinkShared(
+            target = `in`.shvms.trackme.domain.live.LiveRideLinkShareTarget.SYSTEM_SHEET,
+            ridersCount = state.ridersCount,
+            watchersCount = state.watchersCount,
+        )
+        context.startActivity(Intent.createChooser(sendIntent, strings.liveRideTitle))
+        return true
     }
 
     // §8's "clear notice", on Home as well as in the Community tab.
@@ -905,6 +1004,38 @@ fun HomeScreen(
     // rider's last explicit intent is the best guess at their next one.
     var isFollowingRider by rememberSaveable { mutableStateOf(true) }
     val isRecording = uiState.trackingState != TrackingState.IDLE
+    // TASK-474 (SCOPE_1.9.8 §14.1): Group ride camera switches A (you) / B (group within 3 km)
+    // every 5 s while following. Solo rides and groups with no rider within 3 km stay on A.
+    val riderGeoPoint = uiState.pathPoints.lastOrNull()?.let {
+        `in`.shvms.trackme.domain.live.GeoPoint(it.latitude, it.longitude)
+    }
+    val otherRiderGeoPoints = remember(groupSession.positions) {
+        groupSession.positions.map { `in`.shvms.trackme.domain.live.GeoPoint(it.lat, it.lng) }
+    }
+    val hasNearbyGroup = isRecording &&
+        groupSession.isActive &&
+        `in`.shvms.trackme.domain.live.LiveRideGroupCamera.hasGroupView(riderGeoPoint, otherRiderGeoPoints)
+    var groupCameraView by rememberSaveable {
+        mutableStateOf(`in`.shvms.trackme.domain.live.LiveRideGroupView.YOU)
+    }
+    var groupCameraResetToken by remember { mutableIntStateOf(0) }
+    val resolvedGroupCameraView = `in`.shvms.trackme.domain.live.LiveRideGroupCamera.resolved(
+        groupCameraView,
+        riderGeoPoint,
+        otherRiderGeoPoints,
+    )
+    LaunchedEffect(isRecording, groupSession.isActive) {
+        if (!isRecording || !groupSession.isActive) {
+            groupCameraView = `in`.shvms.trackme.domain.live.LiveRideGroupView.YOU
+        }
+    }
+    LaunchedEffect(hasNearbyGroup, isFollowingRider, isInteractiveMap, groupCameraResetToken) {
+        if (!isInteractiveMap || !hasNearbyGroup || !isFollowingRider) return@LaunchedEffect
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            kotlinx.coroutines.delay(`in`.shvms.trackme.domain.live.LiveRideGroupCamera.SWITCH_INTERVAL_MS)
+            groupCameraView = groupCameraView.other()
+        }
+    }
 
     // Arm on the way INTO a ride, edge-triggered. A level-triggered "recording implies following"
     // would re-arm on the next recomposition and reproduce the original defect with extra steps.
@@ -982,8 +1113,11 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(uiState.pathPoints, isFollowingRider, isRecording) {
+    LaunchedEffect(uiState.pathPoints, isFollowingRider, isRecording, resolvedGroupCameraView, hasNearbyGroup) {
         if (!isInteractiveMap) return@LaunchedEffect
+        if (hasNearbyGroup && resolvedGroupCameraView == `in`.shvms.trackme.domain.live.LiveRideGroupView.GROUP) {
+            return@LaunchedEffect
+        }
         val move = CameraFollowPolicy.moveFor(
             following = isFollowingRider,
             isRecording = uiState.trackingState == TrackingState.TRACKING,
@@ -1017,6 +1151,42 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(resolvedGroupCameraView, hasNearbyGroup, isFollowingRider, isInteractiveMap, riderGeoPoint, otherRiderGeoPoints, groupCameraResetToken) {
+        if (!isInteractiveMap || !isFollowingRider || !hasNearbyGroup) return@LaunchedEffect
+        val you = riderGeoPoint ?: return@LaunchedEffect
+        if (resolvedGroupCameraView == `in`.shvms.trackme.domain.live.LiveRideGroupView.GROUP) {
+            val pts = `in`.shvms.trackme.domain.live.LiveRideGroupCamera.groupPoints(you, otherRiderGeoPoints)
+            if (pts.size < 2) return@LaunchedEffect
+            val builder = com.google.android.gms.maps.model.LatLngBounds.Builder()
+            pts.forEach { builder.include(com.google.android.gms.maps.model.LatLng(it.lat, it.lng)) }
+            cameraPositionState.animateSafely {
+                CameraUpdateFactory.newLatLngBounds(builder.build(), 140)
+            }
+        } else {
+            val target = com.google.android.gms.maps.model.LatLng(you.lat, you.lng)
+            val tilt = when (uiState.trackingState) {
+                TrackingState.TRACKING -> RideCameraPolicy.RIDING_TILT
+                TrackingState.PAUSED -> RideCameraPolicy.PAUSED_TILT
+                else -> cameraPositionState.position.tilt
+            }
+            val bearing = if (uiState.trackingState == TrackingState.TRACKING) {
+                RideCameraPolicy.headingOf(uiState.pathPoints)
+            } else {
+                cameraPositionState.position.bearing
+            }
+            cameraPositionState.animateSafely {
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(target)
+                        .zoom(CameraFollowPolicy.RECENTRE_ZOOM)
+                        .tilt(tilt)
+                        .bearing(bearing)
+                        .build()
+                )
+            }
+        }
+    }
+
     // Expiry watchdog: a share is capped at 24h, so stop it once the window closes even if the
     // ride is still running. (The ride-end teardown lives in TrackingService; this is the other
     // trigger.) There is no countdown UI to feed any more — the share drawer on the ride HUD owns
@@ -1037,6 +1207,7 @@ fun HomeScreen(
 
     // B1: surface the post-ride reveal once, when Home is composed after a good ride. Telemetry
     // fires only when the reveal is actually shown (keyed on ride ID → exactly once per reveal).
+    var worldReplayRide by remember { mutableStateOf<Long?>(null) }
     pendingReveal?.let { reveal ->
         LaunchedEffect(reveal.rideId) {
             `in`.shvms.trackme.analytics.AnalyticsManager.trackPostRideRevealShown(reveal.revealType)
@@ -1047,6 +1218,7 @@ fun HomeScreen(
             autoTripChainingEnabled = uiState.autoTripChainingEnabled,
             onEnableHandsFree = viewModel::enableHandsFreeFromPostRideReveal,
             onDismiss = {
+                if (worldEnabled) worldReplayRide = reveal.rideId
                 app.pendingRevealStore.consume(reveal.rideId)
                 // B4: dismissing a good-ride reveal is a peak moment — ask an eligible, happy
                 // user for a review (self-gated by ReviewPromptPolicy; OS throttles on top).
@@ -1141,13 +1313,13 @@ fun HomeScreen(
     var dashboardEntryTracked by remember { mutableStateOf(false) }
     var dashboardInsightTracked by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(
-        presentationMode,
+        presentationMode, showWorld,
         uiState.dashboardSummaryResolved,
         uiState.isDashboardReconciling,
         uiState.dashboardSummary.historyBucket,
         uiState.dashboardSummary.insight,
     ) {
-        if (presentationMode != HomePresentationMode.IDLE_DASHBOARD) {
+        if (showWorld || presentationMode != HomePresentationMode.IDLE_DASHBOARD) {
             dashboardEntryTracked = false
             dashboardInsightTracked = null
         } else if (uiState.dashboardSummaryResolved &&
@@ -1164,7 +1336,7 @@ fun HomeScreen(
             }
         }
     }
-    LaunchedEffect(presentationMode, uiState.dashboardSummary.latestActivity?.localId) {
+    LaunchedEffect(presentationMode, showWorld, uiState.dashboardSummary.latestActivity?.localId) {
         if (presentationMode == HomePresentationMode.IDLE_DASHBOARD) {
             uiState.dashboardSummary.latestActivity?.localId?.let(viewModel::loadDashboardRoute)
         }
@@ -1192,6 +1364,7 @@ fun HomeScreen(
             val method = when (req.source) {
                 QuickStartRequest.Source.SHORTCUT -> ActivityStartMethod.SHORTCUT
                 QuickStartRequest.Source.TILE -> ActivityStartMethod.TILE
+                QuickStartRequest.Source.LIVE_INVITE -> ActivityStartMethod.LIVE_INVITE
             }
             beginDashboardStart(req.persona, method)
         }
@@ -1303,7 +1476,7 @@ fun HomeScreen(
             onDismissRequest = { showDashboardPersonaPicker = false },
             title = { Text(strings.dashboardChangeActivity) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     RidePersona.entries.forEach { persona ->
                         TextButton(
                             onClick = {
@@ -1320,7 +1493,18 @@ fun HomeScreen(
                     }
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                TextButton(onClick = {
+                    showDashboardPersonaPicker = false
+                    if (!rxLiveRide && groupSession.isActive) {
+                        messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
+                    } else {
+                        showHomeSharing = true
+                    }
+                }) {
+                    Text(if (rxLiveRide) strings.liveRideShareLiveSwitch else strings.liveShareButton)
+                }
+            },
             dismissButton = {
                 TextButton(onClick = { showDashboardPersonaPicker = false }) {
                     Text(strings.cancel)
@@ -1332,7 +1516,136 @@ fun HomeScreen(
     var isCreatingWatcherInvite by remember { mutableStateOf(false) }
 
     if (showHomeSharing) {
-        LiveShareSetupSheet(
+        if (rxLiveRide) {
+            val activePersona = if (uiState.trackingState == TrackingState.IDLE) {
+                uiState.selectedDashboardPersona
+            } else {
+                uiState.selectedPersona
+            }
+            val liveRideActivity = `in`.shvms.trackme.domain.live.LiveRideActivity.fromPersona(activePersona)
+            `in`.shvms.trackme.ui.live.LiveRideShareSheet(
+                liveRideState = liveRideState,
+                activity = liveRideActivity,
+                isAuthenticated = uiState.isAuthenticated,
+                isRecordingActive = uiState.trackingState != TrackingState.IDLE,
+                trustedWatchers = uiState.trustedWatchers,
+                notifyWatchersOnEnd = uiState.liveShareState.notifyWatchersOnEnd,
+                notifiedWatchersCount = uiState.liveShareState.notifiedWatchersCount,
+                allowJoin = liveRideState.allowsJoining,
+                onToggleAllowJoin = { enabled ->
+                    app.liveRideManager.setAllowsJoining(enabled)
+                },
+                onToggleNotifyWatchersOnEnd = { enabled ->
+                    app.liveRideManager.setNotifyWatchersOnEnd(enabled)
+                },
+                onDismiss = { showHomeSharing = false },
+                onStartLiveRide = { durationMinutes, notifyWatchersOnEnd ->
+                    if (!uiState.isAuthenticated) {
+                        messenger.show(strings.liveShareAuthRequired, duration = SnackbarDuration.Long)
+                    } else if (!hasLocationPermission) {
+                        pendingStartPersona = activePersona
+                        if (hasCoarseLocationPermission()) {
+                            showPreciseLocationDialog = true
+                        }
+                    } else {
+                        if (uiState.trackingState == TrackingState.IDLE) {
+                            beginDashboardStart(activePersona, ActivityStartMethod.PRIMARY)
+                        }
+                        val autoWatchers = uiState.trustedWatchers.filter { it.autoNotify }.take(5)
+                        val source = if (uiState.trackingState == TrackingState.IDLE) {
+                            `in`.shvms.trackme.domain.live.LiveRideStartSource.START_SHEET
+                        } else {
+                            `in`.shvms.trackme.domain.live.LiveRideStartSource.RIDE_SCREEN
+                        }
+                        val currentUser = app.authManager.currentUser.value
+                        coroutineScope.launch {
+                            val result = app.liveRideManager.startAsHost(
+                                activity = liveRideActivity,
+                                durationMinutes = durationMinutes,
+                                source = source,
+                                username = currentUser?.displayName,
+                                photoUrl = currentUser?.photoUrl?.toString(),
+                                watcherUids = autoWatchers.map { it.uid },
+                                sharedWatcherNames = autoWatchers.map { it.displayName },
+                                notifyWatchersOnEnd = notifyWatchersOnEnd,
+                                isLiveSharePrimary = false,
+                            )
+                            result.onSuccess { started ->
+                                copyLiveRideLink(showToast = false, state = started)
+                                val openedChooser = if (autoWatchers.isEmpty()) {
+                                    shareLiveRideLink(state = started)
+                                } else {
+                                    false
+                                }
+                                if (started.groupId == null) {
+                                    if (openedChooser) {
+                                        pendingWatchOnlyNotice = true
+                                    } else {
+                                        messenger.show(strings.liveRideWatchOnlyNotice, duration = SnackbarDuration.Long)
+                                    }
+                                }
+                            }.onFailure { err ->
+                                messenger.show(
+                                    `in`.shvms.trackme.data.remote.formatLiveRideErrorMessage(
+                                        error = err,
+                                        fallback = strings.liveRideStartFailed,
+                                        strings = strings,
+                                    ),
+                                    duration = SnackbarDuration.Long,
+                                )
+                            }
+                        }
+                    }
+                },
+                onStartRideWithoutLive = if (uiState.trackingState == TrackingState.IDLE) {
+                    { beginDashboardStart(activePersona, ActivityStartMethod.PRIMARY) }
+                } else null,
+                onStopOrLeave = {
+                    coroutineScope.launch {
+                        app.liveRideManager.stopOrLeave(
+                            reason = `in`.shvms.trackme.domain.live.LiveRideLeaveReason.RIDER_STOPPED,
+                        )
+                    }
+                },
+                onShareLink = { url -> shareLiveRideLink(urlOverride = url) },
+                onCopyLink = { url -> copyLiveRideLink(urlOverride = url) },
+                onInviteWatcher = {
+                    if (!uiState.isAuthenticated) {
+                        messenger.show(strings.liveShareAuthRequired, duration = SnackbarDuration.Long)
+                    } else if (!isCreatingWatcherInvite) {
+                        isCreatingWatcherInvite = true
+                        coroutineScope.launch {
+                            try {
+                                val result = viewModel.createWatcherInviteLink()
+                                val inviteUrl = result.getOrNull()
+                                if (inviteUrl != null) {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, strings.trustedWatchersTitle)
+                                        val message = String.format(Locale.getDefault(), strings.trustedWatcherInviteShareMessage, inviteUrl)
+                                        putExtra(Intent.EXTRA_TEXT, message)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, strings.trustedWatchersAddCta))
+                                } else {
+                                    val err = result.exceptionOrNull()
+                                    val msg = if (`in`.shvms.trackme.data.remote.LiveShareManager.isAuthenticationError(err)) {
+                                        strings.liveShareAuthRequired
+                                    } else {
+                                        err?.message?.takeIf { it.isNotBlank() } ?: strings.unknown
+                                    }
+                                    messenger.show(msg, duration = SnackbarDuration.Long)
+                                }
+                            } finally {
+                                isCreatingWatcherInvite = false
+                            }
+                        }
+                    }
+                },
+                onToggleWatcherAutoNotify = viewModel::toggleWatcherAutoNotify,
+                onRemoveWatcher = viewModel::removeTrustedWatcher,
+            )
+        } else {
+            LiveShareSetupSheet(
             liveShareState = uiState.liveShareState,
             isAuthenticated = uiState.isAuthenticated,
             groupActive = groupSession.isActive,
@@ -1381,9 +1694,45 @@ fun HomeScreen(
                     }
                 }
             },
-            onToggleWatcherAutoNotify = viewModel::toggleWatcherAutoNotify,
-            onRemoveWatcher = viewModel::removeTrustedWatcher,
+                onToggleWatcherAutoNotify = viewModel::toggleWatcherAutoNotify,
+                onRemoveWatcher = viewModel::removeTrustedWatcher,
+            )
+        }
+    }
+
+    if (showWorld) {
+        `in`.shvms.trackme.ui.world.WorldHomeScreen(
+            summary = uiState.dashboardSummary,
+            routePoints = dashboardRoute,
+            recapStats = recapStats,
+            onRecap = onOpenRecap.takeIf { classicRecapReady },
+            replayMinutes = uiState.dashboardSummary.latestActivity
+                ?.takeIf { it.localId == worldReplayRide }?.activeDurationMillis?.div(60_000.0),
+            onReplayConsumed = { worldReplayRide = null },
+            resolved = uiState.dashboardSummaryResolved && !uiState.isDashboardReconciling,
+            language = worldLanguage,
+            motion = systemAnimationsEnabled,
+            mode = strings.personaLabel(uiState.selectedDashboardPersona),
+            onStart = {
+                val method = if (dashboardSelectionCameFromPicker) ActivityStartMethod.PERSONA_PICKER
+                    else ActivityStartMethod.PRIMARY
+                dashboardSelectionCameFromPicker = false
+                beginDashboardStart(uiState.selectedDashboardPersona, method)
+            },
+            onMode = { showDashboardPersonaPicker = true },
+            onHistory = onOpenHistory,
+            onSelectWorld = onSelectWorld,
+            imperial = imperialUnits == "imperial",
+            onSettings = onOpenSettingsTab,
+            onProgress = onOpenProgress,
+            watcherInboxInvite = activeWatcherInvite,
+            rxLiveRide = rxLiveRide,
+            onWatchLiveInvite = { invite ->
+                AnalyticsManager.trackWatcherPushOpened()
+                app.openLiveSessionViewer(invite.sessionId)
+            },
         )
+        return
     }
 
     Scaffold(
@@ -1400,6 +1749,10 @@ fun HomeScreen(
             // is never valid in the next one, and a tail that outlived its group would be exactly
             // the retained position history §5.1.4 forbids.
             val headingTailBuffer = rememberHeadingTailBuffer(groupSession.groupId)
+
+            val hudDensity = LocalDensity.current
+            var activeStatusHeightDp by remember { mutableStateOf(0.dp) }
+            var activeHudHeightDp by remember { mutableStateOf(240.dp) }
 
             run {
                 val groupSyncIntervalSec = groupSession.syncIntervalSec
@@ -1422,19 +1775,37 @@ fun HomeScreen(
                 // Google's mark and Google's mark is drawn inside this padding. Two independent
                 // expressions of the same number is how they drifted apart.
                 val isIdleDashboard = presentationMode == HomePresentationMode.IDLE_DASHBOARD
+                val isActiveTrackingMap = presentationMode == HomePresentationMode.ACTIVE_TRACKING_MAP
+                val hideIdleClassicMap = classicLayoutOn && isIdleDashboard
                 val mapContentPadding = PaddingValues(
-                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 16.dp,
+                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+                        if (isActiveTrackingMap && activeStatusHeightDp > 0.dp) {
+                            12.dp + activeStatusHeightDp + 6.dp
+                        } else {
+                            16.dp
+                        },
                     // TASK-446: on idle Home the marks sit in the clear strip at the map's bottom.
                     // Home already ends above the bottom bar, so the navigation-bar inset below
                     // would lift them out of the strip and under the dashboard's last card.
                     bottom = if (isIdleDashboard) {
                         0.dp
+                    } else if (isActiveTrackingMap) {
+                        activeHudHeightDp + 14.dp
                     } else {
                         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
                             if (uiState.trackingState != TrackingState.IDLE) 88.dp else 0.dp
                     }
                 )
 
+                if (hideIdleClassicMap) {
+                    // `#artboard-Main` (shvm 26 Dec 06:28): Classic Home uses a plain theme
+                    // background with no map and no Google/TrackMe logo band above the tabs.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                    )
+                } else {
                 GoogleMap(
                     // TASK-446: always at full strength. Idle Home fades it with a scrim drawn
                     // above it instead (HomeIdleBackdrop), so Google's logo is never faded.
@@ -1627,8 +1998,10 @@ fun HomeScreen(
                     bottomOffset = mapContentPadding.calculateBottomPadding(),
                     onLightMap = isLightExportBasemap(mapType, darkTheme = mapStyle != null),
                 )
+                }
             }
 
+            val hideIdleClassicChrome = classicLayoutOn && presentationMode == HomePresentationMode.IDLE_DASHBOARD
             val scrimTopAlpha by animateFloatAsState(
                 targetValue = when {
                     // The background scrim already fades the map to ~10%, so this only has to give the
@@ -1656,6 +2029,7 @@ fun HomeScreen(
                 label = "home_idle_scrim",
             )
             val idleScrimColor = MaterialTheme.colorScheme.background
+            if (!hideIdleClassicChrome) {
             Box(
                 Modifier
                     .matchParentSize()
@@ -1679,6 +2053,7 @@ fun HomeScreen(
                         )
                     )
             )
+            }
 
             val topPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
@@ -1687,6 +2062,7 @@ fun HomeScreen(
             // still in the group had no pill row at all before this, and §2.6 of 1.7.0 is explicit
             // that the person who got a flat tyre is the one the group most needs to see.
             var groupPresencePillShown by remember { mutableStateOf(false) }
+            var activeGroupPresencePill: GroupPresencePolicy.Pill? = null
             var pauseStartedElapsed by remember { mutableLongStateOf(0L) }
             var pauseCause by remember { mutableStateOf("") }
             if (groupSession.isActive && isInteractiveMap) {
@@ -1707,7 +2083,11 @@ fun HomeScreen(
                         sessionActive = true,
                         sessionStartedElapsed = groupSession.sessionStartedElapsed,
                         lastSuccessfulSyncElapsed = groupSession.lastSuccessfulSyncElapsed,
-                        lastOwnPositionAckElapsed = groupSession.lastOwnPositionAckElapsed,
+                        lastOwnPositionAckElapsed = if (groupSession.isDemandSyncSuspended) {
+                            uiState.liveShareState.lastSuccessfulLocationElapsed
+                        } else {
+                            groupSession.lastOwnPositionAckElapsed
+                        },
                         lastFailureKind = groupSession.lastSyncFailureKind,
                         isSharingPosition = groupSession.isSharingPosition,
                         isRideRecording = uiState.trackingState != TrackingState.IDLE,
@@ -1715,6 +2095,10 @@ fun HomeScreen(
                         selfStatusAcknowledged = groupSession.selfStatusAcknowledged,
                         syncIntervalSec = groupSession.syncIntervalSec,
                         nowElapsed = presenceTick,
+                        demandSyncSuspended = groupSession.isDemandSyncSuspended,
+                        lastSuccessfulLocationElapsed = uiState.liveShareState.lastSuccessfulLocationElapsed,
+                        locationDegradedSinceElapsed = uiState.liveShareState.locationDegradedSinceElapsed,
+                        lastLocationFailureKind = uiState.liveShareState.lastLocationFailureKind,
                     ),
                 )
                 // The shield is suppressed only for the states that contradict it — a status
@@ -1747,15 +2131,18 @@ fun HomeScreen(
                     }
                 }
 
-                GroupPresenceHost(
-                    pill = presencePill,
-                    strings = strings,
-                    onOpenCommunity = onOpenCommunity,
-                    onClearStatus = { app.groupSessionManager.clearStatus() },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = topPadding + 16.dp),
-                )
+                activeGroupPresencePill = presencePill
+                if (presentationMode != HomePresentationMode.ACTIVE_TRACKING_MAP) {
+                    GroupPresenceHost(
+                        pill = presencePill,
+                        strings = strings,
+                        onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
+                        onClearStatus = { app.groupSessionManager.clearStatus() },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topPadding + 16.dp),
+                    )
+                }
             }
 
             if (isInteractiveMap) {
@@ -1772,11 +2159,35 @@ fun HomeScreen(
                     onTrafficToggle = { isTrafficEnabled = !isTrafficEnabled }
                 )
 
+                val locateIsGroupView = hasNearbyGroup &&
+                    resolvedGroupCameraView == `in`.shvms.trackme.domain.live.LiveRideGroupView.GROUP
                 MapControlCircleButton(
-                    icon = Icons.Default.MyLocation,
-                    contentDescription = strings.recenterMap,
+                    icon = if (locateIsGroupView) {
+                        Icons.Default.CenterFocusStrong
+                    } else {
+                        Icons.Default.MyLocation
+                    },
+                    iconTint = if (locateIsGroupView) {
+                        Color(0xFF0EA5E9)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    contentDescription = if (hasNearbyGroup) {
+                        `in`.shvms.trackme.domain.live.LiveRideGroupCamera.accessibilityLabel(
+                            resolvedGroupCameraView,
+                            strings,
+                        )
+                    } else {
+                        strings.recenterMap
+                    },
                     enabled = hasLocationPermission,
                     onClick = {
+                        if (hasNearbyGroup) {
+                            isFollowingRider = CameraFollowPolicy.onRecentrePressed()
+                            groupCameraView = resolvedGroupCameraView.other()
+                            groupCameraResetToken++
+                            return@MapControlCircleButton
+                        }
                         // §1: this is the ONLY thing that re-arms follow (Q1.1 — button only,
                         // never a timer). It also gives the control a real job rather than a
                         // redundant one, since the camera no longer chases the rider by itself.
@@ -1847,17 +2258,19 @@ fun HomeScreen(
                 // moment a group went live the other two controls jumped down under the user's
                 // thumb. Placed last, its appearance moves nothing. It renders only while a group
                 // is active — GroupMapButton returns early otherwise.
-                GroupMapButton(
-                    session = groupSession,
-                    // The badge counts EVERYONE in the group, you included. It was showing
-                    // others-only, so a group of two read "1" — which looks like a bug rather than
-                    // a definition. The accessibility sentence still says "visible to N people",
-                    // where N deliberately excludes you, because audience and headcount are
-                    // genuinely different numbers.
-                    memberCount = groupSession.roster.size.coerceAtLeast(0),
-                    audienceCount = (groupSession.roster.size - 1).coerceAtLeast(0),
-                    onClick = onOpenCommunity,
-                )
+                if (!rxLiveRide) {
+                    GroupMapButton(
+                        session = groupSession,
+                        // The badge counts EVERYONE in the group, you included. It was showing
+                        // others-only, so a group of two read "1" — which looks like a bug rather than
+                        // a definition. The accessibility sentence still says "visible to N people",
+                        // where N deliberately excludes you, because audience and headcount are
+                        // genuinely different numbers.
+                        memberCount = groupSession.roster.size.coerceAtLeast(0),
+                        audienceCount = (groupSession.roster.size - 1).coerceAtLeast(0),
+                        onClick = onOpenCommunity,
+                    )
+                }
 
                 // No compass control here.
                 //
@@ -1884,15 +2297,64 @@ fun HomeScreen(
                     elapsedDurationMillis = uiState.elapsedDurationMillis,
                     distanceMeters = uiState.distanceMeters
                 )
+                val showBroadcastHud = uiState.liveShareState.isLiveSharePrimary &&
+                    (uiState.liveShareState.status == LiveShareStatus.ACTIVE ||
+                        uiState.liveShareState.status == LiveShareStatus.STARTING) &&
+                    !showFullRideHudForPrimaryShare
+
+                if (!showBroadcastHud) {
+                    DisposableEffect(Unit) {
+                        onDispose { activeStatusHeightDp = 0.dp }
+                    }
+                    ActiveRideMapStatusColumn(
+                        trackingState = uiState.trackingState,
+                        gpsAccuracyMeters = uiState.gpsAccuracyMeters,
+                        imperialUnits = uiState.imperialUnits,
+                        timeSinceLastGps = uiState.timeSinceLastGps,
+                        isAutoPaused = uiState.isAutoPaused,
+                        autoPauseEnabled = uiState.autoPauseEnabled,
+                        autoTripChainingEnabled = uiState.autoTripChainingEnabled,
+                        isCurrentRideAutoStarted = uiState.isCurrentRideAutoStarted,
+                        isOffline = isOffline,
+                        groupPresencePillShown = groupPresencePillShown,
+                        pipEligible = PiPModePolicy.isEligible(uiState.trackingState.toPiPRideState(), pipDashboardEnabled),
+                        onEnterPiP = {
+                            (context.findActivity() as? `in`.shvms.trackme.MainActivity)?.enterPiPFromHud()
+                        },
+                        liveRideEnabled = rxLiveRide,
+                        liveRideState = liveRideState,
+                        liveShareState = uiState.liveShareState,
+                        showBackToBroadcastPill = uiState.liveShareState.isLiveSharePrimary &&
+                            uiState.liveShareState.status == LiveShareStatus.ACTIVE,
+                        onOpenLiveRideSheet = { showHomeSharing = true },
+                        onSendShare = { shareLiveShareLink() },
+                        onBackToBroadcastHud = { showFullRideHudForPrimaryShare = false },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = topPadding + 12.dp, start = 12.dp, end = 76.dp)
+                            .onSizeChanged { activeStatusHeightDp = with(hudDensity) { it.height.toDp() } },
+                    )
+                }
+
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         // Same as the idle branch: the ride HUD and its pause/stop controls sit
                         // over a full-bleed map, so they must clear the navigation bar.
                         .navigationBarsPadding()
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .onSizeChanged { activeHudHeightDp = with(hudDensity) { it.height.toDp() } },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    activeGroupPresencePill?.let { presencePill ->
+                        GroupPresenceHost(
+                            pill = presencePill,
+                            strings = strings,
+                            onOpenCommunity = if (rxLiveRide) { { showHomeSharing = true } } else onOpenCommunity,
+                            onClearStatus = { app.groupSessionManager.clearStatus() },
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
                     AnimatedVisibility(visible = showRideStartUndo) {
                         OutlinedButton(
                             onClick = {
@@ -1929,11 +2391,6 @@ fun HomeScreen(
                             Text(strings.discardRide)
                         }
                     }
-
-                    val showBroadcastHud = uiState.liveShareState.isLiveSharePrimary &&
-                        (uiState.liveShareState.status == LiveShareStatus.ACTIVE ||
-                            uiState.liveShareState.status == LiveShareStatus.STARTING) &&
-                        !showFullRideHudForPrimaryShare
 
                     if (showBroadcastHud) {
                         LiveShareBroadcastHudPanel(
@@ -1975,7 +2432,10 @@ fun HomeScreen(
                             elapsedDurationText = uiState.elapsedDurationText,
                             elapsedDurationMillis = uiState.elapsedDurationMillis,
                             speedText = uiState.speedText,
+                            avgSpeedText = uiState.avgSpeedText,
                             paceText = uiState.paceText,
+                            avgPaceText = uiState.avgPaceText,
+                            rideStartTimeMillis = uiState.rideStartTimeMillis,
                             v1DistanceMeters = uiState.distanceMeters,
                             v1SpeedMetersPerSecond = uiState.speedMetersPerSecond,
                             selectedPersona = uiState.selectedPersona,
@@ -1991,7 +2451,7 @@ fun HomeScreen(
                             },
                             groupPresencePillShown = groupPresencePillShown,
                             onPauseToggle = {
-                                if (uiState.trackingState == TrackingState.TRACKING) {
+                                if (uiState.trackingState == TrackingState.TRACKING && !uiState.isAutoPaused) {
                                     viewModel.pauseTracking()
                                 } else {
                                     viewModel.startTracking(uiState.selectedPersona)
@@ -2043,6 +2503,9 @@ fun HomeScreen(
                             showBackToBroadcastPill = uiState.liveShareState.isLiveSharePrimary &&
                                 uiState.liveShareState.status == LiveShareStatus.ACTIVE,
                             onBackToBroadcastHud = { showFullRideHudForPrimaryShare = false },
+                            liveRideEnabled = rxLiveRide,
+                            liveRideState = liveRideState,
+                            onOpenLiveRideSheet = { showHomeSharing = true },
                         )
                     }
                 }
@@ -2063,11 +2526,12 @@ fun HomeScreen(
             val dashboardVisible = presentationMode == HomePresentationMode.IDLE_DASHBOARD
             AnimatedVisibility(
                 visible = dashboardVisible,
-                // TASK-446: the deck ends above the attribution strip, so no card ever covers
-                // Google's logo, scrolled or not.
+                // TASK-446: the legacy deck ends above the attribution strip, so no card covers
+                // Google's logo. Classic Home has no map or logo band (`#artboard-Main`), so it
+                // reserves only space for the floating Start button.
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(bottom = HomeIdleBackdrop.ATTRIBUTION_STRIP_DP.dp),
+                    .padding(bottom = if (classicLayoutOn) 96.dp else HomeIdleBackdrop.ATTRIBUTION_STRIP_DP.dp),
                 enter = if (animationsEnabled) {
                     slideInVertically(
                         animationSpec = tween(420, delayMillis = 320, easing = FastOutSlowInEasing),
@@ -2081,6 +2545,10 @@ fun HomeScreen(
                     ) + fadeOut(tween(300, easing = FastOutLinearInEasing))
                 } else ExitTransition.None,
             ) {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    if (canSwitchHome && onSelectWorld != null) {
+                        `in`.shvms.trackme.ui.world.ClassicSwitch(worldLanguage, showWorldHint, dismissWorldHint, onSelectWorld)
+                    }
                 HomeDashboardScreen(
                     summary = uiState.dashboardSummary,
                     routePoints = dashboardRoute,
@@ -2119,21 +2587,28 @@ fun HomeScreen(
                     onDismissPermissionNotice = app::dismissLocationPermissionRevokedNoticeForSession,
                     scrollToTopRequest = scrollToTopRequest,
                     onOpenLiveSharing = {
-                        when (
-                            resolveHomeLiveSharingTapAction(
-                                liveSharingActive = uiState.liveShareState.status == LiveShareStatus.ACTIVE,
-                                groupActive = groupSession.isActive,
-                                isAuthenticated = uiState.isAuthenticated,
-                            )
-                        ) {
-                            HomeLiveSharingTapAction.SHOW_GROUP_ACTIVE_BLOCKED ->
-                                messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
-                            HomeLiveSharingTapAction.OPEN_SETUP_SHEET ->
-                                showHomeSharing = true
+                        if (rxLiveRide) {
+                            showHomeSharing = true
+                        } else {
+                            when (
+                                resolveHomeLiveSharingTapAction(
+                                    liveSharingActive = uiState.liveShareState.status == LiveShareStatus.ACTIVE,
+                                    groupActive = groupSession.isActive,
+                                    isAuthenticated = uiState.isAuthenticated,
+                                )
+                            ) {
+                                HomeLiveSharingTapAction.SHOW_GROUP_ACTIVE_BLOCKED ->
+                                    messenger.show(strings.groupLiveShareBlocked, duration = SnackbarDuration.Long)
+                                HomeLiveSharingTapAction.OPEN_SETUP_SHEET ->
+                                    showHomeSharing = true
+                            }
                         }
                     },
                     liveSharingActive = uiState.liveShareState.status == LiveShareStatus.ACTIVE,
-                    watcherInboxInvite = uiState.watcherInboxInvite,
+                    rxLiveRide = rxLiveRide,
+                    liveRideState = liveRideState,
+                    watcherInboxInvite = activeWatcherInvite,
+                    applyStatusBarsPadding = false,
                     onWatchLiveInvite = { invite ->
                         AnalyticsManager.trackWatcherPushOpened()
                         app.openLiveSessionViewer(invite.sessionId)
@@ -2154,7 +2629,16 @@ fun HomeScreen(
                         }
                     },
                     onDismissHandsFreeTip = viewModel::dismissHandsFreeTip,
+                    classicLayoutOn = classicLayoutOn,
+                    classicWeekGoal = classicWeekGoal,
+                    classicRecapReady = classicRecapReady,
+                    recapStats = recapStats,
+                    onOpenRecap = onOpenRecap,
+                    onSelectWeekGoal = { nextGoal ->
+                        `in`.shvms.trackme.domain.home.ClassicHomeLayout.saveWeeklyGoal(context, nextGoal)
+                    },
                 )
+                }
             }
 
             // TASK-393: one-time notice for riders who had idle hands-free standby enabled pre-1.9.6.
@@ -2220,93 +2704,155 @@ fun HomeScreen(
                 enter = if (animationsEnabled) fadeIn(tween(300, delayMillis = 320)) else EnterTransition.None,
                 exit = if (animationsEnabled) fadeOut(tween(300)) else ExitTransition.None,
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    RadialStartRideButton(
-                        onOpenAllPersonas = { showDashboardPersonaPicker = true },
-                        onStartRide = { persona ->
-                            val method = if (dashboardSelectionCameFromPicker ||
-                                persona != uiState.selectedDashboardPersona
-                            ) {
-                                ActivityStartMethod.PERSONA_PICKER
-                            } else ActivityStartMethod.PRIMARY
-                            dashboardSelectionCameFromPicker = false
-                            viewModel.selectDashboardPersona(persona)
-                            beginDashboardStart(persona, method)
-                        },
-                        onAbortRideStart = { method ->
-                            AnalyticsManager.trackRideStartAborted(method)
-                        },
-                        preselectedPersona = uiState.selectedDashboardPersona,
-                        showEmbeddedPersonaButton = false,
-                        onInteractionActiveChange = { active ->
-                            radialInteractionActive = active
-                            if (active) {
-                                modeStripExpanded = false
-                                modeStripInteractedThisSession = true
-                            }
-                        },
+                if (classicLayoutOn) {
+                    Column(
+                        // NavHost already consumes Scaffold's bottomBar + system navigationBars
+                        // inset via innerPadding; do not add navigationBarsPadding() here or
+                        // 3-button nav bars push the dock upward over the last card.
                         modifier = Modifier
-                            .navigationBarsPadding()
-                            .padding(bottom = 8.dp),
-                    )
-                    AnimatedVisibility(
-                        visible = !radialInteractionActive,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = 102.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            // §6.1.6 #28 — the one moment the fact is actionable: the rider has not set off
-                            // yet and is deciding. A fact and a number, no advice — whether that is enough
-                            // daylight is their call, and an app that adds "be careful" is saying something
-                            // it cannot know. Absent entirely when sunset is far away or already past.
-                            minutesUntilSunset?.let { minutes ->
-                                Text(
-                                    text = String.format(java.util.Locale.getDefault(), strings.sunsetSoon, minutes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(bottom = 8.dp),
-                                )
-                            }
-                            // §6.1.2 #10b. Sits with the sunset line because both are the same kind of
-                            // thing: a fact that is only worth stating in the seconds before someone sets
-                            // off, stated once and never chased.
-                            startProximity?.let { proximity ->
-                                Text(
-                                    text = String.format(
-                                        java.util.Locale.getDefault(),
-                                        strings.startProximityLine,
-                                        proximity.levelName,
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(bottom = 8.dp),
-                                )
-                            }
-                            QuickActivityModeStrip(
-                                selectedPersona = uiState.selectedDashboardPersona,
-                                expanded = modeStripExpanded,
-                                onToggleExpanded = {
-                                    modeStripInteractedThisSession = true
-                                    modeStripExpanded = !modeStripExpanded
-                                },
-                                onSelectPersona = { persona ->
-                                    resolveQuickActivityModeTap(uiState.selectedDashboardPersona, persona)?.let { next ->
-                                        AnalyticsManager.trackActivityModeChipSelected(
-                                            persona = next,
-                                            previousPersona = uiState.selectedDashboardPersona,
-                                        )
-                                        viewModel.selectDashboardPersona(next)
-                                        dashboardSelectionCameFromPicker = true
-                                    }
-                                    modeStripInteractedThisSession = true
-                                    modeStripExpanded = false
-                                },
+                        minutesUntilSunset?.let { minutes ->
+                            Text(
+                                text = String.format(java.util.Locale.getDefault(), strings.sunsetSoon, minutes),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 6.dp),
                             )
+                        }
+                        startProximity?.let { proximity ->
+                            Text(
+                                text = String.format(
+                                    java.util.Locale.getDefault(),
+                                    strings.startProximityLine,
+                                    proximity.levelName,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            )
+                        }
+                        ClassicStartDock(
+                            selectedPersona = uiState.selectedDashboardPersona,
+                            personaLabel = strings.personaLabel(uiState.selectedDashboardPersona),
+                            changeActivityLabel = strings.dashboardChangeActivity,
+                            startLabel = strings.notifReadyForNextTripStartAction,
+                            onOpenStartSheet = { showDashboardPersonaPicker = true },
+                            onStartImmediately = {
+                                val method = if (dashboardSelectionCameFromPicker) {
+                                    ActivityStartMethod.PERSONA_PICKER
+                                } else ActivityStartMethod.PRIMARY
+                                dashboardSelectionCameFromPicker = false
+                                beginDashboardStart(uiState.selectedDashboardPersona, method)
+                            },
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        RadialStartRideButton(
+                            onOpenAllPersonas = { showDashboardPersonaPicker = true },
+                            onStartRide = { persona ->
+                                val method = if (dashboardSelectionCameFromPicker ||
+                                    persona != uiState.selectedDashboardPersona
+                                ) {
+                                    ActivityStartMethod.PERSONA_PICKER
+                                } else ActivityStartMethod.PRIMARY
+                                dashboardSelectionCameFromPicker = false
+                                viewModel.selectDashboardPersona(persona)
+                                beginDashboardStart(persona, method)
+                            },
+                            onAbortRideStart = { method ->
+                                AnalyticsManager.trackRideStartAborted(method)
+                            },
+                            preselectedPersona = uiState.selectedDashboardPersona,
+                            showEmbeddedPersonaButton = false,
+                            onInteractionActiveChange = { active ->
+                                radialInteractionActive = active
+                                if (active) {
+                                    modeStripExpanded = false
+                                    modeStripInteractedThisSession = true
+                                }
+                            },
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .padding(bottom = 8.dp),
+                        )
+                        AnimatedVisibility(
+                            visible = !radialInteractionActive,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = 102.dp),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                // §6.1.6 #28 — the one moment the fact is actionable: the rider has not set off
+                                // yet and is deciding. A fact and a number, no advice — whether that is enough
+                                // daylight is their call, and an app that adds "be careful" is saying something
+                                // it cannot know. Absent entirely when sunset is far away or already past.
+                                minutesUntilSunset?.let { minutes ->
+                                    Text(
+                                        text = String.format(java.util.Locale.getDefault(), strings.sunsetSoon, minutes),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(bottom = 8.dp),
+                                    )
+                                }
+                                // §6.1.2 #10b. Sits with the sunset line because both are the same kind of
+                                // thing: a fact that is only worth stating in the seconds before someone sets
+                                // off, stated once and never chased.
+                                startProximity?.let { proximity ->
+                                    Text(
+                                        text = String.format(
+                                            java.util.Locale.getDefault(),
+                                            strings.startProximityLine,
+                                            proximity.levelName,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(bottom = 8.dp),
+                                    )
+                                }
+                                QuickActivityModeStrip(
+                                    selectedPersona = uiState.selectedDashboardPersona,
+                                    expanded = modeStripExpanded,
+                                    onToggleExpanded = {
+                                        modeStripInteractedThisSession = true
+                                        modeStripExpanded = !modeStripExpanded
+                                    },
+                                    onSelectPersona = { persona ->
+                                        resolveQuickActivityModeTap(uiState.selectedDashboardPersona, persona)?.let { next ->
+                                            AnalyticsManager.trackActivityModeChipSelected(
+                                                persona = next,
+                                                previousPersona = uiState.selectedDashboardPersona,
+                                            )
+                                            viewModel.selectDashboardPersona(next)
+                                            dashboardSelectionCameFromPicker = true
+                                        }
+                                        modeStripInteractedThisSession = true
+                                        modeStripExpanded = false
+                                    },
+                                )
+                                if (rxLiveRide) {
+                                    Spacer(Modifier.height(6.dp))
+                                    AssistChip(
+                                        onClick = { showHomeSharing = true },
+                                        label = { Text(strings.liveRideShareLiveSwitch) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = androidx.compose.material.icons.Icons.Default.Sensors,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -2422,6 +2968,94 @@ fun HomeScreen(
                             }
                         }
                     }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ClassicStartDock(
+    selectedPersona: RidePersona,
+    personaLabel: String,
+    changeActivityLabel: String,
+    startLabel: String,
+    onOpenStartSheet: () -> Unit,
+    onStartImmediately: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // `#artboard-Main` (shvm 15:24): round 68dp blue Play button dead-centered in a 3-part row
+    // with the activity chip right-aligned in the left column, exact 12dp gap (34 + 12 = 46dp).
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 46.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Surface(
+                    onClick = onOpenStartSheet,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("classic_activity_chip"),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = selectedPersona.icon(),
+                            contentDescription = changeActivityLabel,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = personaLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+        }
+        Surface(
+            onClick = onStartImmediately,
+            modifier = Modifier
+                .size(68.dp)
+                .testTag("classic_start_button"),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = androidx.compose.ui.graphics.Color(0xFF0077B6),
+            shadowElevation = 8.dp,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = startLabel,
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(34.dp),
                 )
             }
         }

@@ -1,5 +1,6 @@
 package `in`.shvms.trackme.data.remote
 
+import androidx.room.withTransaction
 import `in`.shvms.trackme.data.local.AppDatabase
 import android.util.Log
 import `in`.shvms.trackme.auth.AuthManager
@@ -210,12 +211,12 @@ class FirestoreSyncManager(
     private val authManager: AuthManager,
     private val errorLogger: `in`.shvms.trackme.utils.logger.ErrorLogger,
     private val preferencesManager: `in`.shvms.trackme.data.local.AppPreferencesManager? = null,
-    private val database: AppDatabase? = null,
+    private val database: AppDatabase,
     private val flags: FeatureFlagsManager? = null,
 ) {
     private suspend fun syncGroups(uid: String) {
         try {
-            database?.syncRideGroups(firestore.collection("users").document(uid)) {
+            database.syncRideGroups(firestore.collection("users").document(uid)) {
                 flags?.isEnabled(FeatureFlag.RX_JOIN_RIDES) == true && authManager.currentUser.value?.uid == uid
             }
         } catch (error: CancellationException) {
@@ -675,13 +676,9 @@ class FirestoreSyncManager(
                     downloadedPolyline,
                 )
             }
-            val rideId = rideDao.insertRide(newRide)
-
-            if (gpsPoints.isNotEmpty()) {
-                val finalGpsPoints = gpsPoints.map { it.copy(rideId = rideId) }
-                rideDao.insertGPSPoints(finalGpsPoints)
-            }
-            true
+            database.restoreCloudRide(newRide, gpsPoints)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorLogger.log("Failed to download ride ${doc.id}")
             errorLogger.recordException(e)
@@ -973,7 +970,7 @@ class FirestoreSyncManager(
 
             val groups = firestore.collection("users").document(uid).collection("ride_groups")
             for (group in groups.get().await()) group.reference.delete().await()
-            database?.rideGroupDao()?.clearGroups()
+            database.rideGroupDao().clearGroups()
 
             // Delete emergency configuration and delivery logs owned by this user.
             val emergencyConfigSnapshot = firestore.collection("users").document(uid)
@@ -1040,4 +1037,19 @@ internal fun CoroutineScope.launchSyncTask(
     } catch (e: Exception) {
         errorLogger.log("Background task '$taskName' failed: ${e.message}")
     }
+}
+
+// Recent, full, periodic and paged downloads can all snapshot IDs before any writes.
+// Recheck in the same transaction as the parent and points, including pending deletes.
+internal suspend fun AppDatabase.restoreCloudRide(
+    ride: RideEntity,
+    points: List<GPSPointEntity>,
+): Boolean = withTransaction {
+    val documentId = requireNotNull(ride.firestoreId)
+    require(documentId.isNotEmpty() && ride.id == 0L)
+    val dao = rideDao()
+    if (dao.hasCloudRide(documentId)) return@withTransaction false
+    val rideId = dao.insertRide(ride)
+    if (points.isNotEmpty()) dao.insertGPSPoints(points.map { it.copy(id = 0L, rideId = rideId) })
+    true
 }

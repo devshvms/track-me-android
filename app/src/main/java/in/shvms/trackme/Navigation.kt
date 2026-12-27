@@ -2,10 +2,26 @@ package `in`.shvms.trackme
 
 import `in`.shvms.trackme.data.local.runWalkRecords
 import androidx.compose.runtime.produceState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.*
 import `in`.shvms.trackme.ui.layout.rememberWindowClass
 import androidx.compose.runtime.*
@@ -17,14 +33,25 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import `in`.shvms.trackme.ui.home.HomeScreen
 import `in`.shvms.trackme.ui.history.HistoryScreen
 import `in`.shvms.trackme.ui.history.RideDetailScreen
@@ -39,6 +66,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import `in`.shvms.trackme.domain.gamification.toGamificationFacts
+import kotlinx.coroutines.launch
 
 val LocalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState> {
     error("No SnackbarHostState provided")
@@ -49,9 +77,38 @@ fun MainNavigation() {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val strings = LocalAppStrings.current
-    val items = listOf(strings.navHome, strings.navHistory, strings.navCommunity, strings.navSettings)
-    val routes = listOf("home", "history", "community", "settings")
-    val icons = listOf(Icons.Default.Home, Icons.Default.History, Icons.Default.Group, Icons.Default.Settings)
+    val app = LocalContext.current.applicationContext as TrackMeApp
+    val featureFlags by app.featureFlagsManager.flags.collectAsStateWithLifecycle()
+    val rxLiveRide = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE] == true
+    val rxHomeWorld = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_HOME_WORLD] == true
+    val rxRecap = featureFlags[`in`.shvms.trackme.data.remote.FeatureFlag.RX_RECAP] == true
+    val classicLayoutOn = `in`.shvms.trackme.domain.home.ClassicHomeLayout.isOn(
+        homeWorldFlagOn = rxHomeWorld,
+        forcedHomeView = `in`.shvms.trackme.domain.home.ClassicHomeLayout.readForcedHomeView(app),
+    )
+    val tabs = `in`.shvms.trackme.domain.home.ClassicHomeLayout.tabs(rxLiveRide)
+    val routes = tabs.map { it.route }
+    val items = tabs.map { tab ->
+        when (tab) {
+            `in`.shvms.trackme.domain.home.AppTab.HOME -> strings.navHome
+            `in`.shvms.trackme.domain.home.AppTab.HISTORY -> strings.navHistory
+            `in`.shvms.trackme.domain.home.AppTab.COMMUNITY -> strings.navCommunity
+            `in`.shvms.trackme.domain.home.AppTab.SETTINGS ->
+                if (classicLayoutOn) strings.navYou else strings.navSettings
+        }
+    }
+    val icons = tabs.map { tab ->
+        when (tab) {
+            `in`.shvms.trackme.domain.home.AppTab.HOME ->
+                if (classicLayoutOn) Icons.Outlined.Home else Icons.Default.Home
+            `in`.shvms.trackme.domain.home.AppTab.HISTORY ->
+                if (classicLayoutOn) Icons.Outlined.Schedule else Icons.Default.History
+            `in`.shvms.trackme.domain.home.AppTab.COMMUNITY ->
+                if (classicLayoutOn) Icons.Outlined.Group else Icons.Default.Group
+            `in`.shvms.trackme.domain.home.AppTab.SETTINGS ->
+                if (classicLayoutOn) Icons.Outlined.Person else Icons.Default.Settings
+        }
+    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
 
@@ -115,6 +172,44 @@ fun MainNavigation() {
             navController.popBackStack(route, inclusive = false)
         }
     }
+    val choice = `in`.shvms.trackme.ui.world.rememberHomeChoice(app)
+    val shouldObserveRecap = `in`.shvms.trackme.domain.home.ClassicRecapAvailability.shouldObserve(
+        classicLayoutOn = classicLayoutOn,
+        worldHome = choice.gamified,
+        rxRecapEnabled = rxRecap,
+        currentRoute = currentRoute,
+    )
+    val navLifecycleOwner = LocalLifecycleOwner.current
+    val recapResumeTicks = remember(navLifecycleOwner) {
+        callbackFlow {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    trySend(Unit)
+                }
+            }
+            navLifecycleOwner.lifecycle.addObserver(observer)
+            awaitClose { navLifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
+    val readyStats by remember(app, shouldObserveRecap, recapResumeTicks) {
+        `in`.shvms.trackme.domain.home.ClassicRecapAvailability.observeReadyStats(
+            shouldQuery = shouldObserveRecap,
+            rowsFlowProvider = { app.database.rideDao().getClassicRecapEligibleRows() },
+            resumeTicks = recapResumeTicks,
+        )
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val preparedStats by app.recapPreferencesStore.preparedStats.collectAsStateWithLifecycle()
+    val classicRecapPeriod = readyStats?.period
+    val classicRecapReady = classicRecapPeriod != null
+    val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { period ->
+        {
+            `in`.shvms.trackme.domain.home.ClassicRecapAvailability.openSelectedRecap(
+                period = period,
+                requestOpenRecapVideo = app::requestOpenRecapVideo,
+            )
+        }
+    }
+
     var currentScreenStartTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var currentScreenName by remember { mutableStateOf("") }
 
@@ -136,33 +231,137 @@ fun MainNavigation() {
     // activity — which would touch every existing destination — the invite is held on the
     // application and observed here, where the controller already lives. Same outcome, none of the
     // blast radius.
-    val app = LocalContext.current.applicationContext as TrackMeApp
     // §6.1.7: "a subtle unread badge". A dot on the tab that already leads there, not a count —
     // a number turns a feed of things the app happened to notice into a queue the reader owes
     // something to, which is the pressure the whole interruption budget exists to avoid.
     val bulletinEntries by app.bulletinStore.entries.collectAsStateWithLifecycle()
     val bulletinLastSeen by app.bulletinStore.lastSeenCreatedAt.collectAsStateWithLifecycle()
     val showBulletinBadge = bulletinEntries.any { it.isUnread(bulletinLastSeen) }
-    // TASK-224: the bottom navigation is never hidden, which is what 1.8.4 shipped.
-    //
-    // 1.8.5 gated it on `trackingState == IDLE`, so History, Community and Settings were
-    // unreachable for the whole ride — worst in a group ride, where Community holds the roster and
-    // the live map and a mid-ride rider is exactly who wants them. That gate was never a design
-    // decision: it came out of TASK-209's start choreography, relayed as "the tab bar slides out",
-    // and a transition flourish was written as a permanent state. iOS never had it.
-    //
-    // Leaving Home mid-ride is safe by construction, not by care: recording lives in a
-    // foregroundServiceType="location" Service that the composable does not own, and Home's
-    // presentation mode is derived from tracking state by HomePresentationModePolicy, so coming
-    // back yields the live HUD rather than the idle deck without anything having to remember.
+    val exposure = app.homeExposure
+    // The 2027 shell owns all its destinations, even after Home leaves composition.
+    val hideNavigation = choice.gamified
+    val worldBack: (() -> Unit)? = if (hideNavigation) {
+        { navController.popBackStack(); Unit }
+    } else null
     val pendingInvite by app.pendingGroupInvite.collectAsState()
-    LaunchedEffect(pendingInvite) {
-        if (pendingInvite != null) navigateToTab("community")
+    LaunchedEffect(pendingInvite, rxLiveRide) {
+        val legacyInvite = pendingInvite ?: return@LaunchedEffect
+        if (rxLiveRide) {
+            app.consumePendingGroupInvite()
+            app.setPendingLiveRideInvite(
+                `in`.shvms.trackme.domain.live.LiveRideDeepLink(
+                    sessionId = null,
+                    inviteToken = legacyInvite.token,
+                    joinCode = legacyInvite.code,
+                    isLegacyGroupLink = true,
+                ),
+            )
+        } else {
+            navigateToTab("community")
+        }
+    }
+    LaunchedEffect(rxLiveRide, currentRoute) {
+        if (rxLiveRide && currentRoute == "community") {
+            navigateToTab("home")
+        }
+    }
+    val pendingRecapPeriod by app.pendingRecapPeriod.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingRecapPeriod) {
+        if (pendingRecapPeriod != null) navigateToTab("history")
     }
 
+    val pendingLiveRideInvite by app.pendingLiveRideInvite.collectAsStateWithLifecycle()
     val activeViewingLiveSessionId by app.activeViewingLiveSessionId.collectAsStateWithLifecycle()
-    val pendingWatcherInvite by app.pendingWatcherInvite.collectAsStateWithLifecycle()
+    val groupSessionState by app.groupSessionManager.state.collectAsStateWithLifecycle()
     val currentUser by app.authManager.currentUser.collectAsStateWithLifecycle()
+    val navCoroutineScope = rememberCoroutineScope()
+    var isJoiningLiveRide by remember { mutableStateOf(false) }
+    var liveRideJoinError by remember { mutableStateOf<String?>(null) }
+    val pendingJoinInviteState = remember {
+        mutableStateOf<Triple<`in`.shvms.trackme.domain.live.LiveRideDeepLink, `in`.shvms.trackme.domain.live.LiveRideActivity, Int?>?>(null)
+    }
+    val navContext = LocalContext.current
+
+    fun launchJoinAndRecorder(
+        invite: `in`.shvms.trackme.domain.live.LiveRideDeepLink,
+        activity: `in`.shvms.trackme.domain.live.LiveRideActivity,
+        watchersCount: Int?,
+        hasFine: Boolean,
+        hasCoarse: Boolean,
+    ) {
+        if (isJoiningLiveRide) return
+        isJoiningLiveRide = true
+        liveRideJoinError = null
+        navCoroutineScope.launch {
+            val outcome = `in`.shvms.trackme.ui.live.LiveRideJoinCoordinator.joinAndStartRecorder(
+                hasFineLocation = hasFine,
+                hasCoarseLocation = hasCoarse,
+                invite = invite,
+                activity = activity,
+                watchersCount = watchersCount,
+                displayName = currentUser?.displayName,
+                photoUrl = currentUser?.photoUrl?.toString(),
+                strings = strings,
+                liveRideManager = app.liveRideManager,
+                currentTrackingState = { app.trackingManager.trackingState.value },
+                onSelectPersona = { persona -> app.trackingManager.setSelectedPersona(persona) },
+                startRecorderService = {
+                    val startIntent = android.content.Intent(
+                        navContext,
+                        `in`.shvms.trackme.service.TrackingService::class.java,
+                    ).apply {
+                        action = `in`.shvms.trackme.service.TrackingService.ACTION_START_OR_RESUME_SERVICE
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        navContext.startForegroundService(startIntent)
+                    } else {
+                        navContext.startService(startIntent)
+                    }
+                },
+            )
+            isJoiningLiveRide = false
+            when (outcome) {
+                `in`.shvms.trackme.ui.live.LiveRideJoinCoordinator.Outcome.JoinedAndStarted -> {
+                    liveRideJoinError = null
+                    app.consumePendingLiveRideInvite()
+                    navigateToTab("home")
+                }
+                is `in`.shvms.trackme.ui.live.LiveRideJoinCoordinator.Outcome.PermissionRequired -> {
+                    liveRideJoinError = outcome.message
+                }
+                is `in`.shvms.trackme.ui.live.LiveRideJoinCoordinator.Outcome.Failed -> {
+                    liveRideJoinError = outcome.message
+                }
+            }
+        }
+    }
+
+    val joinLocationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { permissions ->
+            val pending = pendingJoinInviteState.value
+            pendingJoinInviteState.value = null
+            if (pending == null) return@rememberLauncherForActivityResult
+            val fineGranted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    navContext,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val coarseGranted = permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    navContext,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            launchJoinAndRecorder(
+                invite = pending.first,
+                activity = pending.second,
+                watchersCount = pending.third,
+                hasFine = fineGranted,
+                hasCoarse = coarseGranted,
+            )
+        },
+    )
+    val pendingWatcherInvite by app.pendingWatcherInvite.collectAsStateWithLifecycle()
     val unitSystem by app.preferencesManager.unitSystem.collectAsStateWithLifecycle()
     val imperial = unitSystem == "imperial"
     var promptedWatcherSignInCode by remember { mutableStateOf<String?>(null) }
@@ -217,23 +416,38 @@ fun MainNavigation() {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
-                    NavigationBar {
-                        items.forEachIndexed { index, item ->
-                            NavigationBarItem(
-                                icon = { TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings") },
-                                label = { Text(item) },
-                                alwaysShowLabel = true,
-                                selected = selectedItem == index,
-                                onClick = { onTabItemTapped(routes[index]) }
-                            )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !useRail && !hideNavigation,
+                    enter = androidx.compose.animation.slideInVertically { it },
+                    exit = androidx.compose.animation.slideOutVertically { it },
+                ) {
+                    if (classicLayoutOn) {
+                        ClassicBottomNavigationBar(
+                            items = items,
+                            icons = icons,
+                            routes = routes,
+                            selectedItem = selectedItem,
+                            showBulletinBadge = showBulletinBadge,
+                            onSelectRoute = ::onTabItemTapped,
+                        )
+                    } else {
+                        NavigationBar {
+                            items.forEachIndexed { index, item ->
+                                NavigationBarItem(
+                                    icon = { TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings") },
+                                    label = { Text(item) },
+                                    alwaysShowLabel = true,
+                                    selected = selectedItem == index,
+                                    onClick = { onTabItemTapped(routes[index]) }
+                                )
+                            }
                         }
                     }
                 }
             }
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize()) {
-                if (useRail) {
+                if (useRail && !hideNavigation) {
                     NavigationRail {
                         items.forEachIndexed { index, item ->
                             NavigationRailItem(
@@ -246,22 +460,45 @@ fun MainNavigation() {
                         }
                     }
                 }
+                // Only the bottom edge is padded here. Destinations still own their top inset.
+                val hostPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
                 NavHost(
                     navController = navController,
                     startDestination = "home",
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(bottom = innerPadding.calculateBottomPadding())
+                        .padding(hostPadding)
+                        .then(if (hideNavigation) Modifier.consumeWindowInsets(hostPadding) else Modifier)
                 ) {
                     composable("home") {
                         HomeScreen(
+                            worldEnabled = choice.gamified,
+                            onSelectWorld = choice.select?.let { select ->
+                                { next ->
+                                    if (next != choice.gamified) exposure.selected(next)
+                                    select(next)
+                                }
+                            },
+                            onHomeShown = { world ->
+                                exposure.shown(world)?.let { source ->
+                                    `in`.shvms.trackme.ui.world.worldEvent("home_view_shown",
+                                        "view" to `in`.shvms.trackme.ui.world.viewName(world), "source" to source)
+                                }
+                            },
+                            showWorldHint = choice.hint,
+                            dismissWorldHint = choice.dismiss,
+                            onOpenSettingsTab = { navigateToTab("settings") },
                             onOpenCommunity = { navigateToTab("community") },
                             onOpenHistory = { navigateToTab("history") },
                             onOpenProgress = { navController.navigate("gamification_progress") },
                             onOpenRideDetail = { id -> navController.navigate("ride_detail/$id") },
                             onOpenRideDetailWithExport = { id -> navController.navigate("ride_detail/$id?export=true") },
                             scrollToTopRequest = tabScrollToTopRequest,
+                            classicLayoutOn = classicLayoutOn,
+                            recapStats = readyStats?.withPreparedCountries(preparedStats),
+                            classicRecapReady = classicRecapReady,
+                            onOpenRecap = openClassicRecap,
                         )
                     }
                     composable("gamification_progress") {
@@ -278,9 +515,12 @@ fun MainNavigation() {
                                 snapshot = snapshot,
                                 achievements = s.levelAchievements,
                                 strings = strings,
+                                imperial = imperial,
                                 onOpenRunWalk = if (runWalkSections.isNullOrEmpty()) null else {
                                     { navController.navigate("progress_run_walk") }
                                 },
+                                latestPersona = s.latestActivity?.persona,
+                                progressMinutes = s.gamificationActiveDurationMillis / 60_000.0,
                                 onNavigateBack = { navController.navigateUp() }
                             )
                         }
@@ -297,6 +537,7 @@ fun MainNavigation() {
                     }
                     composable("history") { 
                         HistoryScreen(
+                            onWorldBack = worldBack,
                             onNavigateToDetail = { id -> navController.navigate("ride_detail/$id") },
                             onNavigateToComparison = { ids ->
                                 navController.navigate("ride_compare/${ids.joinToString(",")}")
@@ -323,10 +564,11 @@ fun MainNavigation() {
                     ) { backStackEntry ->
                         val id = backStackEntry.arguments?.getString("rideId")?.toLongOrNull() ?: return@composable
                         val autoExport = backStackEntry.arguments?.getBoolean("export") ?: false
-                        RideDetailScreen(rideId = id, navController = navController, autoOpenExport = autoExport)
+                        RideDetailScreen(rideId = id, navController = navController, autoOpenExport = autoExport, onWorldBack = worldBack)
                     }
                     composable("community") {
                         CommunityScreen(
+                            onWorldBack = worldBack,
                             onNavigateToSignIn = { navigateToTab("settings") },
                             onOpenHome = { navigateToTab("home") },
                             onOpenRideDetail = { id -> navController.navigate("ride_detail/$id") },
@@ -341,7 +583,23 @@ fun MainNavigation() {
                             },
                         )
                     }
-                    composable("settings") { SettingsScreen(navController = navController) }
+                    composable("settings") {
+                        Column(if (worldBack == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
+                            if (worldBack != null) {
+                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    WorldBackButton(worldBack)
+                                    Text(strings.navSettings, style = MaterialTheme.typography.titleLarge)
+                                }
+                            }
+                            SettingsScreen(
+                                insetByParent = worldBack != null,
+                                navController = navController,
+                                onOpenGroups = if (!rxLiveRide && choice.gamified) {
+                                    { navController.navigate("community") }
+                                } else null,
+                            )
+                        }
+                    }
                     // SCOPE_1.8.7 §6.1.7 — the bulletin. A route rather than a fifth tab: the bar
                     // already carries four, and a permanent tab for a surface that is empty most
                     // weeks would advertise itself far more loudly than "subtle unread badge".
@@ -380,6 +638,65 @@ fun MainNavigation() {
                 repository = app.liveSessionViewerRepository,
                 imperial = imperial,
                 onDismiss = { app.dismissLiveSessionViewer() },
+                liveRideEnabled = rxLiveRide,
+                groupSession = groupSessionState,
+                onSessionEnded = { app.trustedWatchersRepository.clearInboxInviteIfMatches(liveSessionId) },
+            )
+        }
+        val liveRideInvite = pendingLiveRideInvite
+        if (rxLiveRide && liveRideInvite != null && currentRoute != "settings") {
+            `in`.shvms.trackme.ui.live.LiveRideJoinSheet(
+                invite = liveRideInvite,
+                repository = app.liveSessionViewerRepository,
+                isAuthenticated = currentUser != null,
+                isJoining = isJoiningLiveRide,
+                imperial = imperial,
+                errorMessage = liveRideJoinError,
+                onDismiss = {
+                    pendingJoinInviteState.value = null
+                    liveRideJoinError = null
+                    app.consumePendingLiveRideInvite()
+                },
+                onWatch = { sessionId ->
+                    pendingJoinInviteState.value = null
+                    liveRideJoinError = null
+                    app.consumePendingLiveRideInvite()
+                    app.openLiveSessionViewer(sessionId)
+                },
+                onJoin = { activity, watchersCount ->
+                    if (!isJoiningLiveRide) {
+                        liveRideJoinError = null
+                        val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+                            navContext,
+                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+                            navContext,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (!hasFine) {
+                            pendingJoinInviteState.value = Triple(liveRideInvite, activity, watchersCount)
+                            joinLocationPermissionLauncher.launch(
+                                arrayOf(
+                                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                ),
+                            )
+                        } else {
+                            launchJoinAndRecorder(
+                                invite = liveRideInvite,
+                                activity = activity,
+                                watchersCount = watchersCount,
+                                hasFine = true,
+                                hasCoarse = hasCoarse,
+                            )
+                        }
+                    }
+                },
+                onSignIn = {
+                    liveRideJoinError = null
+                    navigateToTab("settings")
+                },
             )
         }
     }
@@ -408,6 +725,71 @@ private fun TabIcon(
     }
 }
 
+@Composable
+internal fun ClassicBottomNavigationBar(
+    items: List<String>,
+    icons: List<androidx.compose.ui.graphics.vector.ImageVector>,
+    routes: List<String>,
+    selectedItem: Int,
+    showBulletinBadge: Boolean,
+    onSelectRoute: (String) -> Unit,
+) {
+    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+    val barBg = if (isLight) Color.White else Color(0xFF0F172A)
+    val selectedColor = if (isLight) Color(0xFF0077B6) else Color(0xFF29B6F6)
+    val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val dividerColor = if (isLight) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
+    // `#artboard-Main` (shvm 15:24): exactly 76dp bar height (labels + 8dp bottom padding),
+    // white with 1dp top line; system navigation area sits strictly below the bar.
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(barBg),
+    ) {
+        HorizontalDivider(thickness = 1.dp, color = dividerColor)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(76.dp)
+                .padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { index, item ->
+                val isSelected = selectedItem == index
+                val tint = if (isSelected) selectedColor else unselectedColor
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onSelectRoute(routes[index]) }
+                        .semantics {
+                            role = androidx.compose.ui.semantics.Role.Tab
+                            selected = isSelected
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.material3.LocalContentColor provides tint,
+                    ) {
+                        TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings")
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = item,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
+    }
+}
+
 /**
  * TASK-422: My Progress → Run / Walk, loaded off the main thread and reloaded when either switch
  * changes. Null while loading.
@@ -424,4 +806,12 @@ private fun rememberRunWalkRecords(): List<`in`.shvms.trackme.domain.achievement
         }
     }
     return sections
+}
+
+
+@Composable
+internal fun WorldBackButton(onBack: () -> Unit) {
+    IconButton(onClick = onBack) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = LocalAppStrings.current.back)
+    }
 }

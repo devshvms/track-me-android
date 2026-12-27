@@ -125,6 +125,7 @@ fun CommunityScreen(
             )
         },
     ),
+    onWorldBack: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateCompat()
     val groupRides by viewModel.groupRides.collectAsStateCompat()
@@ -237,6 +238,7 @@ fun CommunityScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                navigationIcon = { onWorldBack?.let { `in`.shvms.trackme.WorldBackButton(it) } },
                 title = { Text(state.session.groupName?.takeIf { state.inGroup } ?: strings.navCommunity) },
                 actions = {
                     // Edit for the leader, share for everyone else. The leader already has "Share

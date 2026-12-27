@@ -38,6 +38,16 @@ class ExportSharedReceiver : BroadcastReceiver() {
             intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT)
         }
         val channel = resolveShareChannel(chosenComponent?.packageName)
+        val recapPeriod = intent.getStringExtra(EXTRA_RECAP_PERIOD)
+        if (!recapPeriod.isNullOrBlank()) {
+            val target = when (channel) {
+                "instagram" -> "instagram"
+                "whatsapp" -> "whatsapp"
+                else -> "other"
+            }
+            AnalyticsManager.trackRecapVideoShared(recapPeriod, target)
+            return
+        }
 
         AnalyticsManager.trackExportShared(kind, cardProperties(intent))
         AnalyticsManager.trackRouteCardShared(
@@ -49,6 +59,7 @@ class ExportSharedReceiver : BroadcastReceiver() {
     companion object {
         /** A share card's telemetry properties travel as extras with this prefix: strings and booleans only. */
         const val CARD_EXTRA_PREFIX = "card_"
+        const val EXTRA_RECAP_PERIOD = "recap_period"
 
         internal fun cardProperties(intent: Intent): Map<String, Any> {
             val extras = intent.extras ?: return emptyMap()

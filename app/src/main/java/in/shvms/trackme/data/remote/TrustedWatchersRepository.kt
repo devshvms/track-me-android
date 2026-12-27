@@ -27,6 +27,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.util.Locale
 
 data class TrustedWatcher(
     val uid: String,
@@ -59,6 +60,21 @@ class TrustedWatchersRepository {
 
     private val _inboxInvite = MutableStateFlow<WatcherInboxInvite?>(null)
     val inboxInvite: StateFlow<WatcherInboxInvite?> = _inboxInvite.asStateFlow()
+
+    fun clearInboxInviteIfMatches(sessionId: String) {
+        val target = sessionId.trim()
+        if (target.isEmpty()) return
+        if (_inboxInvite.value?.sessionId == target) {
+            _inboxInvite.value = null
+        }
+    }
+
+    fun requestInboxRefresh() {
+        val scope = boundScope ?: return
+        scope.launch(Dispatchers.IO) {
+            refreshInbox()
+        }
+    }
 
     private var watcherListener: ListenerRegistration? = null
     private var boundScope: CoroutineScope? = null
@@ -388,19 +404,32 @@ class TrustedWatchersRepository {
             return runCatching { Instant.ofEpochMilli(millis) }.getOrNull()
         }
 
-        fun parseWatcherInboxResponse(body: String): WatcherInboxInvite? {
+        fun parseWatcherInboxResponse(body: String, now: Instant = Instant.now()): WatcherInboxInvite? {
             if (body.isBlank()) return null
             return runCatching {
                 val json = JSONObject(body)
                 val activeObj = json.optJSONObject("activeInvite")
                     ?: json.optJSONObject("invite")
                     ?: return@runCatching null
+                if (activeObj.has("active") && !activeObj.optBoolean("active", true)) {
+                    return@runCatching null
+                }
+                val status = activeObj.optString("status").trim().lowercase(Locale.US)
+                if (status in setOf("ended", "expired", "stopped")) {
+                    return@runCatching null
+                }
+                if (parseTimestamp(activeObj, "endedAt") != null) {
+                    return@runCatching null
+                }
                 val sessionId = activeObj.optString("sessionId").trim()
                 val shareUrl = activeObj.optString("shareUrl").trim()
                 if (sessionId.isEmpty() || shareUrl.isEmpty()) return@runCatching null
                 val riderName = activeObj.optString("riderName").trim().ifEmpty { "A TrackMe rider" }
                 val startedAt = parseTimestamp(activeObj, "startedAt")
                 val expiresAt = parseTimestamp(activeObj, "expiresAt")
+                if (expiresAt != null && !expiresAt.isAfter(now)) {
+                    return@runCatching null
+                }
                 WatcherInboxInvite(
                     sessionId = sessionId,
                     shareUrl = shareUrl,

@@ -19,5 +19,9 @@ class RecapTelemetryTest {
         AnalyticsManager.trackRecapOpened("notification", "2026-W45", 5, 42.8)
         AnalyticsManager.trackRecapOpened("in_app", "2026-W45", 5, 42.8)
         AnalyticsManager.trackRecapShared("2026-W45", 5, 42.8)
+        AnalyticsManager.trackRecapVideoReady("month")
+        AnalyticsManager.trackRecapVideoOpened("month", "history")
+        AnalyticsManager.trackRecapVideoExported("month", 48.7, "success")
+        AnalyticsManager.trackRecapVideoShared("month", "instagram")
     }
 }

@@ -31,6 +31,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class TrackMeApp : Application() {
+    internal val homeExposure = `in`.shvms.trackme.ui.world.HomeExposure()
+    internal val homeDefaultArm by lazy { `in`.shvms.trackme.ui.world.loadHomeDefault(this) }
+
     lateinit var database: AppDatabase
     lateinit var homeDashboardRepository: `in`.shvms.trackme.data.local.HomeDashboardRepository
         private set
@@ -55,6 +58,9 @@ class TrackMeApp : Application() {
 
     lateinit var groupSessionManager: `in`.shvms.trackme.data.remote.GroupSessionManager
 
+        private set
+
+    lateinit var liveRideManager: `in`.shvms.trackme.data.remote.LiveRideManager
         private set
 
     lateinit var authManager: AuthManager
@@ -178,6 +184,26 @@ class TrackMeApp : Application() {
     lateinit var featureFlagsManager: `in`.shvms.trackme.data.remote.FeatureFlagsManager
         private set
 
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap v1 preferences (dedicated prefs file, never touches trackme_prefs). */
+    lateinit var recapPreferencesStore: `in`.shvms.trackme.data.local.RecapPreferencesStore
+        private set
+
+    internal val recapOpenState = `in`.shvms.trackme.domain.recap.RecapOpenState()
+    val pendingRecapPeriod = recapOpenState.pendingPeriod
+
+    fun requestOpenRecapVideo(
+        period: `in`.shvms.trackme.domain.recap.RecapPeriod,
+        source: String = `in`.shvms.trackme.domain.recap.PendingRecapRequest.SOURCE_NOTIFICATION,
+    ) {
+        recapOpenState.request(period, source)
+    }
+
+    fun consumePendingRecapPeriod(): `in`.shvms.trackme.domain.recap.RecapPeriod? =
+        recapOpenState.consume()?.period
+
+    fun consumePendingRecapRequest(): `in`.shvms.trackme.domain.recap.PendingRecapRequest? =
+        recapOpenState.consume()
+
     /** TASK-422 Slice 2b: keeps stored Run/Walk awards in step with the history ("Wait" gate). */
     internal lateinit var achievementSync: `in`.shvms.trackme.domain.achievements.AchievementSync
         private set
@@ -202,6 +228,8 @@ class TrackMeApp : Application() {
         // preference contents alone — so the walkthrough would never show for anyone. The gate
         // has to read the file while it is still genuinely empty. See OnboardingGate.
         onboardingState = `in`.shvms.trackme.ui.onboarding.OnboardingGate.resolve(this)
+        // Keep the install cohort across updates even if the World flag is initially off.
+        homeDefaultArm
 
         if (BuildConfig.STRICT_MODE) {
             StrictMode.setThreadPolicy(
@@ -275,6 +303,7 @@ class TrackMeApp : Application() {
         preferencesManager.migrateHandsFreePrefsIfNeeded()
         featureFlagsManager = `in`.shvms.trackme.data.remote.FeatureFlagsManager(this)
         featureFlagsManager.startRemoteSync()
+        recapPreferencesStore = `in`.shvms.trackme.data.local.RecapPreferencesStore(this)
         ageSignalManager = `in`.shvms.trackme.data.AgeSignalManager(this)
         rideStatsStore = `in`.shvms.trackme.data.local.RideStatsStore(this)
         pendingRevealStore = `in`.shvms.trackme.data.local.PendingRevealStore(this)
@@ -285,6 +314,13 @@ class TrackMeApp : Application() {
             "trackme_db"
         )
         .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17, AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24)
+        .addCallback(`in`.shvms.trackme.data.local.CloudRideCleanup(
+            getSharedPreferences("trackme_prefs", MODE_PRIVATE)
+        ) { removed ->
+            applicationScope.launch(Dispatchers.IO) {
+                `in`.shvms.trackme.analytics.AnalyticsManager.trackCloudRideCleanup(removed)
+            }
+        })
         .fallbackToDestructiveMigration()
         .build()
 
@@ -307,16 +343,37 @@ class TrackMeApp : Application() {
         trackingManager = TrackingManager()
         pipAlertStore = `in`.shvms.trackme.ui.home.components.PiPAlertStore(applicationScope)
         authManager = AuthManager()
-        liveShareManager = LiveShareManager()
+        liveShareManager = LiveShareManager(this)
+        // Restore any active live share (and kick off retries for pending offline stops) before
+        // GroupSessionManager / LiveRideManager wire up. Ride-tied shares only restore if a
+        // persisted active ride is still pending, and remain upload-gated until TrackingService
+        // confirms that ride actually resumed.
+        val hasPersistedActiveRide = getSharedPreferences(
+            `in`.shvms.trackme.service.TrackingService.TRACKING_PREFS,
+            MODE_PRIVATE,
+        ).getBoolean(
+            `in`.shvms.trackme.service.TrackingService.ACTIVE_TRACKING_SESSION_KEY,
+            false,
+        )
+        liveShareManager.restore(hasPersistedActiveRide = hasPersistedActiveRide)
         trustedWatchersRepository = `in`.shvms.trackme.data.remote.TrustedWatchersRepository()
         trustedWatchersRepository.bindToAuth(authManager, applicationScope)
         liveSessionViewerRepository = `in`.shvms.trackme.data.remote.LiveSessionViewerRepository()
         groupSessionStore = `in`.shvms.trackme.data.local.GroupSessionStore(this)
         groupSessionManager = `in`.shvms.trackme.data.remote.GroupSessionManager(groupSessionStore)
+        liveRideManager = `in`.shvms.trackme.data.remote.LiveRideManager(liveShareManager, groupSessionManager)
         // §6.1 B6: a session orphaned by an OS kill has to come back on its own, before any UI
         // exists to ask for it. restore() is a no-op when there is nothing to restore.
         groupSessionManager.restore()
+        val restoredGroup = groupSessionManager.state.value
+        if (restoredGroup.isLeader && liveShareManager.hasPendingStop(restoredGroup.liveSessionId)) {
+            applicationScope.launch(Dispatchers.IO) {
+                groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
+            }
+        }
         observeGroupPresence()
+        observeLiveRideTermination()
+        observeNetworkReconnectForPendingStops()
 
         // Wire up AuthManager state changes to ErrorLogger
         authManager.currentUser.onEach { user ->
@@ -551,6 +608,16 @@ class TrackMeApp : Application() {
             .putBoolean(`in`.shvms.trackme.service.TrackingService.PAUSED_TRACKING_SESSION_KEY, false)
             .apply()
 
+        if (liveShareManager.abandonRestoredRideTiedShare(
+                reason = "Ride could not resume ($outcome).",
+            ) && groupSessionManager.state.value.isLeader &&
+            !groupSessionManager.state.value.liveSessionId.isNullOrBlank()
+        ) {
+            applicationScope.launch(Dispatchers.IO) {
+                groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
+            }
+        }
+
         if (outcome.shouldShowLocationPermissionRevokedNotice) {
             setLocationPermissionRevokedNotice(true)
         }
@@ -666,6 +733,56 @@ class TrackMeApp : Application() {
         }
     }
 
+
+    private fun observeNetworkReconnectForPendingStops() {
+        val connectivityManager =
+            getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                applicationScope.launch(Dispatchers.IO) {
+                    runCatching { liveRideManager.retryPendingStops() }
+                }
+            }
+
+            override fun onCapabilitiesChanged(
+                network: android.net.Network,
+                networkCapabilities: android.net.NetworkCapabilities,
+            ) {
+                val validated =
+                    networkCapabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        networkCapabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (validated) {
+                    applicationScope.launch(Dispatchers.IO) {
+                        runCatching { liveRideManager.retryPendingStops() }
+                    }
+                }
+            }
+        }
+        try {
+            connectivityManager.registerDefaultNetworkCallback(callback)
+        } catch (_: Exception) {
+            // Safe when network callback registration is unavailable.
+        }
+    }
+
+    private fun observeLiveRideTermination() {
+        applicationScope.launch {
+            var previousState = trackingManager.trackingState.value
+            trackingManager.trackingState.collect { currentState ->
+                val wasActive = previousState != `in`.shvms.trackme.service.TrackingState.IDLE
+                val nowIdle = currentState == `in`.shvms.trackme.service.TrackingState.IDLE
+                previousState = currentState
+                if (wasActive && nowIdle &&
+                    featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE) &&
+                    liveRideManager.state.value.isActive
+                ) {
+                    liveRideManager.stopOrLeave(
+                        reason = `in`.shvms.trackme.domain.live.LiveRideLeaveReason.RIDER_STOPPED,
+                    )
+                }
+            }
+        }
+    }
 
     private val _pendingGroupInvite =
         MutableStateFlow<`in`.shvms.trackme.domain.group.GroupInviteLink.Invite?>(null)
@@ -790,6 +907,9 @@ class TrackMeApp : Application() {
 
     fun dismissLiveSessionViewer() {
         _activeViewingLiveSessionId.value = null
+        if (::trustedWatchersRepository.isInitialized) {
+            trustedWatchersRepository.requestInboxRefresh()
+        }
     }
 
     private val _pendingWatcherInvite =
@@ -803,6 +923,19 @@ class TrackMeApp : Application() {
 
     fun consumePendingWatcherInvite() {
         _pendingWatcherInvite.value = null
+    }
+
+    private val _pendingLiveRideInvite =
+        MutableStateFlow<`in`.shvms.trackme.domain.live.LiveRideDeepLink?>(null)
+    val pendingLiveRideInvite: StateFlow<`in`.shvms.trackme.domain.live.LiveRideDeepLink?> =
+        _pendingLiveRideInvite.asStateFlow()
+
+    fun setPendingLiveRideInvite(invite: `in`.shvms.trackme.domain.live.LiveRideDeepLink?) {
+        _pendingLiveRideInvite.value = invite
+    }
+
+    fun consumePendingLiveRideInvite() {
+        _pendingLiveRideInvite.value = null
     }
 
 }

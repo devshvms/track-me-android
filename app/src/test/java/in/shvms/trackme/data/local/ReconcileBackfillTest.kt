@@ -141,7 +141,69 @@ class ReconcileBackfillTest {
         assertTrue("the sweep must stop paging", dashboardDao.candidatePages <= 3)
     }
 
-    private class FakeDashboardDao(rides: List<RideEntity>) : HomeDashboardDao {
+    @Test
+    fun `a ride with 50 identical points reconciles once and ends the sweep`() = runTest {
+        // P0 from shvm's M12 (27 Dec 20:54): stationary ride has >= 2 points, consecutive-dup
+        // collapse returns null polyline, so `dashboardRoutePolyline IS NULL AND count >= 2`
+        // re-selected the exact same ride forever.
+        val stationaryPoints = (0 until 50).map { index ->
+            GPSPointEntity(
+                id = index.toLong(), rideId = 7L,
+                latitude = 12.9716, longitude = 77.5946,
+                altitude = 900.0, accuracy = 5f, speed = 0f,
+                timestamp = 1_000L + index * 1_000L, isPaused = false,
+            )
+        }
+        val subject = ride(id = 7L, version = HOME_DASHBOARD_METADATA_VERSION, pointCount = 50).copy(
+            postRideCalculation = PostRideCalculation(
+                maxSpeed = 0f, distance = 0.0, avgSpeed = 0f, pauseDuration = 0L,
+            ),
+        )
+        val dashboardDao = FakeDashboardDao(listOf(subject), maxPages = 10)
+        val rideDao = FakeRideDao(mapOf(7L to stationaryPoints)).linkedTo(dashboardDao)
+        val repository = HomeDashboardRepository(dashboardDao, rideDao, UnconfinedTestDispatcher(testScheduler))
+
+        repository.reconcileLegacyMetadata()
+
+        val settled = rideDao.updated.getValue(7L)
+        assertEquals(HOME_DASHBOARD_METADATA_VERSION, settled.dashboardMetadataVersion)
+        assertEquals(50, settled.dashboardPointCount)
+        assertEquals(
+            "stationary ride must record empty-string sentinel so it leaves IS NULL candidate set",
+            NO_DRAWABLE_ROUTE_POLYLINE,
+            settled.dashboardRoutePolyline,
+        )
+        assertTrue(
+            "sweep must terminate in <= 2 pages, got ${dashboardDao.candidatePages}",
+            dashboardDao.candidatePages <= 2,
+        )
+    }
+
+    @Test
+    fun `the sweep stops if a candidate row never leaves the query`() = runTest {
+        val stuck = ride(id = 9L, version = HOME_DASHBOARD_METADATA_VERSION, pointCount = 10)
+        val dashboardDao = FakeDashboardDao(listOf(stuck), maxPages = 10)
+        // Deliberately unlinked: updateRide does not remove the row from FakeDashboardDao.
+        val rideDao = FakeRideDao(mapOf(9L to points(9L, 10)))
+        val repository = HomeDashboardRepository(dashboardDao, rideDao, UnconfinedTestDispatcher(testScheduler))
+
+        repository.reconcileLegacyMetadata()
+
+        assertEquals(
+            "each stuck ride must be attempted at most once per sweep",
+            1,
+            rideDao.updateCalls,
+        )
+        assertTrue(
+            "sweep must stop immediately when a page makes no progress, got ${dashboardDao.candidatePages}",
+            dashboardDao.candidatePages <= 2,
+        )
+    }
+
+    private class FakeDashboardDao(
+        rides: List<RideEntity>,
+        private val maxPages: Int = Int.MAX_VALUE,
+    ) : HomeDashboardDao {
         private val pending = rides.associateBy { it.id }.toMutableMap()
         var candidatePages = 0
 
@@ -150,6 +212,9 @@ class ReconcileBackfillTest {
 
         override suspend fun getBackfillCandidates(limit: Int): List<RideEntity> {
             candidatePages++
+            if (candidatePages > maxPages) {
+                throw AssertionError("infinite backfill loop detected after $maxPages pages")
+            }
             // Mirrors the real query, TASK-246 clause included: a row is a candidate if it predates
             // the contract version *or* if it claims two or more points while holding no route
             // shape. A reconciled row must not reappear under either clause.
@@ -179,12 +244,14 @@ class ReconcileBackfillTest {
         override suspend fun deletePointsAfterTimestamp(rideId: Long, afterTimestamp: Long): Int = 0
 
         val updated = linkedMapOf<Long, RideEntity>()
+        var updateCalls = 0
         private var dashboardDao: FakeDashboardDao? = null
 
         /** Without this the reconciled row never leaves the candidate set and the sweep spins. */
         fun linkedTo(dao: FakeDashboardDao): FakeRideDao = apply { dashboardDao = dao }
 
         override suspend fun updateRide(ride: RideEntity): Int {
+            updateCalls++
             updated[ride.id] = ride
             dashboardDao?.onUpdated(ride)
             return 1
@@ -200,6 +267,7 @@ class ReconcileBackfillTest {
         override fun getAllRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
         override suspend fun getAllRidesWithPointsSync(): List<RideWithPoints> = emptyList()
         override fun getAllCompletedRidesWithPoints(): Flow<List<RideWithPoints>> = flowOf(emptyList())
+        override fun getClassicRecapEligibleRows(): Flow<List<`in`.shvms.trackme.data.local.dao.ClassicRecapRideRow>> = flowOf(emptyList())
         override fun getAllCompletedRideSummaries(): Flow<List<HistoryRideSummary>> = flowOf(emptyList())
         override fun getGroupRideSummaries(): Flow<List<HistoryRideSummary>> = flowOf(emptyList())
         override suspend fun getUncompletedRides(): List<RideEntity> = emptyList()
@@ -212,6 +280,7 @@ class ReconcileBackfillTest {
         // test about something else entirely.
         override suspend fun countUnsyncedRides(): Int = 0
         override suspend fun getUnsyncedEligibleRideIds(): List<Long> = emptyList()
+        override suspend fun hasCloudRide(documentId: String): Boolean = false
         override suspend fun getKnownFirestoreIds(): List<String> = emptyList()
         override suspend fun recentHistorySamples(limit: Int): List<`in`.shvms.trackme.data.local.dao.RideHistoryRow> = emptyList()
         override suspend fun deletePointsForRide(rideId: Long): Int = 1

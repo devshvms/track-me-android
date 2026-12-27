@@ -40,6 +40,7 @@ class TrustedWatchersRepositoryTest {
 
     @Test
     fun parseWatcherInboxResponseParsesActiveInviteOrNull() {
+        val sampleNow = Instant.parse("2026-11-12T10:05:00Z")
         val parsedIso = TrustedWatchersRepository.parseWatcherInboxResponse(
             """
             {
@@ -51,7 +52,8 @@ class TrustedWatchersRepositoryTest {
                 "expiresAt": "2026-11-12T10:30:00Z"
               }
             }
-            """.trimIndent()
+            """.trimIndent(),
+            now = sampleNow,
         )
         assertNotNull(parsedIso)
         assertEquals("sess-9", parsedIso?.sessionId)
@@ -72,13 +74,120 @@ class TrustedWatchersRepositoryTest {
                 "expiresAt": "2026-11-12T11:30:00Z"
               }
             }
-            """.trimIndent()
+            """.trimIndent(),
+            now = sampleNow,
         )
         assertNotNull(parsedNumeric)
         assertEquals(Instant.ofEpochMilli(1700000000000L), parsedNumeric?.startedAt)
         assertEquals(Instant.parse("2026-11-12T11:30:00Z"), parsedNumeric?.expiresAt)
 
-        assertNull(TrustedWatchersRepository.parseWatcherInboxResponse("""{"activeInvite":null}"""))
-        assertNull(TrustedWatchersRepository.parseWatcherInboxResponse("{}"))
+        assertNull(TrustedWatchersRepository.parseWatcherInboxResponse("""{"activeInvite":null}""", now = sampleNow))
+        assertNull(TrustedWatchersRepository.parseWatcherInboxResponse("{}", now = sampleNow))
+    }
+
+    @Test
+    fun parseWatcherInboxResponseRejectsExpiredOrEndedInvites() {
+        val now = Instant.parse("2026-12-27T15:30:00Z")
+        assertNull(
+            TrustedWatchersRepository.parseWatcherInboxResponse(
+                """
+                {
+                  "activeInvite": {
+                    "sessionId": "sess-exp",
+                    "shareUrl": "https://trackme.shvms.in/live/sess-exp",
+                    "riderName": "Neha",
+                    "expiresAt": "2026-12-27T15:30:00Z"
+                  }
+                }
+                """.trimIndent(),
+                now = now,
+            )
+        )
+        assertNull(
+            TrustedWatchersRepository.parseWatcherInboxResponse(
+                """
+                {
+                  "activeInvite": {
+                    "sessionId": "sess-inactive",
+                    "shareUrl": "https://trackme.shvms.in/live/sess-inactive",
+                    "riderName": "Neha",
+                    "active": false,
+                    "expiresAt": "2026-12-27T16:30:00Z"
+                  }
+                }
+                """.trimIndent(),
+                now = now,
+            )
+        )
+        assertNull(
+            TrustedWatchersRepository.parseWatcherInboxResponse(
+                """
+                {
+                  "activeInvite": {
+                    "sessionId": "sess-ended",
+                    "shareUrl": "https://trackme.shvms.in/live/sess-ended",
+                    "riderName": "Neha",
+                    "status": "ended",
+                    "expiresAt": "2026-12-27T16:30:00Z"
+                  }
+                }
+                """.trimIndent(),
+                now = now,
+            )
+        )
+        assertNull(
+            TrustedWatchersRepository.parseWatcherInboxResponse(
+                """
+                {
+                  "activeInvite": {
+                    "sessionId": "sess-ended-at",
+                    "shareUrl": "https://trackme.shvms.in/live/sess-ended-at",
+                    "riderName": "Neha",
+                    "endedAt": "2026-12-27T15:25:00Z",
+                    "expiresAt": "2026-12-27T16:30:00Z"
+                  }
+                }
+                """.trimIndent(),
+                now = now,
+            )
+        )
+        val valid = TrustedWatchersRepository.parseWatcherInboxResponse(
+            """
+            {
+              "activeInvite": {
+                "sessionId": "sess-live",
+                "shareUrl": "https://trackme.shvms.in/live/sess-live",
+                "riderName": "Neha",
+                "status": "active",
+                "expiresAt": "2026-12-27T16:00:00Z"
+              }
+            }
+            """.trimIndent(),
+            now = now,
+        )
+        assertNotNull(valid)
+        assertEquals("sess-live", valid?.sessionId)
+    }
+
+    @Test
+    fun clearInboxInviteIfMatchesClearsOnlyMatchingSession() {
+        val repo = TrustedWatchersRepository()
+        val field = TrustedWatchersRepository::class.java.getDeclaredField("_inboxInvite").apply {
+            isAccessible = true
+        }
+        @Suppress("UNCHECKED_CAST")
+        val flow = field.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<WatcherInboxInvite?>
+        val invite = WatcherInboxInvite(
+            sessionId = "sess-match",
+            shareUrl = "https://trackme.shvms.in/live/sess-match",
+            riderName = "Neha",
+        )
+        flow.value = invite
+
+        repo.clearInboxInviteIfMatches("sess-other")
+        assertEquals("sess-match", repo.inboxInvite.value?.sessionId)
+
+        repo.clearInboxInviteIfMatches("sess-match")
+        assertNull(repo.inboxInvite.value)
     }
 }

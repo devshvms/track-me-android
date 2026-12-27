@@ -778,6 +778,19 @@ object AnalyticsManager {
         )
     }
 
+    internal fun cleanupRemovalBucket(count: Int): String = when (count) {
+        0 -> "0"
+        1 -> "1"
+        in 2..5 -> "2_5"
+        in 6..10 -> "6_10"
+        else -> "11_plus"
+    }
+
+    fun trackCloudRideCleanup(removed: Int) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture("cloud_ride_cleanup", properties = mapOf("removed_bucket" to cleanupRemovalBucket(removed)))
+    }
+
     // TASK-205 dashboard taxonomy. Every value is deliberately coarse and allowlisted here; route,
     // local ride ID, exact time, title, and raw metric history have no parameter slot.
     fun trackHomeDashboardViewed(historyBucket: String) {
@@ -1000,6 +1013,59 @@ object AnalyticsManager {
                 "distance_km" to distanceKm
             )
         )
+    }
+
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap video ready for a period (enums only; no places/km/coords). */
+    fun trackRecapVideoReady(period: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "recap_ready",
+            properties = mapOf("period" to period)
+        )
+    }
+
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap video preview opened (source: history|world_hub|notification). */
+    fun trackRecapVideoOpened(period: String, source: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "recap_opened",
+            properties = mapOf(
+                "period" to period,
+                "source" to source
+            )
+        )
+    }
+
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap video export finished (result: success|cancelled|failed). */
+    fun trackRecapVideoExported(period: String, durationSeconds: Double, result: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "recap_exported",
+            properties = mapOf(
+                "period" to period,
+                "duration_bucket" to recapDurationBucket(durationSeconds),
+                "result" to result
+            )
+        )
+    }
+
+    /** TASK-465 / SCOPE_1.9.8 §13: Recap video saved or shared (target: instagram|whatsapp|other|saved). */
+    fun trackRecapVideoShared(period: String, target: String) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "recap_shared",
+            properties = mapOf(
+                "period" to period,
+                "target" to target
+            )
+        )
+    }
+
+    private fun recapDurationBucket(durationSeconds: Double): String = when {
+        durationSeconds < 15.0 -> "lt15"
+        durationSeconds < 30.0 -> "15_30"
+        durationSeconds < 45.0 -> "30_45"
+        else -> "45_50"
     }
 
     /** B3 — active-week streak advanced. `froze` reserved for the freeze/tolerance path. */
@@ -1421,6 +1487,101 @@ object AnalyticsManager {
     fun trackHandsFreeFalseStartAborted(elapsedSeconds: Int, distanceMeters: Int) {
         captureHandsFree(`in`.shvms.trackme.domain.tracking.HandsFreeTelemetryContract.falseStartAborted(elapsedSeconds, distanceMeters))
     }
+
+    // TASK-468 / SCOPE_1.9.8 §14: Live ride enum-only telemetry (no locations, no PII).
+    fun trackLiveRideStarted(source: `in`.shvms.trackme.domain.live.LiveRideStartSource) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_started",
+            properties = mapOf(
+                "platform" to "android",
+                "source" to source.wireValue,
+            ),
+        )
+    }
+
+    fun trackLiveRideLinkShared(
+        target: `in`.shvms.trackme.domain.live.LiveRideLinkShareTarget,
+        ridersCount: Int? = null,
+        watchersCount: Int? = null,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_link_shared",
+            properties = mapOf(
+                "platform" to "android",
+                "target" to target.wireValue,
+                "riders_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(ridersCount),
+                "watchers_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(watchersCount),
+            ),
+        )
+    }
+
+    fun trackLiveRideOpened(
+        platform: `in`.shvms.trackme.domain.live.LiveRideOpenPlatform = `in`.shvms.trackme.domain.live.LiveRideOpenPlatform.APP,
+        hasInvite: Boolean = false,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_opened",
+            properties = mapOf(
+                "platform" to platform.wireValue,
+                "has_invite" to hasInvite,
+            ),
+        )
+    }
+
+    fun trackLiveRideJoined(
+        activity: `in`.shvms.trackme.domain.live.LiveRideActivity,
+        ridersCount: Int? = null,
+        watchersCount: Int? = null,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_joined",
+            properties = mapOf(
+                "platform" to "android",
+                "activity" to activity.wireValue,
+                "riders_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(ridersCount),
+                "watchers_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(watchersCount),
+            ),
+        )
+    }
+
+    fun trackLiveRideLeft(
+        reason: `in`.shvms.trackme.domain.live.LiveRideLeaveReason,
+        ridersCount: Int? = null,
+        watchersCount: Int? = null,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_ride_left",
+            properties = mapOf(
+                "platform" to "android",
+                "reason" to reason.wireValue,
+                "riders_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(ridersCount),
+                "watchers_bucket" to `in`.shvms.trackme.domain.live.LiveRideCopy.countBucket(watchersCount),
+            ),
+        )
+    }
+
+    /**
+     * TASK-474 (SCOPE_1.9.8 §14.1): tap on the watch view GPS button.
+     * Records the view shown (a/b/c) and OS permission result only — never coordinates or session ID.
+     */
+    fun trackLiveWatchLocate(
+        view: `in`.shvms.trackme.domain.live.LiveWatchView,
+        access: `in`.shvms.trackme.domain.live.LiveWatchLocationAccess,
+    ) {
+        if (!_isTelemetryEnabled.value) return
+        PostHog.capture(
+            "live_watch_locate",
+            properties = mapOf(
+                "view" to view.telemetryValue,
+                "permission" to access.telemetryValue,
+            ),
+        )
+    }
 }
 
 enum class RideStartAbortMethod(val analyticsValue: String) {
@@ -1435,6 +1596,7 @@ enum class ActivityStartMethod(val analyticsValue: String) {
     // TASK-357: one-tap start surfaces outside the app.
     SHORTCUT("shortcut"),
     TILE("tile"),
+    LIVE_INVITE("live_invite"),
 }
 
 /**

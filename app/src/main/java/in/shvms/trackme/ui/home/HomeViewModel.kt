@@ -44,11 +44,27 @@ internal object LiveRideMetricFormatter {
     fun speed(speedMps: Float, imperial: Boolean): String =
         `in`.shvms.trackme.domain.UnitFormatter.speed(speedMps.toDouble(), imperial)
 
-    /** The shipped active HUD is kilometre-pace in both unit modes; PiP deliberately matches it. */
-    fun pace(speedMps: Float): String = `in`.shvms.trackme.domain.UnitFormatter.pace(
+    fun pace(speedMps: Float, imperial: Boolean): String = `in`.shvms.trackme.domain.UnitFormatter.pace(
         mps = speedMps.toDouble(),
-        imperial = false,
+        imperial = imperial,
     )
+
+    fun averageSpeedMps(distanceMeters: Float, durationMillis: Long): Float {
+        if (durationMillis <= 0L || !distanceMeters.isFinite() || distanceMeters <= 0f) return 0f
+        return distanceMeters / (durationMillis / 1000f)
+    }
+
+    fun averageSpeedText(distanceMeters: Float, durationMillis: Long, imperial: Boolean): String =
+        speed(averageSpeedMps(distanceMeters, durationMillis), imperial)
+
+    fun averagePaceText(distanceMeters: Float, durationMillis: Long, imperial: Boolean): String =
+        pace(averageSpeedMps(distanceMeters, durationMillis), imperial)
+
+    fun gpsAccuracyLabel(accuracyMeters: Float?, imperial: Boolean): String {
+        if (accuracyMeters == null || !accuracyMeters.isFinite() || accuracyMeters < 0f) return "GPS"
+        val rounded = `in`.shvms.trackme.domain.UnitFormatter.elevation(accuracyMeters.toDouble(), imperial)
+        return "GPS ±$rounded"
+    }
 }
 
 data class HomeUiState(
@@ -64,9 +80,15 @@ data class HomeUiState(
     val speedMetersPerSecond: Float = 0f,
     val durationMillis: Long = 0L,
     val speedText: String = "0.0 km/h",
+    val avgSpeedText: String = "0.0 km/h",
     /** Meaningful only for personas where `usesPace` holds — walk and run. See [formatPace]. */
     val paceText: String = "--:-- /km",
+    val avgPaceText: String = "--:-- /km",
     val timeSinceLastGps: Long = 0L,
+    val gpsAccuracyMeters: Float? = null,
+    val rideStartTimeMillis: Long? = null,
+    val autoPauseEnabled: Boolean = true,
+    val imperialUnits: Boolean = false,
     val liveShareState: LiveShareState = LiveShareState(),
     val isAutoPaused: Boolean = false,
     val inferredActivityType: `in`.shvms.trackme.domain.processor.InferredActivityType = `in`.shvms.trackme.domain.processor.InferredActivityType.RUN_OR_TREK,
@@ -199,6 +221,9 @@ class HomeViewModel(
         val inferredActivityType: `in`.shvms.trackme.domain.processor.InferredActivityType,
         val selectedPersona: `in`.shvms.trackme.domain.model.RidePersona,
         val isCurrentRideAutoStarted: Boolean,
+        val gpsAccuracyMeters: Float?,
+        val rideStartTimeMillis: Long?,
+        val autoPauseEnabled: Boolean,
     )
 
     private val trackingStatsGroup3 = combine(
@@ -206,8 +231,21 @@ class HomeViewModel(
         trackingManager.inferredActivityType,
         trackingManager.selectedPersona,
         trackingManager.isCurrentRideAutoStarted,
-    ) { isAutoPaused, inferredActivityType, selectedPersona, isAutoStarted ->
-        PersonaAutoStartTuple(isAutoPaused, inferredActivityType, selectedPersona, isAutoStarted)
+        combine(
+            trackingManager.gpsAccuracyMeters,
+            trackingManager.rideStartTimeMillis,
+            trackingManager.autoPauseEnabled,
+        ) { accuracy, startTime, autoPauseEnabled -> Triple(accuracy, startTime, autoPauseEnabled) },
+    ) { isAutoPaused, inferredActivityType, selectedPersona, isAutoStarted, meta ->
+        PersonaAutoStartTuple(
+            isAutoPaused = isAutoPaused,
+            inferredActivityType = inferredActivityType,
+            selectedPersona = selectedPersona,
+            isCurrentRideAutoStarted = isAutoStarted,
+            gpsAccuracyMeters = meta.first,
+            rideStartTimeMillis = meta.second,
+            autoPauseEnabled = meta.third,
+        )
     }
 
     private data class HandsFreePrefTuple(
@@ -244,8 +282,14 @@ class HomeViewModel(
             speedMetersPerSecond = g2.speedMps,
             durationMillis = g2.durationMillis,
             speedText = formatSpeed(g2.speedMps, imperial),
-            paceText = formatPace(g2.speedMps),
+            avgSpeedText = LiveRideMetricFormatter.averageSpeedText(g1.distanceMeters, g2.durationMillis, imperial),
+            paceText = formatPace(g2.speedMps, imperial),
+            avgPaceText = LiveRideMetricFormatter.averagePaceText(g1.distanceMeters, g2.durationMillis, imperial),
             timeSinceLastGps = g2.timeSinceLastGps,
+            gpsAccuracyMeters = g3.gpsAccuracyMeters,
+            rideStartTimeMillis = g3.rideStartTimeMillis,
+            autoPauseEnabled = g3.autoPauseEnabled,
+            imperialUnits = imperial,
             isAutoPaused = g3.isAutoPaused,
             inferredActivityType = g3.inferredActivityType,
             selectedPersona = g3.selectedPersona,
@@ -314,14 +358,12 @@ class HomeViewModel(
     }
 
     /**
-     * Walking pace (minutes:seconds per km) computed from the same live GPS speed that feeds
-     * [formatSpeed] — a real-time pace, matching how fitness apps show "current pace" (not an
-     * average over the whole ride). Shown instead of [formatSpeed] only for
-     * [in.shvms.trackme.domain.model.RidePersona.WALK]; cycling/motorbike/car keep live speed,
-     * where km/h is the natural unit.
+     * Pace (minutes:seconds per km or mile) computed from the same live GPS speed that feeds
+     * [formatSpeed], matching the rider's distance setting. Shown instead of [formatSpeed] for
+     * [in.shvms.trackme.domain.model.RidePersona.WALK] and [in.shvms.trackme.domain.model.RidePersona.RUN].
      */
-    private fun formatPace(speedMps: Float): String {
-        return LiveRideMetricFormatter.pace(speedMps)
+    private fun formatPace(speedMps: Float, imperial: Boolean): String {
+        return LiveRideMetricFormatter.pace(speedMps, imperial)
     }
 
     fun startTracking(persona: `in`.shvms.trackme.domain.model.RidePersona = `in`.shvms.trackme.domain.model.RidePersona.AUTO) {

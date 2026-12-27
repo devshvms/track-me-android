@@ -82,11 +82,14 @@ class MainActivity : AppCompatActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     app.preferencesManager.reconcileApplicationLocale()
-    handleGroupInvite(intent)
+    if (!handleLiveRideDeepLink(intent)) {
+      handleGroupInvite(intent)
+      handleLiveShareDeepLink(intent)
+    }
     handleQuickStart(intent)
     handleWeeklyRecap(intent)
+    handleRecapVideoIntent(intent)
     handleFirstTripNudge(intent)
-    handleLiveShareDeepLink(intent)
 
     pipDashboardStateSource = PiPDashboardStateSource(
       trackingManager = app.trackingManager,
@@ -247,11 +250,60 @@ class MainActivity : AppCompatActivity() {
   override fun onNewIntent(intent: android.content.Intent) {
       super.onNewIntent(intent)
       setIntent(intent)
-      handleGroupInvite(intent)
+      if (!handleLiveRideDeepLink(intent)) {
+          handleGroupInvite(intent)
+          handleLiveShareDeepLink(intent)
+      }
       handleQuickStart(intent)
       handleWeeklyRecap(intent)
+      handleRecapVideoIntent(intent)
       handleFirstTripNudge(intent)
-      handleLiveShareDeepLink(intent)
+  }
+
+  private fun handleLiveRideDeepLink(intent: android.content.Intent?): Boolean {
+      val app = applicationContext as? TrackMeApp ?: return false
+      if (!app.featureFlagsManager.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_RIDE)) {
+          return false
+      }
+      val data = intent?.data
+      val uriString = data?.toString()
+      if (!uriString.isNullOrBlank() &&
+          `in`.shvms.trackme.data.remote.TrustedWatchersRepository.parseWatcherInviteUri(uriString) != null
+      ) {
+          // Watcher add-links continue through handleLiveShareDeepLink unchanged.
+          return false
+      }
+      val parsed = `in`.shvms.trackme.domain.live.LiveRideLink.parse(
+          uriString = uriString,
+          fragment = data?.fragment,
+          queryCode = runCatching {
+              data?.getQueryParameter(`in`.shvms.trackme.domain.group.GroupInviteLink.QUERY_CODE)
+          }.getOrNull(),
+          extraToken = intent?.getStringExtra(`in`.shvms.trackme.domain.group.GroupInviteLink.EXTRA_TOKEN),
+          extraCode = intent?.getStringExtra(`in`.shvms.trackme.domain.group.GroupInviteLink.EXTRA_CODE),
+          extraSessionId = intent?.getStringExtra("sessionId"),
+          extraType = intent?.getStringExtra("type"),
+          extraShareUrl = intent?.getStringExtra("shareUrl"),
+      ) ?: return false
+
+      val pushType = intent?.getStringExtra("type")
+      if (pushType == "live_share_started" || pushType == "live_share_ended") {
+          AnalyticsManager.trackWatcherPushOpened()
+      }
+      AnalyticsManager.trackLiveRideOpened(
+          platform = `in`.shvms.trackme.domain.live.LiveRideOpenPlatform.APP,
+          hasInvite = parsed.canJoin,
+      )
+      app.setPendingLiveRideInvite(parsed)
+      intent?.removeExtra(`in`.shvms.trackme.domain.group.GroupInviteLink.EXTRA_TOKEN)
+      intent?.removeExtra(`in`.shvms.trackme.domain.group.GroupInviteLink.EXTRA_CODE)
+      intent?.removeExtra("type")
+      intent?.removeExtra("sessionId")
+      intent?.removeExtra("shareUrl")
+      if (data != null && (data.scheme == "trackme" || data.path?.startsWith("/g") == true || data.path?.startsWith("/live") == true)) {
+          intent?.data = null
+      }
+      return true
   }
 
   private fun handleLiveShareDeepLink(intent: android.content.Intent?) {
@@ -295,6 +347,15 @@ class MainActivity : AppCompatActivity() {
           markRecapOpenedFromNotification()
           checkWeeklyRecap()
       }
+      intent.action = null
+  }
+
+  private fun handleRecapVideoIntent(intent: android.content.Intent?) {
+      if (intent?.action != ACTION_OPEN_RECAP_VIDEO) return
+      val periodKey = intent.getStringExtra(EXTRA_RECAP_PERIOD)
+      val period = `in`.shvms.trackme.domain.recap.RecapPeriod.entries.firstOrNull { it.key == periodKey }
+          ?: `in`.shvms.trackme.domain.recap.RecapPeriod.MONTH
+      (applicationContext as? TrackMeApp)?.requestOpenRecapVideo(period)
       intent.action = null
   }
 
@@ -484,6 +545,9 @@ class MainActivity : AppCompatActivity() {
       }
       // B2: surface a weekly recap for a just-completed week (shared foreground trigger).
       app.checkWeeklyRecap()
+      lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+          runCatching { app.liveRideManager.retryPendingStops() }
+      }
       if (app.authManager.currentUser.value != null) {
           lifecycleScope.launch {
               app.trustedWatchersRepository.refreshInbox()
@@ -497,8 +561,10 @@ class MainActivity : AppCompatActivity() {
 
   companion object {
       const val ACTION_OPEN_WEEKLY_RECAP = "in.shvms.trackme.action.OPEN_WEEKLY_RECAP"
+      const val ACTION_OPEN_RECAP_VIDEO = "in.shvms.trackme.action.OPEN_RECAP_VIDEO"
       const val ACTION_OPEN_FIRST_TRIP_NUDGE = "in.shvms.trackme.action.OPEN_FIRST_TRIP_NUDGE"
       const val EXTRA_WEEK_KEY = "extra_week_key"
+      const val EXTRA_RECAP_PERIOD = "extra_recap_period"
       const val EXTRA_RIDE_COUNT = "extra_ride_count"
       const val EXTRA_DISTANCE_KM = "extra_distance_km"
   }

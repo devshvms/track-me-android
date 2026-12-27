@@ -303,6 +303,8 @@ class TrackingService : Service() {
                     debugModeEnabled = DebugSettings.isEnabled(prefs),
                     storedEnabled = prefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true),
                 )
+                trackingManager.setAutoPauseEnabled(autoPauseEnabled)
+                trackingManager.updateGpsAccuracy(locationAccuracyOrNull(location))
                 val currentPersona = trackingManager.selectedPersona.value
                 val thresholds = adaptiveAutoPauseEngine.getThresholdsForPersona(currentPersona)
 
@@ -525,6 +527,8 @@ class TrackingService : Service() {
         val prefs = getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE)
         val autoPauseEnabled = TrackingAlgorithmControlPolicy.autoPauseEnabled(
             DebugSettings.isEnabled(prefs), prefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true))
+        trackingManager.setAutoPauseEnabled(autoPauseEnabled)
+        trackingManager.updateGpsAccuracy(locationAccuracyOrNull(location))
         val prior = v2Session.snapshot
         val snapshot = processTrackingV2(location, autoPauseEnabled)
         lastGpsTimeMs = System.currentTimeMillis()
@@ -695,17 +699,23 @@ class TrackingService : Service() {
         val freqSec = prefs.getInt("live_share_frequency_sec", 15)
         val configuredIntervalMs = freqSec * 1000L
         val now = System.currentTimeMillis()
-        val hibernation = LiveShareManager.evaluateZeroViewerHibernation(
+        val liveRideState = (application as? TrackMeApp)?.liveRideManager?.state?.value
+        val hasJoinedRiders = liveRideState?.isActive == true &&
+            (liveRideState.syncRiders || liveShareState.liveRideSyncRiders == true || (liveRideState.ridersCount ?: 1) > 1)
+        val effectiveViewersForCadence = LiveShareManager.resolveEffectiveViewerCount(
             activeViewers = liveShareState.activeViewers,
-            zeroViewersSinceEpochMs = liveShareState.zeroViewersSinceEpochMs ?: liveShareState.startedAt?.toEpochMilli(),
+            hasJoinedRiders = hasJoinedRiders,
+        )
+        val hibernation = LiveShareManager.evaluateZeroViewerHibernation(
+            activeViewers = effectiveViewersForCadence,
+            zeroViewersSinceEpochMs = if (hasJoinedRiders) null else (liveShareState.zeroViewersSinceEpochMs ?: liveShareState.startedAt?.toEpochMilli()),
             nowEpochMs = now,
             configuredIntervalMs = configuredIntervalMs,
             isPowerSaveOrLowBattery = effectivePowerSave,
         )
-        // TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
-        // period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
-        // cadence above, and the switch off is exactly the shipped behaviour.
-        val presenceIdle = LivePresence.isIdle(
+        // TASK-426 / TASK-467: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the
+        // grace period slows uploads to a minute — except when another rider has joined the Live ride.
+        val presenceIdle = !hasJoinedRiders && LivePresence.isIdle(
             enabled = (application as? TrackMeApp)?.featureFlagsManager
                 ?.isEnabled(`in`.shvms.trackme.data.remote.FeatureFlag.RX_LIVE_IDLE_CADENCE) == true,
             track = liveShareManager.presenceTrack(liveShareState.sessionId),
@@ -1164,6 +1174,13 @@ class TrackingService : Service() {
             try {
                 val restoredRide = restorePersistedRide()
                 if (!restoredRide) {
+                    if (liveShareManager.abandonRestoredRideTiedShare(
+                            reason = "Previous ride did not resume before starting a new ride.",
+                        ) && groupSessionManager.state.value.isLeader &&
+                        !groupSessionManager.state.value.liveSessionId.isNullOrBlank()
+                    ) {
+                        groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
+                    }
                     rideStartTapElapsedMs = SystemClock.elapsedRealtime()
                     hasEmittedRideFixOutcome = false
                     isCurrentRideFirstRide = !rideDao.hasCompletedRealRide()
@@ -1195,6 +1212,14 @@ class TrackingService : Service() {
                     )
                     currentRideId = rideId
                     activeRideId = rideId
+                    trackingManager.updateRideStartTime(startTime)
+                    val ridePrefs = getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE)
+                    trackingManager.setAutoPauseEnabled(
+                        TrackingAlgorithmControlPolicy.autoPauseEnabled(
+                            debugModeEnabled = DebugSettings.isEnabled(ridePrefs),
+                            storedEnabled = ridePrefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true),
+                        )
+                    )
                     (application as TrackMeApp).preferencesManager.setLastStartedPersona(
                         trackingManager.selectedPersona.value
                     )
@@ -1224,6 +1249,9 @@ class TrackingService : Service() {
                         return@launch
                     }
                     startMotionThrottleWatcher()
+                }
+                if (restoredRide) {
+                    liveShareManager.confirmRideResumed()
                 }
             } catch (_: SQLiteException) {
                 withContext(Dispatchers.Main.immediate) {
@@ -1469,6 +1497,7 @@ class TrackingService : Service() {
         // into the pause and the one out of it, which is the stretch the rider covered while not
         // recording. A second marker would add nothing and could only be a guess.
         updateState(TrackingState.TRACKING)
+        trackingManager.setAutoPaused(false)
         motionSensorManager.startListening()
         if (BuildConfig.DEBUG) {
             trackingV2Estimator.resume()
@@ -2128,6 +2157,14 @@ class TrackingService : Service() {
                 )
                 currentRideId = rideId
                 activeRideId = rideId
+                trackingManager.updateRideStartTime(startTime)
+                val autoRidePrefs = getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE)
+                trackingManager.setAutoPauseEnabled(
+                    TrackingAlgorithmControlPolicy.autoPauseEnabled(
+                        debugModeEnabled = DebugSettings.isEnabled(autoRidePrefs),
+                        storedEnabled = autoRidePrefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true),
+                    )
+                )
                 trackingManager.setCurrentRideAutoStarted(true)
                 setPersistedActiveSession(true)
                 setPersistedPausedSession(false)
@@ -2245,6 +2282,14 @@ class TrackingService : Service() {
             `in`.shvms.trackme.domain.model.RidePersona.valueOf(ride.persona)
         }.getOrDefault(`in`.shvms.trackme.domain.model.RidePersona.AUTO)
         trackingManager.setSelectedPersona(persona)
+        trackingManager.updateRideStartTime(ride.startTime)
+        val restoredPrefs = getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE)
+        trackingManager.setAutoPauseEnabled(
+            TrackingAlgorithmControlPolicy.autoPauseEnabled(
+                debugModeEnabled = DebugSettings.isEnabled(restoredPrefs),
+                storedEnabled = restoredPrefs.getBoolean(DebugSettings.AUTO_PAUSE_KEY, true),
+            )
+        )
 
         points.forEach { point ->
             val display = LatLng(point.presentationLatitude, point.presentationLongitude)

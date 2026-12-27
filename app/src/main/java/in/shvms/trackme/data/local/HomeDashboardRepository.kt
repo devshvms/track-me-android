@@ -80,10 +80,12 @@ class HomeDashboardRepository(
         try {
             withContext(ioDispatcher) {
                 require(pageSize in 1..100)
+                val attemptedIds = HashSet<Long>()
                 while (true) {
                     val page = dashboardDao.getBackfillCandidates(pageSize)
-                    if (page.isEmpty()) break
-                    page.forEach { ride -> reconcile(ride) }
+                    val next = page.filter { attemptedIds.add(it.id) }
+                    if (next.isEmpty()) break
+                    next.forEach { ride -> reconcile(ride) }
                 }
             }
         } finally {
@@ -114,7 +116,10 @@ class HomeDashboardRepository(
         val existing = ride.postRideCalculation
         val points = rideDao.getPointsForRideSync(ride.id)
         // TASK-231: rebuilt here alongside the aggregates, from the points this sweep already read.
+        // If >= 2 points cannot form a drawable route (e.g. all at one spot), persist the empty
+        // sentinel instead of null so the `dashboardRoutePolyline IS NULL` clause stops picking it.
         val routePolyline = dashboardRoutePolylineFromPoints(points)
+            ?: if (points.size >= 2) NO_DRAWABLE_ROUTE_POLYLINE else null
         val activeDuration = dashboardActiveDurationFromPoints(points)
         if (activeDuration == null) {
             rideDao.updateRide(withUnavailableDashboardMetadata(ride, points.size, routePolyline))

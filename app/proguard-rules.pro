@@ -77,3 +77,8 @@
 # Play Console static DEX analysis recognizes enableEdgeToEdge() and AndroidX compat shims.
 -keep class androidx.activity.EdgeToEdge* { *; }
 -keep class androidx.activity.SystemBarStyle* { *; }
+
+# TASK-455: the bundled scene calls the single annotated method by its wire name.
+-keepclassmembers class in.shvms.trackme.ui.world.WorldBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
