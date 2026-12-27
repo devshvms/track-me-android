@@ -116,6 +116,12 @@ class PostcardsUiTest {
 
         rule.onNodeWithText("Lighthouse").performClick()
         rule.onNodeWithText(strings.postcardShare).assertIsDisplayed()
+        // The framed card renders on Dispatchers.IO (a spinner shows until then), which the
+        // Compose test clock does not wait for, so wait for the card before asserting on it.
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithContentDescription(strings.postcardLine_lighthouse, substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithContentDescription(strings.postcardLine_lighthouse, substring = true).assertExists()
         rule.onNodeWithText(strings.postcardsSeeAll).assertIsDisplayed()
         rule.onNodeWithText(strings.postcardsPrivacy).assertIsDisplayed()
