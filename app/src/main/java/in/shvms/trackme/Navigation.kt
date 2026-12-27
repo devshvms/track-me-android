@@ -640,6 +640,7 @@ fun MainNavigation() {
                 onDismiss = { app.dismissLiveSessionViewer() },
                 liveRideEnabled = rxLiveRide,
                 groupSession = groupSessionState,
+                onSessionEnded = { app.trustedWatchersRepository.clearInboxInviteIfMatches(liveSessionId) },
             )
         }
         val liveRideInvite = pendingLiveRideInvite

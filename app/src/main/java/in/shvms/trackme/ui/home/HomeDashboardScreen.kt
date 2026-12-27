@@ -163,6 +163,7 @@ internal fun HomeDashboardScreen(
     recapStats: HomeRecapStats? = null,
     onOpenRecap: (() -> Unit)? = null,
     onSelectWeekGoal: ((Int) -> Unit)? = null,
+    applyStatusBarsPadding: Boolean = true,
 ) {
     val strings = LocalAppStrings.current
     // A first Room emission can still be an empty projection while legacy metadata is being
@@ -180,11 +181,11 @@ internal fun HomeDashboardScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .then(if (classicLayoutOn) Modifier else Modifier.statusBarsPadding())
+            .then(if (applyStatusBarsPadding) Modifier.statusBarsPadding() else Modifier)
             .testTag("home_dashboard_lazy_list"),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 16.dp,
-            top = if (classicLayoutOn) 8.dp else 16.dp,
+            top = if (classicLayoutOn) 12.dp else 16.dp,
             end = 16.dp,
             // Classic Start dock overlays the bottom of the deck (68dp button + 8dp vertical +
             // 12dp bottom + optional 24dp hint line), so 112dp lets the last card scroll clear.
