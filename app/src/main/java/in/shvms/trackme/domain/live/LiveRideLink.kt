@@ -107,6 +107,22 @@ object LiveRideLink {
     fun isValidToken(token: String?): Boolean =
         token != null && tokenPattern.matches(token.trim())
 
+    /**
+     * True only for a session link (`/live/<sessionId>#<token>`) carrying a valid join token.
+     * Watch-only links (`/live/<sessionId>`, TASK-468 E1) and legacy `/g` links return false.
+     */
+    fun carriesJoinToken(link: String?): Boolean {
+        val raw = link?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val withoutFragment = raw.substringBefore('#')
+        val pathIndex = withoutFragment.indexOf("/live/")
+        if (pathIndex < 0) return false
+        val sessionId = withoutFragment.substring(pathIndex + "/live/".length).substringBefore('?').trim('/')
+        if (sessionId.isEmpty()) return false
+        if (!raw.contains('#')) return false
+        val fragment = raw.substringAfter('#').trim()
+        return tokenPattern.matches(fragment)
+    }
+
     fun normalizeCodeOrNull(raw: String?): String? =
         raw?.let { GroupCrypto.normalizeJoinCode(it) }
 }

@@ -2058,6 +2058,7 @@ fun HomeScreen(
                         selfStatusAcknowledged = groupSession.selfStatusAcknowledged,
                         syncIntervalSec = groupSession.syncIntervalSec,
                         nowElapsed = presenceTick,
+                        demandSyncSuspended = groupSession.isDemandSyncSuspended,
                     ),
                 )
                 // The shield is suppressed only for the states that contradict it — a status

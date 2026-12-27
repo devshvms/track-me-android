@@ -466,6 +466,96 @@ class LiveRideSheetsParityTest {
         composeRule.onNodeWithTag("live_join_watch_button").assertDoesNotExist()
     }
 
+    @Test
+    fun `joined rider share sheet shows link, counts, and leave only without host controls`() {
+        val joinedState = LiveRideState(
+            status = LiveRideStatus.ACTIVE,
+            role = LiveRideRole.JOINED_RIDER,
+            sessionId = "8f3k2q",
+            groupId = "grp_1",
+            activity = LiveRideActivity.CYCLE,
+            shareLink = sampleFullUrl,
+            ridersCount = 2,
+            watchersCount = 3,
+            notifiedWatchersCount = 2,
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                TrackMeTheme(themeMode = 1) {
+                    Surface(modifier = Modifier.fillMaxWidth()) {
+                        LiveRideShareSheetContent(
+                            liveRideState = joinedState,
+                            activity = LiveRideActivity.CYCLE,
+                            isAuthenticated = true,
+                            isRecordingActive = true,
+                            trustedWatchers = listOf(TrustedWatcher(uid = "w1", displayName = "Maya")),
+                            notifyWatchersOnEnd = true,
+                            notifiedWatchersCount = 2,
+                            onDismiss = {},
+                            onStartLiveRide = { _, _ -> },
+                            onStopOrLeave = {},
+                            onShareLink = {},
+                            onCopyLink = {},
+                            onInviteWatcher = {},
+                            onToggleWatcherAutoNotify = { _, _ -> },
+                            onRemoveWatcher = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("trackme.shvms.in/live/8f3k2q").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("2 riding").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("3 watching").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_share_stop_button").assertIsDisplayed()
+        composeRule.onNodeWithText(strings.liveRideLeaveSession).assertIsDisplayed()
+        composeRule.onNodeWithTag("live_share_allow_join_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("live_share_notify_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("live_share_manage_watchers").assertDoesNotExist()
+    }
+
+    @Test
+    fun `watch-only host share sheet hides let friends join switch and keeps manage watchers`() {
+        val watchOnlyState = LiveRideState(
+            status = LiveRideStatus.ACTIVE,
+            role = LiveRideRole.HOST,
+            sessionId = "8f3k2q",
+            groupId = null,
+            activity = LiveRideActivity.WALK,
+            shareLink = sampleWatchOnlyUrl,
+            ridersCount = 1,
+            watchersCount = 2,
+            notifiedWatchersCount = 0,
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                TrackMeTheme(themeMode = 1) {
+                    Surface(modifier = Modifier.fillMaxWidth()) {
+                        LiveRideShareSheetContent(
+                            liveRideState = watchOnlyState,
+                            activity = LiveRideActivity.WALK,
+                            isAuthenticated = true,
+                            isRecordingActive = true,
+                            trustedWatchers = emptyList(),
+                            onDismiss = {},
+                            onStartLiveRide = { _, _ -> },
+                            onStopOrLeave = {},
+                            onShareLink = {},
+                            onCopyLink = {},
+                            onInviteWatcher = {},
+                            onToggleWatcherAutoNotify = { _, _ -> },
+                            onRemoveWatcher = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("trackme.shvms.in/live/8f3k2q").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_share_allow_join_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("live_share_manage_watchers").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_share_stop_button").assertIsDisplayed()
+    }
+
     private fun drawRootWindow(): Bitmap {
         val global = Class.forName("android.view.WindowManagerGlobal")
         val instance = global.getMethod("getInstance").invoke(null)

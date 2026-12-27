@@ -109,6 +109,12 @@ object GroupPresencePolicy {
         val selfStatusAcknowledged: Boolean,
         val syncIntervalSec: Int,
         val nowElapsed: Long,
+        /**
+         * True while a paired Live ride host has no other riders in the group and encrypted group
+         * sync is intentionally paused (`liveRide.syncRiders == false`). Prevents a false
+         * "unavailable · retrying" pill while `/location` uploads continue healthy.
+         */
+        val demandSyncSuspended: Boolean = false,
     )
 
     /**
@@ -168,6 +174,7 @@ object GroupPresencePolicy {
      * here would have left them silently believing they were visible.
      */
     private fun isPaused(input: Input): Boolean {
+        if (input.demandSyncSuspended) return false
         val reference = input.lastSuccessfulSyncElapsed ?: input.sessionStartedElapsed
         return (input.nowElapsed - reference) >= pauseThresholdMillis(input.syncIntervalSec)
     }

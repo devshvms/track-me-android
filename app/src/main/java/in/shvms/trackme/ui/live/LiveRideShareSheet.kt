@@ -172,6 +172,9 @@ internal fun LiveRideShareSheetContent(
 
     val isActive = liveRideState.isActive
     val isStarting = liveRideState.status == LiveRideStatus.STARTING
+    val isJoinedRider = isActive && liveRideState.role == LiveRideRole.JOINED_RIDER
+    val showsLetJoin = !isJoinedRider &&
+        (!isActive || `in`.shvms.trackme.domain.live.LiveRideLink.carriesJoinToken(liveRideState.shareLink))
     val effectiveActivity = if (isActive) liveRideState.activity else activity
     val effectiveNotify = if (isActive) notifyWatchersOnEnd else localNotifyWatchers
     val notifyRecipientsCount = if (isActive) {
@@ -385,8 +388,9 @@ internal fun LiveRideShareSheetContent(
             }
         }
 
-        // Grouped controls card: Let friends join · Notify trusted watchers (when non-empty) · Manage row
-        if (isActive || isRecordingActive || shareLiveEnabled) {
+        // Grouped controls card (host/setup only): Let friends join (when joinable) · Notify trusted watchers · Manage row.
+        // Joined riders see only the link, counts, and Leave (Product 27 Dec 07:05 item 4).
+        if (!isJoinedRider && (isActive || isRecordingActive || shareLiveEnabled)) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = cardBg,
@@ -394,20 +398,24 @@ internal fun LiveRideShareSheetContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    SwitchSettingRow(
-                        title = strings.liveShareLetJoin,
-                        subtitle = strings.liveShareLetJoinSub,
-                        checked = allowJoin,
-                        accentColor = accentBlue,
-                        tag = "live_share_allow_join_switch",
-                        onCheckedChange = { enabled ->
-                            onToggleAllowJoin(enabled)
-                            linkCopied = false
-                        },
-                    )
+                    if (showsLetJoin) {
+                        SwitchSettingRow(
+                            title = strings.liveShareLetJoin,
+                            subtitle = strings.liveShareLetJoinSub,
+                            checked = allowJoin,
+                            accentColor = accentBlue,
+                            tag = "live_share_allow_join_switch",
+                            onCheckedChange = { enabled ->
+                                onToggleAllowJoin(enabled)
+                                linkCopied = false
+                            },
+                        )
+                    }
 
                     if (notifyRecipientsCount > 0) {
-                        HorizontalDivider(color = dividerColor)
+                        if (showsLetJoin) {
+                            HorizontalDivider(color = dividerColor)
+                        }
                         val notifySubtitle = formatNotifyWatchersSub(notifyRecipientsCount, strings)
                         SwitchSettingRow(
                             title = strings.liveShareNotify,
@@ -425,7 +433,9 @@ internal fun LiveRideShareSheetContent(
                         )
                     }
 
-                    HorizontalDivider(color = dividerColor)
+                    if (showsLetJoin || notifyRecipientsCount > 0) {
+                        HorizontalDivider(color = dividerColor)
+                    }
 
                     Row(
                         modifier = Modifier

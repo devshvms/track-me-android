@@ -270,4 +270,17 @@ class GroupPresencePolicyTest {
         ) as GroupPresencePolicy.Pill.Paused
         assertEquals(PresenceAge.Bucket.Unknown, pill.lastShared)
     }
+
+    @Test
+    fun `demand-suspended paired host never shows a false paused pill past the threshold`() {
+        val suspended = input(
+            lastSync = null,
+            sessionStarted = now - 5 * 60_000L,
+            failure = GroupPresencePolicy.FailureKind.SERVICE_UNAVAILABLE,
+        ).copy(demandSyncSuspended = true)
+        assertEquals(GroupPresencePolicy.Pill.None, GroupPresencePolicy.evaluate(suspended))
+
+        val active = suspended.copy(demandSyncSuspended = false)
+        assertTrue(GroupPresencePolicy.evaluate(active) is GroupPresencePolicy.Pill.Paused)
+    }
 }

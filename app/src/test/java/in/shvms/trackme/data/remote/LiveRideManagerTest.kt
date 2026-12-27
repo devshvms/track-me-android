@@ -656,9 +656,10 @@ class LiveRideManagerTest {
     }
 
     @Test
-    fun `paired start retries transiently with identical material and fails on LIVE_RIDE_DISABLED`() = runBlocking {
+    fun `paired start retries transiently with identical material and falls back to watch-only on LIVE_RIDE_DISABLED`() = runBlocking {
         var attempts = 0
         val seenHashes = CopyOnWriteArrayList<String>()
+        val startBodies = CopyOnWriteArrayList<JSONObject>()
         val expiresAtIso = Instant.now().plusSeconds(3600).toString()
 
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -666,8 +667,11 @@ class LiveRideManagerTest {
         server.createContext("/api/track/start") { exchange ->
             attempts++
             val req = JSONObject(exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() })
-            val lr = req.getJSONObject("liveRide")
-            seenHashes.add(lr.getString("tokenHash"))
+            startBodies.add(req)
+            val lr = req.optJSONObject("liveRide")
+            if (lr != null) {
+                seenHashes.add(lr.getString("tokenHash"))
+            }
             when (attempts) {
                 1 -> {
                     val err = """{"error":"temporary"}""".toByteArray(Charsets.UTF_8)
@@ -675,15 +679,21 @@ class LiveRideManagerTest {
                     exchange.responseBody.use { it.write(err) }
                 }
                 2 -> {
-                    val ok = """{"sessionId":"sess-resumed","groupId":"grp-resumed","joinCode":"${lr.getString("joinCode")}","shareLink":"https://trackme.shvms.in/live/sess-resumed","expiresAt":"$expiresAtIso","resumed":true,"notifiedWatchersCount":0}"""
+                    val ok = """{"sessionId":"sess-resumed","groupId":"grp-resumed","joinCode":"${lr!!.getString("joinCode")}","shareLink":"https://trackme.shvms.in/live/sess-resumed","expiresAt":"$expiresAtIso","resumed":true,"notifiedWatchersCount":0}"""
                         .toByteArray(Charsets.UTF_8)
                     exchange.sendResponseHeaders(200, ok.size.toLong())
                     exchange.responseBody.use { it.write(ok) }
                 }
-                else -> {
+                3 -> {
                     val dis = """{"code":"LIVE_RIDE_DISABLED"}""".toByteArray(Charsets.UTF_8)
                     exchange.sendResponseHeaders(409, dis.size.toLong())
                     exchange.responseBody.use { it.write(dis) }
+                }
+                else -> {
+                    val ok = """{"sessionId":"sess-watch-only","shareLink":"https://trackme.shvms.in/live/sess-watch-only","expiresAt":"$expiresAtIso","notifiedWatchersCount":1}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.sendResponseHeaders(200, ok.size.toLong())
+                    exchange.responseBody.use { it.write(ok) }
                 }
             }
         }
@@ -721,23 +731,140 @@ class LiveRideManagerTest {
             assertEquals("Same encrypted material must be reused on timeout/transient retry", seenHashes[0], seenHashes[1])
             assertTrue(resumed.getOrThrow().shareLink.startsWith("https://trackme.shvms.in/live/sess-resumed#"))
 
-            val disabled = backend.startHostSession(
+            val disabledFallback = backend.startHostSession(
                 activity = LiveRideActivity.BIKE,
                 durationMinutes = 60,
                 username = "Alex",
                 photoUrl = null,
-                watcherUids = emptyList(),
-                sharedWatcherNames = emptyList(),
+                watcherUids = listOf("w1"),
+                sharedWatcherNames = listOf("Maya"),
                 notifyWatchersOnEnd = true,
                 isLiveSharePrimary = false,
             )
-            assertTrue(disabled.isFailure)
-            val err = disabled.exceptionOrNull() as? LiveShareHttpException
-            assertEquals(409, err?.statusCode)
-            assertEquals("LIVE_RIDE_DISABLED", err?.errorCode)
+            assertTrue(disabledFallback.isSuccess)
+            val fallback = disabledFallback.getOrThrow()
+            assertEquals("sess-watch-only", fallback.sessionId)
+            assertNull(fallback.groupId)
+            assertNull(fallback.joinCode)
+            assertEquals("https://trackme.shvms.in/live/sess-watch-only", fallback.shareLink)
+            assertFalse(fallback.shareLink.contains('#'))
+            assertEquals(1, fallback.notifiedWatchersCount)
+            assertFalse("Fallback retry must omit liveRide", startBodies.last().has("liveRide"))
+            assertTrue(startBodies[2].has("liveRide"))
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `pre-paired plain 200 start stays active watch-only, tracks watchers, and stops cleanly`() = runBlocking {
+        val stopCalls = AtomicInteger(0)
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/") { exchange ->
+            val path = exchange.requestURI.path
+            exchange.requestBody.readBytes()
+            val body = when (path) {
+                "/api/track/start" ->
+                    """{"sessionId":"sess-plain-200","shareLink":"https://trackme.shvms.in/live/sess-plain-200","expiresAt":"$expiresAtIso","notifiedWatchersCount":2}"""
+                "/api/track/sess-plain-200/location" ->
+                    """{"success":true,"activeViewers":3}"""
+                "/api/track/sess-plain-200/stop" -> {
+                    stopCalls.incrementAndGet()
+                    """{"success":true}"""
+                }
+                else -> """{"error":"unexpected $path"}"""
+            }.toByteArray(Charsets.UTF_8)
+            val status = if (path.startsWith("/api/track/")) 200 else 500
+            exchange.sendResponseHeaders(status, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val context = RuntimeEnvironment.getApplication()
+            val groupStore = GroupSessionStore(context).apply { clear() }
+            val liveShareManager = LiveShareManager(baseUrl = baseUrl, tokenProvider = { "tok" })
+            val groupSessionManager = GroupSessionManager(
+                store = groupStore,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                baseUrl = baseUrl,
+                tokenProvider = { "tok" },
+                uidProvider = { "uid-host" },
+            )
+            val manager = LiveRideManager(
+                liveShareManager = liveShareManager,
+                groupSessionManager = groupSessionManager,
+                backend = PairedLiveRideBackend(liveShareManager, groupSessionManager) { "uid-host" },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            )
+
+            val started = manager.startAsHost(
+                activity = LiveRideActivity.CYCLE,
+                durationMinutes = 60,
+                source = LiveRideStartSource.START_SHEET,
+                username = "Alex",
+                photoUrl = null,
+            )
+            assertTrue(started.isSuccess)
+            val state = started.getOrThrow()
+            assertEquals(LiveRideStatus.ACTIVE, state.status)
+            assertNull(state.groupId)
+            assertNull(state.joinCode)
+            assertEquals("https://trackme.shvms.in/live/sess-plain-200", state.shareLink)
+            assertFalse(LiveRideLink.carriesJoinToken(state.shareLink))
+            assertFalse(groupSessionManager.state.value.isActive)
+
+            assertTrue(liveShareManager.pushLocation(12.97, 77.59, 80, 10f, 90f).isSuccess)
+            assertEquals(LiveRideStatus.ACTIVE, manager.state.value.status)
+            assertEquals(3, manager.state.value.watchersCount)
+            assertEquals(1, manager.state.value.ridersCount)
+            assertFalse(manager.state.value.syncRiders)
+
+            assertTrue(manager.stopOrLeave(LiveRideLeaveReason.RIDER_STOPPED).isSuccess)
+            assertEquals(1, stopCalls.get())
+            assertFalse(manager.state.value.isActive)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `group session manager tracks isDemandSyncSuspended across adopt and demand sync toggles`() {
+        val context = RuntimeEnvironment.getApplication()
+        val groupStore = GroupSessionStore(context).apply { clear() }
+        val groupManager = GroupSessionManager(
+            store = groupStore,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            baseUrl = "http://127.0.0.1:1",
+            tokenProvider = { "tok" },
+            uidProvider = { "uid-host" },
+        )
+
+        groupManager.adoptPairedGroupSession(
+            groupId = "grp-susp",
+            sessionId = "sess-susp",
+            activityWireValue = "cycle",
+            token = GroupCrypto.generateInviteToken(),
+            joinCode = "ABCDEF",
+            groupName = "Alex · cycle",
+            displayName = "Alex",
+            photoUrl = null,
+            expiresAtMillis = System.currentTimeMillis() + 3600_000L,
+            maxMembers = 5,
+            deferSync = true,
+        )
+        assertTrue(groupManager.state.value.isDemandSyncSuspended)
+
+        groupManager.setDemandSyncEnabled(true)
+        assertFalse(groupManager.state.value.isDemandSyncSuspended)
+
+        groupManager.setDemandSyncEnabled(false)
+        assertTrue(groupManager.state.value.isDemandSyncSuspended)
+        assertNull(groupManager.state.value.degradedSince)
+        assertNull(groupManager.state.value.lastSyncFailureKind)
     }
 
     @Test
