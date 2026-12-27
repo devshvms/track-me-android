@@ -269,4 +269,37 @@ class HomeLiveInviteLayoutTest {
         rule.waitForIdle()
         rule.onNodeWithText("Neha", substring = true).assertDoesNotExist()
     }
+
+    @Test
+    fun `world 2027 home hides live ride invite card when rxLiveRide is off`() {
+        val strings = AppStrings()
+        rule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                MaterialTheme {
+                    WorldHomeScreen(
+                        summary = sampleSummary(),
+                        resolved = true,
+                        language = "en",
+                        motion = false,
+                        mode = "Walk",
+                        onStart = {},
+                        onMode = {},
+                        onHistory = {},
+                        onSelectWorld = {},
+                        imperial = false,
+                        onSettings = {},
+                        onProgress = {},
+                        watcherInboxInvite = nehaInvite,
+                        rxLiveRide = false,
+                    )
+                }
+            }
+        }
+        rule.waitUntil(10_000) {
+            runCatching {
+                rule.onNodeWithText("Sunflower Fields").assertIsDisplayed()
+            }.isSuccess
+        }
+        rule.onNodeWithText("Neha", substring = true).assertDoesNotExist()
+    }
 }

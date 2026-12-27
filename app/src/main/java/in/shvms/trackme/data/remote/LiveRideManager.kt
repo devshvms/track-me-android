@@ -449,6 +449,13 @@ class LiveRideManager(
                             watchersCount = snap.local.watchersCount,
                         )
                     }
+                } else if (backend.tracksLocalRelays &&
+                    snap.local.role == LiveRideRole.NONE &&
+                    _state.value.status == LiveRideStatus.ACTIVE &&
+                    merged.status == LiveRideStatus.IDLE
+                ) {
+                    // Restored session ended: reset local allowsJoining back to default true for the next ride.
+                    localState.compareAndSet(snap.local, LiveRideState())
                 }
                 _state.value = merged
             }
@@ -599,6 +606,11 @@ class LiveRideManager(
                     restoredSessionId != null -> LiveRideLink.buildShareUrl(restoredSessionId, group.inviteToken)
                     else -> group.inviteToken?.let { "${AppConfig.LIVE_SHARE_BASE_URL}${AppConfig.GROUP_INVITE_LINK_PREFIX}$it" }
                 }
+                val restoredAllowsJoining = when {
+                    !group.isLeader -> local.allowsJoining
+                    liveShare.status == LiveShareStatus.ACTIVE -> liveShare.allowsJoining
+                    else -> false // fail-closed watch-only if liveShare relay state is absent on restore
+                }
                 LiveRideState(
                     status = LiveRideStatus.ACTIVE,
                     role = if (group.isLeader) LiveRideRole.HOST else LiveRideRole.JOINED_RIDER,
@@ -612,7 +624,7 @@ class LiveRideManager(
                     expiresAtMillis = group.expiresAtMillis,
                     notifiedWatchersCount = if (liveShare.status == LiveShareStatus.ACTIVE) liveShare.notifiedWatchersCount else local.notifiedWatchersCount,
                     syncRiders = syncRidersActive,
-                    allowsJoining = local.allowsJoining,
+                    allowsJoining = restoredAllowsJoining,
                 )
             }
             else -> local
@@ -665,6 +677,7 @@ class LiveRideManager(
                     sharedWatcherNames = started.sharedWatcherNames,
                     allowsJoining = allowsJoining,
                 )
+                liveShareManager.setAllowsJoining(allowsJoining)
                 updateLocalState(activeState)
                 AnalyticsManager.trackLiveRideStarted(source)
                 Result.success(activeState)
@@ -774,6 +787,7 @@ class LiveRideManager(
 
     /** Keeps the client-only "Let friends join" toggle for the current session; resets on new ride or stop. */
     fun setAllowsJoining(enabled: Boolean) {
+        liveShareManager.setAllowsJoining(enabled)
         val current = localState.value
         if (current.allowsJoining != enabled) {
             updateLocalState(current.copy(allowsJoining = enabled))
