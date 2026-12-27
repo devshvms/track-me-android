@@ -484,4 +484,50 @@ class RecapVideoPipelineTest {
             importanceRank = idx,
         )
     }
+
+    @Test
+    fun `isLikelyBlankSample catches empty, flat, and low-noise frames and keeps varied maps`() {
+        assertTrue(RecapVideoPipeline.isLikelyBlankSample(IntArray(0)))
+        assertTrue(RecapVideoPipeline.isLikelyBlankSample(IntArray(64) { Color.rgb(16, 24, 34) }))
+        assertTrue(RecapVideoPipeline.isLikelyBlankSample(IntArray(64) { Color.rgb(237, 233, 224) }))
+        assertTrue(
+            RecapVideoPipeline.isLikelyBlankSample(
+                IntArray(64) { i -> Color.rgb(220 + (i % 5), 220 + (i % 4), 220 + (i % 3)) },
+            ),
+        )
+        val variedMap = IntArray(64) { i ->
+            when (i % 3) {
+                0 -> Color.rgb(212, 234, 210) // park green
+                1 -> Color.rgb(245, 245, 242) // road/land
+                else -> Color.rgb(170, 205, 245) // water blue
+            }
+        }
+        assertFalse(RecapVideoPipeline.isLikelyBlankSample(variedMap))
+    }
+
+    @Test
+    fun `isDegeneratePointCluster flags empty, single, repeated, and tiny spans`() {
+        val rc = `in`.shvms.trackme.domain.processor.RouteCoordinate(28.6139, 77.2090)
+        val jitter = `in`.shvms.trackme.domain.processor.RouteCoordinate(28.613904, 77.209004)
+        val far = `in`.shvms.trackme.domain.processor.RouteCoordinate(28.6200, 77.2150)
+        assertTrue(RecapVideoPipeline.isDegeneratePointCluster(emptyList()))
+        assertTrue(RecapVideoPipeline.isDegeneratePointCluster(listOf(rc)))
+        assertTrue(RecapVideoPipeline.isDegeneratePointCluster(listOf(rc, rc, rc)))
+        assertTrue(RecapVideoPipeline.isDegeneratePointCluster(listOf(rc, jitter)))
+        assertFalse(RecapVideoPipeline.isDegeneratePointCluster(listOf(rc, far)))
+    }
+
+    @Test
+    fun `matchingKeyframesOrNull accepts partial keyframes for preview but rejects them for export`() {
+        val key = RecapKeyframeCacheKey(RecapPeriod.MONTH, listOf(1L, 2L))
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val kf = RecapKeyframe.of(bmp, emptyMap())
+        val partial = RecapKeyframes(kf, emptyMap(), emptyMap(), kf, cacheKey = key, isComplete = false)
+        val complete = RecapKeyframes(kf, emptyMap(), emptyMap(), kf, cacheKey = key, isComplete = true)
+
+        assertSame(partial, RecapVideoPipeline.matchingKeyframesOrNull(partial, key, requireComplete = false))
+        assertNull(RecapVideoPipeline.matchingKeyframesOrNull(partial, key, requireComplete = true))
+        assertNull(RecapVideoPipeline.matchingKeyframesOrNull(partial, key))
+        assertSame(complete, RecapVideoPipeline.matchingKeyframesOrNull(complete, key, requireComplete = true))
+    }
 }

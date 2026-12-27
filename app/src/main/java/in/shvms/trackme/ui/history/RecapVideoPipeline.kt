@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.FileProvider
@@ -22,6 +23,7 @@ import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
 import com.google.android.gms.maps.GoogleMapOptions
 import com.google.android.gms.maps.MapView
+import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
@@ -123,7 +125,15 @@ internal object RecapVideoPipeline {
     const val EXPORT_HEIGHT = 1920
     const val EXPORT_FPS = 30
     const val EXPORT_BITRATE = 6_000_000
+    private const val TAG = "RecapVideoPipeline"
     private const val SHARE_REQUEST_CODE_RECAP = 4390
+    private const val BLANK_CHANNEL_DELTA_MAX = 8
+    private const val DEGENERATE_SPAN_DEGREES = 1e-5
+    private const val MAP_INIT_TIMEOUT_MS = 12_000L
+    private const val CAMERA_IDLE_TIMEOUT_MS = 3_000L
+    private const val MAP_LOADED_TIMEOUT_MS = 5_000L
+    private const val SNAPSHOT_TIMEOUT_MS = 5_000L
+    private const val BLANK_RETRY_SETTLE_MS = 2_000L
 
     suspend fun loadPeriod(
         rideDao: RideDao,
@@ -531,7 +541,67 @@ internal object RecapVideoPipeline {
     internal fun matchingKeyframesOrNull(
         keyframes: RecapKeyframes?,
         expectedKey: RecapKeyframeCacheKey,
-    ): RecapKeyframes? = keyframes?.takeIf { it.cacheKey == expectedKey }
+        requireComplete: Boolean = true,
+    ): RecapKeyframes? = keyframes?.takeIf {
+        it.cacheKey == expectedKey && (!requireComplete || it.isComplete)
+    }
+
+    /** True when all coordinates collapse to a single point (avoids max-zoom empty tiles). */
+    internal fun isDegeneratePointCluster(points: List<RouteCoordinate>): Boolean {
+        if (points.size <= 1) return true
+        var minLat = Double.POSITIVE_INFINITY
+        var maxLat = Double.NEGATIVE_INFINITY
+        var minLng = Double.POSITIVE_INFINITY
+        var maxLng = Double.NEGATIVE_INFINITY
+        for (pt in points) {
+            if (pt.latitude < minLat) minLat = pt.latitude
+            if (pt.latitude > maxLat) maxLat = pt.latitude
+            if (pt.longitude < minLng) minLng = pt.longitude
+            if (pt.longitude > maxLng) maxLng = pt.longitude
+        }
+        return (maxLat - minLat) < DEGENERATE_SPAN_DEGREES &&
+            (maxLng - minLng) < DEGENERATE_SPAN_DEGREES
+    }
+
+    /** True when sampled ARGB pixels are flat/uniform (e.g. unloaded map tile canvas). */
+    internal fun isLikelyBlankSample(argbSamples: IntArray): Boolean {
+        if (argbSamples.isEmpty()) return true
+        var minR = 255
+        var maxR = 0
+        var minG = 255
+        var maxG = 0
+        var minB = 255
+        var maxB = 0
+        for (px in argbSamples) {
+            val r = Color.red(px)
+            val g = Color.green(px)
+            val b = Color.blue(px)
+            if (r < minR) minR = r
+            if (r > maxR) maxR = r
+            if (g < minG) minG = g
+            if (g > maxG) maxG = g
+            if (b < minB) minB = b
+            if (b > maxB) maxB = b
+        }
+        return (maxR - minR) <= BLANK_CHANNEL_DELTA_MAX &&
+            (maxG - minG) <= BLANK_CHANNEL_DELTA_MAX &&
+            (maxB - minB) <= BLANK_CHANNEL_DELTA_MAX
+    }
+
+    /** Samples an 8×8 interior grid (skipping outer 15% edge/logo) to detect blank tile frames. */
+    internal fun isLikelyBlankBitmap(bitmap: Bitmap): Boolean {
+        if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.isRecycled) return true
+        val samples = IntArray(64)
+        var idx = 0
+        for (gy in 0 until 8) {
+            val y = (bitmap.height * (0.15 + 0.70 * gy / 7.0)).toInt().coerceIn(0, bitmap.height - 1)
+            for (gx in 0 until 8) {
+                val x = (bitmap.width * (0.15 + 0.70 * gx / 7.0)).toInt().coerceIn(0, bitmap.width - 1)
+                samples[idx++] = bitmap.getPixel(x, y)
+            }
+        }
+        return isLikelyBlankSample(samples)
+    }
 
     internal suspend fun resolveExportKeyframes(
         period: RecapPeriod,
@@ -602,12 +672,21 @@ internal object RecapVideoPipeline {
         period: RecapPeriod,
         items: List<RecapItemUi>,
         plan: RecapTimeline.Plan,
+        onProgressKeyframes: ((RecapKeyframes) -> Unit)? = null,
     ): RecapKeyframes? = withContext(Dispatchers.Main) {
+        val startedAt = SystemClock.elapsedRealtime()
         val cacheKey = keyframeCacheKey(period, items)
         if (mapTargetLatLngs(items, items.indices.toList()).isEmpty()) {
             return@withContext buildFallbackKeyframes(items, plan, cacheKey = cacheKey)
         }
-        val rootView = activity.window?.decorView as? ViewGroup ?: return@withContext null
+        val rootView = activity.window?.decorView as? ViewGroup ?: run {
+            Log.w(TAG, "No host activity decorView; skipping recap map capture")
+            return@withContext null
+        }
+        // 2027 Home uses WorldSurface (WebView), so Maps SDK may not be initialized yet.
+        runCatching { MapsInitializer.initialize(activity.applicationContext) }
+            .onFailure { Log.w(TAG, "MapsInitializer failed", it) }
+
         val mapView = MapView(activity, GoogleMapOptions().mapType(GoogleMap.MAP_TYPE_NORMAL))
         val w = SNAPSHOT_WIDTH
         val h = SNAPSHOT_HEIGHT
@@ -637,39 +716,44 @@ internal object RecapVideoPipeline {
                 )
                 mapView.layout(0, 0, w, h)
             }
-            val map = withTimeoutOrNull(8_000L) {
+            val map = withTimeoutOrNull(MAP_INIT_TIMEOUT_MS) {
                 suspendCancellableCoroutine<GoogleMap> { cont ->
                     mapView.getMapAsync { gm -> if (cont.isActive) cont.resume(gm) }
                 }
-            } ?: return@withContext null
+            } ?: run {
+                Log.w(TAG, "getMapAsync timed out after ${MAP_INIT_TIMEOUT_MS}ms")
+                return@withContext null
+            }
 
             map.mapType = GoogleMap.MAP_TYPE_NORMAL
             map.uiSettings.setAllGesturesEnabled(false)
             map.uiSettings.isMapToolbarEnabled = false
             map.uiSettings.isCompassEnabled = false
-            withTimeoutOrNull(6_000L) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    map.setOnMapLoadedCallback { if (cont.isActive) cont.resume(Unit) }
+
+            suspend fun awaitSnapshot(): Bitmap? = withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Bitmap?> { cont ->
+                    map.snapshot { b -> if (cont.isActive) cont.resume(b) }
                 }
             }
 
-            suspend fun captureShot(indices: List<Int>): RecapKeyframe? {
+            suspend fun captureShot(label: String, indices: List<Int>): RecapKeyframe? {
                 ensureActive()
-                val allPts = mapTargetLatLngs(items, indices).map { LatLng(it.latitude, it.longitude) }
+                val rawCoords = mapTargetLatLngs(items, indices)
+                val allPts = rawCoords.map { LatLng(it.latitude, it.longitude) }
                 if (allPts.isEmpty()) return null
-                val boundsBuilder = LatLngBounds.builder()
-                allPts.forEach(boundsBuilder::include)
                 val idle = CompletableDeferred<Unit>()
                 val loaded = CompletableDeferred<Unit>()
                 map.setOnCameraIdleListener { idle.complete(Unit) }
                 map.setOnMapLoadedCallback { loaded.complete(Unit) }
-                if (allPts.size == 1) {
+                if (isDegeneratePointCluster(rawCoords)) {
                     map.moveCamera(
                         CameraUpdateFactory.newCameraPosition(
                             CameraPosition.Builder().target(allPts.first()).zoom(13f).tilt(45f).bearing(0f).build()
                         )
                     )
                 } else {
+                    val boundsBuilder = LatLngBounds.builder()
+                    allPts.forEach(boundsBuilder::include)
                     map.moveCamera(
                         CameraUpdateFactory.newLatLngBounds(
                             boundsBuilder.build(),
@@ -684,8 +768,8 @@ internal object RecapVideoPipeline {
                         )
                     )
                 }
-                withTimeoutOrNull(2_500L) { idle.await() }
-                withTimeoutOrNull(2_000L) { loaded.await() }
+                withTimeoutOrNull(CAMERA_IDLE_TIMEOUT_MS) { idle.await() }
+                withTimeoutOrNull(MAP_LOADED_TIMEOUT_MS) { loaded.await() }
 
                 val projection = map.projection
                 val projectedRoutes = indices.associateWith { idx ->
@@ -698,11 +782,22 @@ internal object RecapVideoPipeline {
                         }
                     }
                 }
-                val bmp = withTimeoutOrNull(3_000L) {
-                    suspendCancellableCoroutine<Bitmap?> { cont ->
-                        map.snapshot { b -> if (cont.isActive) cont.resume(b) }
+                var bmp = awaitSnapshot()
+                if (bmp == null) {
+                    Log.w(TAG, "Snapshot timed out for $label after ${SNAPSHOT_TIMEOUT_MS}ms")
+                    return null
+                }
+                if (isLikelyBlankBitmap(bmp)) {
+                    bmp.recycle()
+                    Log.w(TAG, "Blank map snapshot detected for $label; retrying after ${BLANK_RETRY_SETTLE_MS}ms")
+                    delay(BLANK_RETRY_SETTLE_MS)
+                    bmp = awaitSnapshot()
+                    if (bmp == null || isLikelyBlankBitmap(bmp)) {
+                        bmp?.recycle()
+                        Log.w(TAG, "Retry snapshot still blank/null for $label; falling back")
+                        return null
                     }
-                } ?: return null
+                }
                 val jpeg = ByteArrayOutputStream().also {
                     bmp.compress(Bitmap.CompressFormat.JPEG, 90, it)
                 }.toByteArray()
@@ -714,16 +809,61 @@ internal object RecapVideoPipeline {
 
             val allIndices = items.indices.toList()
             val fallback = buildFallbackKeyframes(items, plan, w, h, cacheKey = cacheKey)
-            val wide = runCatching { captureShot(allIndices) }.getOrNull() ?: fallback.wide
-            val perTrip = plan.trips.associate { s ->
-                s.tripIndex to (runCatching { captureShot(listOf(s.tripIndex)) }.getOrNull() ?: fallback.perTrip.getValue(s.tripIndex))
+            var realShots = 0
+            val totalShots = 2 + plan.trips.size + plan.overviews.size
+            val perTripMap = fallback.perTrip.toMutableMap()
+            val overviewsMap = fallback.overviews.toMutableMap()
+
+            val wideShot = runCatching { captureShot("wide", allIndices) }
+                .onFailure { Log.w(TAG, "captureShot wide failed", it) }
+                .getOrNull()
+            if (wideShot != null) realShots++
+            val wide = wideShot ?: fallback.wide
+            if (wideShot != null) {
+                onProgressKeyframes?.invoke(
+                    RecapKeyframes(wide, perTripMap.toMap(), overviewsMap.toMap(), wide, cacheKey, isComplete = false),
+                )
             }
-            val overviews = plan.overviews.associate { o ->
+
+            for (s in plan.trips) {
+                val shot = runCatching { captureShot("trip${s.tripIndex}", listOf(s.tripIndex)) }
+                    .onFailure { Log.w(TAG, "captureShot trip${s.tripIndex} failed", it) }
+                    .getOrNull()
+                if (shot != null) {
+                    realShots++
+                    perTripMap[s.tripIndex] = shot
+                    onProgressKeyframes?.invoke(
+                        RecapKeyframes(wide, perTripMap.toMap(), overviewsMap.toMap(), wide, cacheKey, isComplete = false),
+                    )
+                }
+            }
+
+            for (o in plan.overviews) {
                 val upTo = (0..minOf(o.afterTripIndex + 1, items.lastIndex)).toList()
-                o.afterTripIndex to (runCatching { captureShot(upTo) }.getOrNull() ?: fallback.overviews.getValue(o.afterTripIndex))
+                val shot = runCatching { captureShot("overview${o.afterTripIndex}", upTo) }
+                    .onFailure { Log.w(TAG, "captureShot overview${o.afterTripIndex} failed", it) }
+                    .getOrNull()
+                if (shot != null) {
+                    realShots++
+                    overviewsMap[o.afterTripIndex] = shot
+                    onProgressKeyframes?.invoke(
+                        RecapKeyframes(wide, perTripMap.toMap(), overviewsMap.toMap(), wide, cacheKey, isComplete = false),
+                    )
+                }
             }
-            val final = runCatching { captureShot(allIndices) }.getOrNull() ?: wide
-            RecapKeyframes(wide, perTrip, overviews, final, cacheKey)
+
+            val finalShot = runCatching { captureShot("final", allIndices) }
+                .onFailure { Log.w(TAG, "captureShot final failed", it) }
+                .getOrNull()
+            if (finalShot != null) realShots++
+            val final = finalShot ?: wide
+
+            val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+            Log.i(TAG, "Captured $realShots/$totalShots map keyframes in ${elapsedMs}ms")
+            if (realShots == 0) {
+                return@withContext null
+            }
+            RecapKeyframes(wide, perTripMap.toMap(), overviewsMap.toMap(), final, cacheKey, isComplete = true)
         } finally {
             runCatching { mapView.onPause() }
             runCatching { mapView.onStop() }

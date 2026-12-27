@@ -183,6 +183,10 @@ fun RecapVideoDialog(
             val activity = context.findHostActivity() ?: return@RecapVideoDialogContent null
             RecapVideoPipeline.captureMapKeyframes(activity, period, items, plan)
         },
+        captureKeyframesProgressive = { period, items, plan, onProgress ->
+            val activity = context.findHostActivity() ?: return@RecapVideoDialogContent null
+            RecapVideoPipeline.captureMapKeyframes(activity, period, items, plan, onProgressKeyframes = onProgress)
+        },
         exportVideo = { period, items, plan, trips, text, options, existingKeyframes, onProgress ->
             RecapVideoPipeline.exportMp4(
                 context = context,
@@ -239,6 +243,7 @@ internal fun RecapVideoDialogContent(
     loadPeriod: suspend (RecapPeriod, String) -> RecapPreparedPeriod?,
     onPeriodLoaded: (RecapPeriod, RecapPreparedPeriod) -> Unit = { _, _ -> },
     captureKeyframes: suspend (RecapPeriod, List<RecapItemUi>, RecapTimeline.Plan) -> RecapKeyframes?,
+    captureKeyframesProgressive: (suspend (RecapPeriod, List<RecapItemUi>, RecapTimeline.Plan, (RecapKeyframes) -> Unit) -> RecapKeyframes?)? = null,
     exportVideo: suspend (
         period: RecapPeriod,
         items: List<RecapItemUi>,
@@ -265,6 +270,7 @@ internal fun RecapVideoDialogContent(
     var showPlaceNames by remember { mutableStateOf(true) }
     var showCountryLabel by remember { mutableStateOf(true) }
     var mapKeyframes by remember { mutableStateOf<RecapKeyframes?>(null) }
+    var isCapturingMap by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
     var rawPlaybackTime by remember { mutableDoubleStateOf(0.0) }
     var playbackTime by remember { mutableDoubleStateOf(0.0) }
@@ -304,7 +310,7 @@ internal fun RecapVideoDialogContent(
     }
 
     val validKeyframes = remember(mapKeyframes, expectedKeyframeKey) {
-        RecapVideoPipeline.matchingKeyframesOrNull(mapKeyframes, expectedKeyframeKey)
+        RecapVideoPipeline.matchingKeyframesOrNull(mapKeyframes, expectedKeyframeKey, requireComplete = false)
     }
 
     // Capture 720x1280 map keyframes in the background once trips are known so preview matches export.
@@ -314,9 +320,22 @@ internal fun RecapVideoDialogContent(
             mapKeyframes = null
         }
         val (plan, _) = planAndTrips ?: return@LaunchedEffect
-        val captured = captureKeyframes(selectedPeriod, activeItems, plan)
-        if (isForeground && captured != null && captured.cacheKey == expectedKeyframeKey) {
-            mapKeyframes = captured
+        isCapturingMap = true
+        try {
+            val captured = if (captureKeyframesProgressive != null) {
+                captureKeyframesProgressive(selectedPeriod, activeItems, plan) { partial ->
+                    if (isForeground && partial.cacheKey == expectedKeyframeKey) {
+                        mapKeyframes = partial
+                    }
+                }
+            } else {
+                captureKeyframes(selectedPeriod, activeItems, plan)
+            }
+            if (isForeground && captured != null && captured.cacheKey == expectedKeyframeKey) {
+                mapKeyframes = captured
+            }
+        } finally {
+            isCapturingMap = false
         }
     }
 
@@ -384,7 +403,7 @@ internal fun RecapVideoDialogContent(
         val exportPeriod = selectedPeriod
         val exportItems = activeItems
         val exportKey = RecapVideoPipeline.keyframeCacheKey(exportPeriod, exportItems)
-        val exportExistingKeyframes = RecapVideoPipeline.matchingKeyframesOrNull(mapKeyframes, exportKey)
+        val exportExistingKeyframes = RecapVideoPipeline.matchingKeyframesOrNull(mapKeyframes, exportKey, requireComplete = true)
         exporting = true
         exportProgress = 0f
         val text = RecapVideoPipeline.buildRecapText(p, exportItems, plan, strings, imperial, language)
@@ -559,6 +578,22 @@ internal fun RecapVideoDialogContent(
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawIntoCanvas { canvas ->
                                     composer.draw(canvas.nativeCanvas, playbackTime)
+                                }
+                            }
+                            if (isCapturingMap && validKeyframes?.isComplete != true) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 52.dp, bottom = 14.dp)
+                                        .size(24.dp)
+                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                    )
                                 }
                             }
                             IconButton(
