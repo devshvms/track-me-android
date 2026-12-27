@@ -1792,4 +1792,50 @@ class LiveShareManagerTest {
             server.stop(0)
         }
     }
+
+    // Codex 27 Dec (TASK-468): a paired start is saved before LiveRideManager writes the rider's
+    // "Let friends join". A kill in between must restore watch-only, never a joinable link.
+    @Test
+    fun pairedStartIsSavedWatchOnlyUntilTheRidersChoiceIsWritten() = runBlocking {
+        val expiresAtIso = Instant.now().plusSeconds(3600).toString()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/api/track/start") { exchange ->
+            exchange.requestBody.readBytes()
+            val body = """{"sessionId":"sess-window","groupId":"grp-window","joinCode":"ABCDEF","shareLink":"https://trackme.shvms.in/live/sess-window","expiresAt":"$expiresAtIso","notifiedWatchersCount":0}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val activeStore = InMemoryActiveLiveShareSessionStore()
+            val manager = LiveShareManager(
+                baseUrl = "http://127.0.0.1:${server.address.port}",
+                tokenProvider = { "test-token" },
+                pendingStopStore = InMemoryPendingLiveShareStopStore(),
+                activeSessionStore = activeStore,
+            )
+            val paired = PairedStartRequest(
+                activity = LiveRideActivity.CYCLE,
+                tokenHash = "b".repeat(64),
+                joinCode = "ABCDEF",
+                wrappedToken = "v1.wrap",
+                meta = "v1.meta",
+                roster = "v1.roster",
+            )
+            assertTrue(manager.startSession(durationMinutes = 60, username = "Alex", liveRide = paired).isSuccess)
+
+            // Where a kill could land: the share is saved, the rider's choice not yet written.
+            assertFalse("a paired start must be saved watch-only first", activeStore.load()!!.allowsJoining)
+            assertFalse(manager.state.value.allowsJoining)
+
+            // The rider's choice then opens it, and that is saved too.
+            manager.setAllowsJoining(true)
+            assertTrue(manager.state.value.allowsJoining)
+            assertTrue(activeStore.load()!!.allowsJoining)
+        } finally {
+            server.stop(0)
+        }
+    }
 }

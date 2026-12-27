@@ -760,6 +760,10 @@ class LiveShareManager internal constructor(
                     pairedJoinCode = parsed.joinCode ?: liveRide?.joinCode,
                     liveRideRiders = if (isPaired) 1 else null,
                     liveRideSyncRiders = if (isPaired) false else null,
+                    // Codex 27 Dec (TASK-468): this is saved before LiveRideManager writes the rider's
+                    // "Let friends join", so a paired start is saved watch-only first. A kill in between
+                    // then restores watch-only, never a joinable link; the rider's choice opens it.
+                    allowsJoining = !isPaired,
                     pairedRelayGone = false,
                 )
                 restoredPendingRideAttachment = false
