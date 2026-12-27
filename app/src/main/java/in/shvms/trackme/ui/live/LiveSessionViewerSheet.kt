@@ -151,6 +151,7 @@ fun LiveSessionViewerSheet(
     onDismiss: () -> Unit,
     liveRideEnabled: Boolean = false,
     groupSession: `in`.shvms.trackme.data.remote.GroupSessionState? = null,
+    onSessionEnded: () -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -319,6 +320,7 @@ fun LiveSessionViewerSheet(
                         }
 
                         if (!res.snapshot.isActive) {
+                            onSessionEnded()
                             stopPolling = true
                             break
                         }
@@ -334,6 +336,7 @@ fun LiveSessionViewerSheet(
                         }
                         isExpiredOrMissing = true
                         isLoading = false
+                        onSessionEnded()
                         stopPolling = true
                         break
                     }

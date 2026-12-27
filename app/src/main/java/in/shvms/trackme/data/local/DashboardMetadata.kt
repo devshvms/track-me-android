@@ -45,6 +45,14 @@ fun routeThumbnailDrawsShape(pointCount: Int, distanceMeters: Double): Boolean =
 const val DASHBOARD_ROUTE_POLYLINE_POINTS = 40
 
 /**
+ * Sentinel written to [RideEntity.dashboardRoutePolyline] when a ride has >= 2 points that
+ * cannot form a drawable route (e.g. all points at one coordinate). Distinct from `null`
+ * ("not yet checked") so `getBackfillCandidates`'s `dashboardRoutePolyline IS NULL` clause
+ * never re-selects the row; all UI readers treat empty and null identically (fallback glyph).
+ */
+const val NO_DRAWABLE_ROUTE_POLYLINE = ""
+
+/**
  * The stored thumbnail shape, in the same encoded-polyline format the export path has used since
  * 1.8.4 (`ImageExporter` -> `PolyUtil.encode`). Derived from the same point list that produces the
  * count, so the two facts on the row can never disagree about whether a ride has a route.

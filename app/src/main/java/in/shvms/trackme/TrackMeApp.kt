@@ -907,6 +907,9 @@ class TrackMeApp : Application() {
 
     fun dismissLiveSessionViewer() {
         _activeViewingLiveSessionId.value = null
+        if (::trustedWatchersRepository.isInitialized) {
+            trustedWatchersRepository.requestInboxRefresh()
+        }
     }
 
     private val _pendingWatcherInvite =

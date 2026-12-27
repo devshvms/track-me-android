@@ -49,6 +49,9 @@ internal fun WorldHomeScreen(
     onRecap: (() -> Unit)? = null,
     recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
     replayMinutes: Double? = null, onReplayConsumed: () -> Unit = {},
+    watcherInboxInvite: `in`.shvms.trackme.data.remote.WatcherInboxInvite? = null,
+    rxLiveRide: Boolean = false,
+    onWatchLiveInvite: (`in`.shvms.trackme.data.remote.WatcherInboxInvite) -> Unit = {},
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -196,6 +199,15 @@ internal fun WorldHomeScreen(
                     Icon(Icons.Default.Settings, strings.navSettings)
                 }
                 }
+            }
+            if (watcherInboxInvite != null && replayFrom == null) {
+                `in`.shvms.trackme.ui.live.LiveRideInviteCard(
+                    invite = watcherInboxInvite,
+                    strings = strings,
+                    onWatch = { onWatchLiveInvite(watcherInboxInvite) },
+                    darkSurface = true,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
             }
             if (onRecap != null && !compact && replayFrom == null) {
                 Surface(onClick = onRecap, shape = RoundedCornerShape(16.dp), color = ink,
@@ -387,8 +399,7 @@ internal fun ClassicSwitch(language: String, hint: Boolean, dismiss: () -> Unit,
     Column(
         Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(top = 8.dp, bottom = 4.dp),
+            .padding(top = 8.dp, bottom = 0.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(

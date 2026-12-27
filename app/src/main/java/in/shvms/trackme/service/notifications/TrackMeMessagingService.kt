@@ -79,6 +79,13 @@ class TrackMeMessagingService : FirebaseMessagingService() {
     private fun handleLiveShareWatcherPush(message: RemoteMessage, msgType: String) {
         val sessionId = message.data["sessionId"]?.trim().orEmpty()
         if (sessionId.isEmpty()) return
+        val app = applicationContext as? TrackMeApp
+        if (msgType == "live_share_ended") {
+            app?.trustedWatchersRepository?.clearInboxInviteIfMatches(sessionId)
+            app?.trustedWatchersRepository?.requestInboxRefresh()
+        } else {
+            app?.trustedWatchersRepository?.requestInboxRefresh()
+        }
         val riderName = message.data["riderName"]?.trim()?.takeIf { it.isNotEmpty() } ?: "TrackMe"
         val shareUrl = message.data["shareUrl"]?.trim()?.takeIf {
             it.startsWith("https://trackme.shvms.in/live/")

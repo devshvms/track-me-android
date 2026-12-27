@@ -273,10 +273,21 @@ fun HomeScreen(
         explicitGroupMap = explicitGroupMap,
     )
     val locationPermissionRevokedNotice by app.locationPermissionRevokedNotice.collectAsState()
+    var inviteClockMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(uiState.watcherInboxInvite) {
+        val expiresAt = uiState.watcherInboxInvite?.expiresAt ?: return@LaunchedEffect
+        val waitMs = (expiresAt.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0L)
+        if (waitMs > 0L) delay(waitMs + 250L)
+        inviteClockMillis = System.currentTimeMillis()
+        viewModel.refreshWatcherInbox()
+    }
+    val activeWatcherInvite = uiState.watcherInboxInvite?.takeIf { invite ->
+        invite.expiresAt == null || invite.expiresAt.toEpochMilli() > inviteClockMillis
+    }
     // Keep the existing dashboard whenever it owns an actionable notice or a live session.
     val canSwitchHome = presentationMode == HomePresentationMode.IDLE_DASHBOARD &&
         !showDiscardRideDialog && !showStandbyOneTapNotice && !locationPermissionRevokedNotice &&
-        !uiState.isStandbyActive && uiState.watcherInboxInvite == null &&
+        !uiState.isStandbyActive &&
         uiState.liveShareState.status != LiveShareStatus.ACTIVE &&
         uiState.liveShareState.status != LiveShareStatus.STARTING
     val showWorld = worldEnabled && canSwitchHome
@@ -1714,6 +1725,12 @@ fun HomeScreen(
             imperial = imperialUnits == "imperial",
             onSettings = onOpenSettingsTab,
             onProgress = onOpenProgress,
+            watcherInboxInvite = activeWatcherInvite,
+            rxLiveRide = rxLiveRide,
+            onWatchLiveInvite = { invite ->
+                AnalyticsManager.trackWatcherPushOpened()
+                app.openLiveSessionViewer(invite.sessionId)
+            },
         )
         return
     }
@@ -2528,7 +2545,7 @@ fun HomeScreen(
                     ) + fadeOut(tween(300, easing = FastOutLinearInEasing))
                 } else ExitTransition.None,
             ) {
-                Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
                     if (canSwitchHome && onSelectWorld != null) {
                         `in`.shvms.trackme.ui.world.ClassicSwitch(worldLanguage, showWorldHint, dismissWorldHint, onSelectWorld)
                     }
@@ -2590,7 +2607,8 @@ fun HomeScreen(
                     liveSharingActive = uiState.liveShareState.status == LiveShareStatus.ACTIVE,
                     rxLiveRide = rxLiveRide,
                     liveRideState = liveRideState,
-                    watcherInboxInvite = uiState.watcherInboxInvite,
+                    watcherInboxInvite = activeWatcherInvite,
+                    applyStatusBarsPadding = false,
                     onWatchLiveInvite = { invite ->
                         AnalyticsManager.trackWatcherPushOpened()
                         app.openLiveSessionViewer(invite.sessionId)
