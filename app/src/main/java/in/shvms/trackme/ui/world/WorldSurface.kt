@@ -36,6 +36,7 @@ import java.util.Locale
 
 private const val PAGE = "file:///android_asset/world/world.html"
 internal const val WORLD_MAX_RETRIES = 2
+internal const val WORLD_WAKE_FRAME_TIMEOUT_MS = 2_000L
 
 internal fun worldLoadTimeoutMillis(attempt: Int, lost: Boolean): Long {
     val factor = attempt.coerceAtLeast(0) + 1L
@@ -154,6 +155,7 @@ internal fun WorldSurface(
     var rendered by remember { mutableStateOf(false) }
     var hostFrame by remember { mutableStateOf(false) }
     var lost by remember { mutableStateOf(false) }
+    var awaitingWakeFrame by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     val fallback = resolveWorldFallbackReason(
         motion = motion,
@@ -173,8 +175,10 @@ internal fun WorldSurface(
             rendered = false
             hostFrame = false
             lost = false
+            awaitingWakeFrame = false
         } else {
             failure = reason
+            awaitingWakeFrame = false
         }
     }
     // Emergency cover while decoding or if the bundled frame cannot be read.
@@ -212,13 +216,23 @@ internal fun WorldSurface(
             if (event == Lifecycle.Event.ON_PAUSE && hostFrame && rendered && !lost) {
                 bridge.snapshot(540, 960)
             }
-            if (event == Lifecycle.Event.ON_STOP) running = false
+            if (event == Lifecycle.Event.ON_STOP) {
+                running = false
+                // Invalidate the last frame so waking from sleep/lock demands a fresh hostFrame.
+                if (loaded || hostFrame) {
+                    hostFrame = false
+                    awaitingWakeFrame = true
+                }
+            }
             if (event == Lifecycle.Event.ON_START) {
                 battery = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 if (failure != null) {
                     failure = null
                     attempt = 0
+                    awaitingWakeFrame = false
                     webKey++
+                } else {
+                    attempt = 0
                 }
                 running = true
             }
@@ -257,6 +271,7 @@ internal fun WorldSurface(
                 }
                 WorldEvent.HostFrame -> {
                     hostFrame = true
+                    awaitingWakeFrame = false
                     if (rendered) latestTier(tier)
                 }
                 is WorldEvent.Tap -> latestTap(event.id)
@@ -314,11 +329,16 @@ internal fun WorldSurface(
             if (inFlightPostcard?.second === done) inFlightPostcard = null
         }
     }
+    val capturedKey = webKey
     val web = remember(bridge, webKey) {
         runCatching { localPage(context, bridge, {
-            bridge.init(context.resources.displayMetrics.density, assets.lang, assets.strings, assets.data)
-            loaded = true
-        }, { recordFailure("no_webgl") }) }.getOrNull()
+            if (capturedKey == webKey) {
+                bridge.init(context.resources.displayMetrics.density, assets.lang, assets.strings, assets.data)
+                loaded = true
+            }
+        }, {
+            if (capturedKey == webKey) recordFailure("no_webgl")
+        }) }.getOrNull()
     }
     if (web == null) {
         cover()
@@ -326,14 +346,18 @@ internal fun WorldSurface(
         return
     }
     DisposableEffect(web) {
+        val disposedKey = webKey
         onDispose {
-            bridge.detach()
+            bridge.detach(web)
             web.stopLoading()
             web.destroy()
-            rendered = false
-            loaded = false
-            hostFrame = false
-            lost = false
+            // Only clear live flags if this WebView wasn't already replaced by a newer retry instance.
+            if (webKey == disposedKey) {
+                rendered = false
+                loaded = false
+                hostFrame = false
+                lost = false
+            }
         }
     }
     LaunchedEffect(loaded, running, resolved, progress.minutes) {
@@ -353,11 +377,17 @@ internal fun WorldSurface(
             }
         }
     }
-    LaunchedEffect(running, loaded, rendered, lost, resolved, hostFrame, attempt, webKey) {
+    LaunchedEffect(running, loaded, rendered, lost, resolved, hostFrame, attempt, webKey, awaitingWakeFrame) {
         if (loaded && rendered && hostFrame && !lost) {
             attempt = 0
+            awaitingWakeFrame = false
         } else if (running && (lost || !loaded || !rendered || (resolved && !hostFrame))) {
-            delay(worldLoadTimeoutMillis(attempt, lost))
+            val timeoutMs = if (awaitingWakeFrame && loaded && rendered && !lost) {
+                WORLD_WAKE_FRAME_TIMEOUT_MS
+            } else {
+                worldLoadTimeoutMillis(attempt, lost)
+            }
+            delay(timeoutMs)
             recordFailure(if (lost) "context_lost" else "no_webgl")
         }
     }
