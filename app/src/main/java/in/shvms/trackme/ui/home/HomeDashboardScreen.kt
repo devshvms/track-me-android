@@ -848,11 +848,13 @@ private fun ClassicRecapCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // Codex 28 Dec: with the X the facts line no longer fits one line on narrow phones
+                // ("2 count…"); let it wrap once instead of cutting the country count.
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
