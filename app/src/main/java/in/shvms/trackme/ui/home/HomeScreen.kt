@@ -205,6 +205,7 @@ fun HomeScreen(
     recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
     classicRecapReady: Boolean = false,
     onOpenRecap: (() -> Unit)? = null,
+    onCloseRecap: (() -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(
         factory = HomeViewModelFactory(
             (LocalContext.current.applicationContext as TrackMeApp).trackingManager,
@@ -1706,6 +1707,7 @@ fun HomeScreen(
             routePoints = dashboardRoute,
             recapStats = recapStats,
             onRecap = onOpenRecap.takeIf { classicRecapReady },
+            onRecapClose = onCloseRecap.takeIf { classicRecapReady },
             replayMinutes = uiState.dashboardSummary.latestActivity
                 ?.takeIf { it.localId == worldReplayRide }?.activeDurationMillis?.div(60_000.0),
             onReplayConsumed = { worldReplayRide = null },
@@ -2634,6 +2636,7 @@ fun HomeScreen(
                     classicRecapReady = classicRecapReady,
                     recapStats = recapStats,
                     onOpenRecap = onOpenRecap,
+                    onCloseRecap = onCloseRecap,
                     onSelectWeekGoal = { nextGoal ->
                         `in`.shvms.trackme.domain.home.ClassicHomeLayout.saveWeeklyGoal(context, nextGoal)
                     },

@@ -66,6 +66,17 @@ object ClassicRecapAvailability {
         requestOpenRecapVideo(period.toRecapPeriod(), PendingRecapRequest.SOURCE_HISTORY)
     }
 
+    /** Identifies one recap (its period and window) for Home's card: `"month:<startMillis>"`. */
+    fun homeCardKey(stats: HomeRecapStats): String = "${stats.period.key}:${stats.startMillis}"
+
+    /**
+     * Product 28 Dec: Home shows its one recap card only while that recap is new. Once it was
+     * opened from the card or closed with its X, it stays away for that recap; a later recap
+     * (a new window) shows again.
+     */
+    fun visibleOnHome(stats: HomeRecapStats?, closedKey: String?): HomeRecapStats? =
+        stats?.takeIf { closedKey == null || homeCardKey(it) != closedKey }
+
     /** Only query the DB when either recap surface is enabled, `rx_recap` is on, and Home is visible. */
     fun shouldObserve(
         classicLayoutOn: Boolean,

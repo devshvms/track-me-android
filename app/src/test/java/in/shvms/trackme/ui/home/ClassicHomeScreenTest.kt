@@ -135,6 +135,7 @@ class ClassicHomeScreenTest {
         var startTapped = 0
         var sheetOpened = 0
         var recapOpened = 0
+        var recapClosed = 0
         var liveRideOpened = 0
 
         composeRule.setContent {
@@ -196,6 +197,7 @@ class ClassicHomeScreenTest {
                                         countries = 2,
                                     ),
                                     onOpenRecap = { recapOpened++ },
+                                    onCloseRecap = { recapClosed++ },
                                     onSelectWeekGoal = { weekGoal = it },
                                 )
                             }
@@ -257,6 +259,10 @@ class ClassicHomeScreenTest {
         composeRule.onNodeWithText("Last trip", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_lazy_list").performScrollToNode(hasTestTag("home_classic_recap_card"))
         composeRule.onNodeWithTag("home_classic_recap_card").performClick()
+        assertEquals(1, recapOpened)
+        // Product 28 Dec: the card's X closes it without opening the recap.
+        composeRule.onNodeWithTag("home_classic_recap_close").performClick()
+        assertEquals(1, recapClosed)
         assertEquals(1, recapOpened)
         composeRule.onNodeWithTag("home_dashboard_lazy_list").performScrollToNode(hasTestTag("home_live_ride_card"))
         composeRule.onNodeWithText(strings.homeLiveRideBody).assertIsDisplayed()

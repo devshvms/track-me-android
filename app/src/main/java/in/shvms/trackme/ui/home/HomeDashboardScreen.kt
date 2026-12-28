@@ -162,6 +162,7 @@ internal fun HomeDashboardScreen(
     classicRecapReady: Boolean = false,
     recapStats: HomeRecapStats? = null,
     onOpenRecap: (() -> Unit)? = null,
+    onCloseRecap: (() -> Unit)? = null,
     onSelectWeekGoal: ((Int) -> Unit)? = null,
     applyStatusBarsPadding: Boolean = true,
 ) {
@@ -309,6 +310,7 @@ internal fun HomeDashboardScreen(
                                     recapStats = recapStats,
                                     imperial = imperial,
                                     onClick = onOpenRecap,
+                                    onClose = onCloseRecap,
                                 )
                             }
                         }
@@ -786,6 +788,7 @@ private fun ClassicRecapCard(
     recapStats: HomeRecapStats? = null,
     imperial: Boolean = false,
     onClick: () -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
     val locale = Locale.getDefault()
     val title = recapStats?.period?.let {
@@ -874,6 +877,20 @@ private fun ClassicRecapCard(
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
+            }
+            // Product 28 Dec: the card can be closed for this recap.
+            if (onClose != null) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(36.dp).testTag("home_classic_recap_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = strings.close,
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }
