@@ -415,26 +415,17 @@ internal fun HomeDashboardScreen(
     }
 
     if (showGoalDialog && onSelectWeekGoal != null) {
-        AlertDialog(
-            onDismissRequest = { showGoalDialog = false },
-            title = { Text(strings.dashboardThisWeek) },
-            text = {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (n in 1..7) {
-                        FilterChip(
-                            selected = n == classicWeekGoal,
-                            onClick = {
-                                onSelectWeekGoal(n)
-                                showGoalDialog = false
-                            },
-                            label = { Text(n.toString()) },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showGoalDialog = false }) { Text(strings.ok) }
-            },
+        val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+        WeekSummarySheet(
+            tripsDone = summary.currentWeek.activityCount,
+            goal = classicWeekGoal,
+            distanceMeters = summary.currentWeek.distanceMeters,
+            activeDurationMillis = summary.currentWeek.activeDurationMillis,
+            imperial = imperial,
+            strings = strings,
+            darkSurface = !isLight,
+            onSelectGoal = onSelectWeekGoal,
+            onDismiss = { showGoalDialog = false },
         )
     }
 }
