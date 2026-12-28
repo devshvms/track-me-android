@@ -388,20 +388,24 @@ internal fun WorldHomeScreen(
             }
         }
     }
-    if (showWeek) AlertDialog(onDismissRequest = { showWeek = false },
-        title = { Text(strings.dashboardThisWeek) }, text = {
-            Column {
-                Text(assets.text("world_week_resets"))
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(maxItemsInEachRow = 4) {
-                    for (n in 1..7) FilterChip(selected = n == goal, onClick = {
-                        goal = n
-                        prefs.edit().putInt("goal", n).apply()
-                        worldEvent("weekly_goal_set", "goal" to n)
-                    }, label = { Text(n.toString()) }, modifier = Modifier.padding(end = 4.dp))
-                }
-            }
-        }, confirmButton = { TextButton(onClick = { showWeek = false }) { Text(strings.done) } })
+    if (showWeek) {
+        `in`.shvms.trackme.ui.home.WeekSummarySheet(
+            tripsDone = week.trips,
+            goal = goal,
+            distanceMeters = summary.currentWeek.distanceMeters,
+            activeDurationMillis = summary.currentWeek.activeDurationMillis,
+            imperial = imperial,
+            strings = strings,
+            darkSurface = true,
+            onSelectGoal = { n ->
+                goal = n
+                prefs.edit().putInt("goal", n).apply()
+                worldEvent("weekly_goal_set", "goal" to n)
+            },
+            onDismiss = { showWeek = false },
+            locale = java.util.Locale.forLanguageTag(assets.lang),
+        )
+    }
     checkpoint?.let { id ->
         val point = trail.checkpoints.first { it.id == id }
         AlertDialog(onDismissRequest = { checkpoint = null }, title = { Text(assets.text("world_place_$id")) },

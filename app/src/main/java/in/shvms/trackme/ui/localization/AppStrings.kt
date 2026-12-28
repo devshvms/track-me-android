@@ -39,6 +39,14 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val homeWeekNudgeOne: String = s("homeWeekNudgeOne", "one more trip completes this week")
     val homeWeekNudgeOther: String = s("homeWeekNudgeOther", "%1\$d more trips complete this week")
     val homeWeekGoalDone: String = s("homeWeekGoalDone", "this week's goal is done")
+    val weekSheetDone: String = s("weekSheetDone", "%1\$d of %2\$d trips done")
+    val weekSheetGoal: String = s("weekSheetGoal", "Weekly goal")
+    val weekSheetGoalAsk: String = s("weekSheetGoalAsk", "How many trips do you want to take each week?")
+    val weekSheetGoalLess: String = s("weekSheetGoalLess", "Fewer trips")
+    val weekSheetGoalMore: String = s("weekSheetGoalMore", "More trips")
+    val weekSheetGoalValueOne: String = s("weekSheetGoalValueOne", "%1\$d trip a week")
+    val weekSheetGoalValueOther: String = s("weekSheetGoalValueOther", "%1\$d trips a week")
+    val weekSheetResets: String = s("weekSheetResets", "Your weekly goal resets every Monday.")
     val classicLevelMinutesProgress: String = s("classicLevelMinutesProgress", "%1\$d / %2\$d min")
     val classicLevelMinutesOnly: String = s("classicLevelMinutesOnly", "%1\$d min")
 
@@ -1803,6 +1811,14 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "un viaje más y completas la semana",
             "homeWeekNudgeOther" to "%1\$d viajes más y completas la semana",
             "homeWeekGoalDone" to "meta de la semana cumplida",
+            "weekSheetDone" to "%1\$d de %2\$d viajes hechos",
+            "weekSheetGoal" to "Meta semanal",
+            "weekSheetGoalAsk" to "¿Cuántos viajes quieres hacer cada semana?",
+            "weekSheetGoalLess" to "Menos viajes",
+            "weekSheetGoalMore" to "Más viajes",
+            "weekSheetGoalValueOne" to "%1\$d viaje por semana",
+            "weekSheetGoalValueOther" to "%1\$d viajes por semana",
+            "weekSheetResets" to "Tu meta semanal se reinicia cada lunes.",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d min",
             "classicLevelMinutesOnly" to "%1\$d min",
             "startTracking" to "Iniciar Viaje",
@@ -2927,6 +2943,14 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "encore un trajet pour compléter la semaine",
             "homeWeekNudgeOther" to "encore %1\$d trajets pour compléter la semaine",
             "homeWeekGoalDone" to "objectif de la semaine atteint",
+            "weekSheetDone" to "%1\$d trajets sur %2\$d effectués",
+            "weekSheetGoal" to "Objectif hebdomadaire",
+            "weekSheetGoalAsk" to "Combien de trajets voulez-vous faire chaque semaine ?",
+            "weekSheetGoalLess" to "Moins de trajets",
+            "weekSheetGoalMore" to "Plus de trajets",
+            "weekSheetGoalValueOne" to "%1\$d trajet par semaine",
+            "weekSheetGoalValueOther" to "%1\$d trajets par semaine",
+            "weekSheetResets" to "Votre objectif hebdomadaire repart à zéro chaque lundi.",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d min",
             "classicLevelMinutesOnly" to "%1\$d min",
             "startTracking" to "Démarrer Trajet",
@@ -4051,6 +4075,14 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "noch eine Tour, dann ist die Woche komplett",
             "homeWeekNudgeOther" to "noch %1\$d Touren, dann ist die Woche komplett",
             "homeWeekGoalDone" to "Wochenziel erreicht",
+            "weekSheetDone" to "%1\$d von %2\$d Fahrten geschafft",
+            "weekSheetGoal" to "Wochenziel",
+            "weekSheetGoalAsk" to "Wie viele Fahrten möchtest du pro Woche machen?",
+            "weekSheetGoalLess" to "Weniger Fahrten",
+            "weekSheetGoalMore" to "Mehr Fahrten",
+            "weekSheetGoalValueOne" to "%1\$d Fahrt pro Woche",
+            "weekSheetGoalValueOther" to "%1\$d Fahrten pro Woche",
+            "weekSheetResets" to "Dein Wochenziel startet jeden Montag neu.",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d Min.",
             "classicLevelMinutesOnly" to "%1\$d Min.",
             "startTracking" to "Fahrt Starten",
@@ -5175,6 +5207,14 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "एक और ट्रिप से यह हफ़्ता पूरा होगा",
             "homeWeekNudgeOther" to "%1\$d और ट्रिप से यह हफ़्ता पूरा होगा",
             "homeWeekGoalDone" to "इस हफ़्ते का लक्ष्य पूरा",
+            "weekSheetDone" to "%2\$d में से %1\$d यात्राएं पूरी",
+            "weekSheetGoal" to "साप्ताहिक लक्ष्य",
+            "weekSheetGoalAsk" to "आप हर हफ़्ते कितनी यात्राएं करना चाहते हैं?",
+            "weekSheetGoalLess" to "कम यात्राएं",
+            "weekSheetGoalMore" to "ज़्यादा यात्राएं",
+            "weekSheetGoalValueOne" to "हफ़्ते में %1\$d यात्रा",
+            "weekSheetGoalValueOther" to "हफ़्ते में %1\$d यात्राएं",
+            "weekSheetResets" to "आपका साप्ताहिक लक्ष्य हर सोमवार नया होता है।",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d मि",
             "classicLevelMinutesOnly" to "%1\$d मि",
             "startTracking" to "यात्रा शुरू करें",
@@ -6299,6 +6339,14 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "あと1回で今週の目標達成",
             "homeWeekNudgeOther" to "あと%1\$d回で今週の目標達成",
             "homeWeekGoalDone" to "今週の目標を達成",
+            "weekSheetDone" to "%2\$d回中%1\$d回達成",
+            "weekSheetGoal" to "週の目標",
+            "weekSheetGoalAsk" to "週に何回出かけますか？",
+            "weekSheetGoalLess" to "回数を減らす",
+            "weekSheetGoalMore" to "回数を増やす",
+            "weekSheetGoalValueOne" to "週%1\$d回",
+            "weekSheetGoalValueOther" to "週%1\$d回",
+            "weekSheetResets" to "週の目標は毎週月曜日にリセットされます。",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d分",
             "classicLevelMinutesOnly" to "%1\$d分",
             "startTracking" to "記録を開始",
@@ -7423,6 +7471,14 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "再出行 1 次即可完成本周目标",
             "homeWeekNudgeOther" to "再出行 %1\$d 次即可完成本周目标",
             "homeWeekGoalDone" to "本周目标已完成",
+            "weekSheetDone" to "已完成 %1\$d/%2\$d 次行程",
+            "weekSheetGoal" to "每周目标",
+            "weekSheetGoalAsk" to "你希望每周出行几次？",
+            "weekSheetGoalLess" to "减少次数",
+            "weekSheetGoalMore" to "增加次数",
+            "weekSheetGoalValueOne" to "每周 %1\$d 次",
+            "weekSheetGoalValueOther" to "每周 %1\$d 次",
+            "weekSheetResets" to "每周目标在每周一重置。",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d 分钟",
             "classicLevelMinutesOnly" to "%1\$d 分钟",
             "startTracking" to "开始记录",
