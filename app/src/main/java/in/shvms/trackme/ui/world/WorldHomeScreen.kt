@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,7 @@ internal fun WorldHomeScreen(
     onSettings: () -> Unit, onProgress: () -> Unit,
     routePoints: List<HomeDashboardRoutePoint> = emptyList(),
     onRecap: (() -> Unit)? = null,
+    onRecapClose: (() -> Unit)? = null,
     recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
     replayMinutes: Double? = null, onReplayConsumed: () -> Unit = {},
     watcherInboxInvite: `in`.shvms.trackme.data.remote.WatcherInboxInvite? = null,
@@ -285,6 +287,13 @@ internal fun WorldHomeScreen(
                             }
                         }
                         Text(strings.liveRideWatchAction, color = glow, style = MaterialTheme.typography.labelLarge)
+                        // Product 28 Dec: the card can be closed for this recap.
+                        if (onRecapClose != null) {
+                            IconButton(onClick = onRecapClose, modifier = Modifier.size(36.dp).testTag("world_recap_close")) {
+                                Icon(Icons.Default.Close, contentDescription = strings.close,
+                                    tint = Color.White.copy(alpha = .72f), modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }

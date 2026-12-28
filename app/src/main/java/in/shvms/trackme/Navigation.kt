@@ -199,10 +199,24 @@ fun MainNavigation() {
         )
     }.collectAsStateWithLifecycle(initialValue = null)
     val preparedStats by app.recapPreferencesStore.preparedStats.collectAsStateWithLifecycle()
-    val classicRecapPeriod = readyStats?.period
+    val homeRecapClosedKey by app.recapPreferencesStore.homeCardClosedKey.collectAsStateWithLifecycle()
+    // Product 28 Dec: Home's one recap card shows only while that recap is new; opening it or its
+    // X closes it for that recap. History reaches past recaps from its top bar instead.
+    val homeRecapStats = `in`.shvms.trackme.domain.home.ClassicRecapAvailability.visibleOnHome(
+        readyStats, homeRecapClosedKey,
+    )
+    val classicRecapPeriod = homeRecapStats?.period
     val classicRecapReady = classicRecapPeriod != null
+    val closeClassicRecap: (() -> Unit)? = homeRecapStats?.let { stats ->
+        {
+            app.recapPreferencesStore.closeHomeCard(
+                `in`.shvms.trackme.domain.home.ClassicRecapAvailability.homeCardKey(stats)
+            )
+        }
+    }
     val openClassicRecap: (() -> Unit)? = classicRecapPeriod?.let { period ->
         {
+            closeClassicRecap?.invoke()
             `in`.shvms.trackme.domain.home.ClassicRecapAvailability.openSelectedRecap(
                 period = period,
                 requestOpenRecapVideo = app::requestOpenRecapVideo,
@@ -496,9 +510,10 @@ fun MainNavigation() {
                             onOpenRideDetailWithExport = { id -> navController.navigate("ride_detail/$id?export=true") },
                             scrollToTopRequest = tabScrollToTopRequest,
                             classicLayoutOn = classicLayoutOn,
-                            recapStats = readyStats?.withPreparedCountries(preparedStats),
+                            recapStats = homeRecapStats?.withPreparedCountries(preparedStats),
                             classicRecapReady = classicRecapReady,
                             onOpenRecap = openClassicRecap,
+                            onCloseRecap = closeClassicRecap,
                         )
                     }
                     composable("gamification_progress") {

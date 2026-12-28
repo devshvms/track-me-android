@@ -353,4 +353,22 @@ class ClassicRecapAvailabilityTest {
             wasGroupRide = false,
             groupRiderCount = null,
         )
+
+    // Product 28 Dec: Home's one recap card shows only while that recap is new.
+    @Test
+    fun `Home hides the recap it was closed for and shows the next one`() {
+        val december = HomeRecapStats(ClassicRecapPeriod.MONTH, startMillis = 1764547200000L, trips = 4, distanceKm = 22.0)
+        val january = december.copy(startMillis = 1767225600000L)
+        val key = ClassicRecapAvailability.homeCardKey(december)
+        assertEquals("month:1764547200000", key)
+
+        assertEquals(december, ClassicRecapAvailability.visibleOnHome(december, closedKey = null))
+        assertNull(ClassicRecapAvailability.visibleOnHome(december, closedKey = key))
+        // A new window is a new recap: it shows again.
+        assertEquals(january, ClassicRecapAvailability.visibleOnHome(january, closedKey = key))
+        // The same window under another period is another recap.
+        val year = december.copy(period = ClassicRecapPeriod.YEAR)
+        assertEquals(year, ClassicRecapAvailability.visibleOnHome(year, closedKey = key))
+        assertNull(ClassicRecapAvailability.visibleOnHome(null, closedKey = key))
+    }
 }

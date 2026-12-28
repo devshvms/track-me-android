@@ -38,4 +38,15 @@ class RecapPreferencesStoreTest {
 
         assertTrue(context.getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE).all.isEmpty())
     }
+
+    // Product 28 Dec: Home's recap card stays away for the recap it was closed for.
+    @Test
+    fun `closing the Home recap card is kept for that recap across restarts`() {
+        val store = RecapPreferencesStore(context)
+        assertEquals(null, store.homeCardClosedKey.value)
+        store.closeHomeCard("month:1764547200000")
+        assertEquals("month:1764547200000", store.homeCardClosedKey.value)
+        assertEquals("month:1764547200000", RecapPreferencesStore(context).homeCardClosedKey.value)
+        assertTrue(context.getSharedPreferences("trackme_prefs", Context.MODE_PRIVATE).all.isEmpty())
+    }
 }

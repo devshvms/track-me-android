@@ -38,6 +38,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -280,6 +281,19 @@ fun HistoryScreen(
                             Icon(Icons.Default.Share, contentDescription = strings.shareImage)
                         }
                     } else {
+                        // Product 28 Dec: past recaps open from here, not from a banner in the list.
+                        if (rxRecapEnabled) {
+                            IconButton(
+                                onClick = {
+                                    recapDialogSource = "history"
+                                    recapDialogPeriod = RecapPeriod.MONTH
+                                },
+                                modifier = Modifier.testTag("history_recap_button"),
+                            ) {
+                                Icon(Icons.Default.Movie, contentDescription = strings.recapVideoTitle,
+                                    tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
                         TextButton(onClick = { launcher.launch("*/*") }) {
                             Icon(Icons.Default.Download, contentDescription = strings.importGpx, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(4.dp))
@@ -493,18 +507,6 @@ fun HistoryScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (rxRecapEnabled && !selectionMode) {
-                        item(key = "recap_video_entry_card") {
-                            RecapHistoryEntryCard(
-                                title = strings.recapVideoTitle,
-                                subtitle = strings.recapVideoCardSubtitle,
-                                onClick = {
-                                    recapDialogSource = "history"
-                                    recapDialogPeriod = RecapPeriod.MONTH
-                                },
-                            )
-                        }
-                    }
                     groupedRides.forEach { (timeGroup, rideList) ->
                         val isCollapsed = collapsedGroups.contains(timeGroup)
 
@@ -608,55 +610,6 @@ fun HistoryScreen(
                 initialPeriod = period,
                 source = recapDialogSource,
                 onDismiss = { recapDialogPeriod = null },
-            )
-        }
-    }
-}
-
-@Composable
-private fun RecapHistoryEntryCard(
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Movie,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }
     }

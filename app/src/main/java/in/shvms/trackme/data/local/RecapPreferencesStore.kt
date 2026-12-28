@@ -45,10 +45,21 @@ class RecapPreferencesStore internal constructor(
         prefs.edit().putString(KEY_LAST_READY_PREFIX + period.key, periodKey).apply()
     }
 
+    // Product 28 Dec: Home's recap card shows only while that recap is new. Opening it or its X
+    // closes it for that recap (`ClassicRecapAvailability.homeCardKey`); the next recap shows again.
+    private val _homeCardClosedKey = MutableStateFlow(prefs.getString(KEY_HOME_CARD_CLOSED, null))
+    val homeCardClosedKey: StateFlow<String?> = _homeCardClosedKey.asStateFlow()
+
+    fun closeHomeCard(recapKey: String) {
+        prefs.edit().putString(KEY_HOME_CARD_CLOSED, recapKey).apply()
+        _homeCardClosedKey.value = recapKey
+    }
+
     companion object {
         internal const val PREFS_NAME = "trackme_recap_prefs"
         private const val KEY_REMINDERS_ENABLED = "recap_reminders_enabled"
         private const val KEY_LAST_NOTIFIED_PREFIX = "last_notified_"
         private const val KEY_LAST_READY_PREFIX = "last_ready_"
+        private const val KEY_HOME_CARD_CLOSED = "home_card_closed"
     }
 }
