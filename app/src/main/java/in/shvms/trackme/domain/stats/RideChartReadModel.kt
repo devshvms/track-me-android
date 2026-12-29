@@ -33,7 +33,13 @@ data class RideChartSample(
     val isPaused: Boolean get() = pauseKind != RidePauseKind.NONE
 }
 
-/** One contiguous pause interval (even a 25-minute stop collapses into exactly one strip). */
+/**
+ * One contiguous pause interval (even a 25-minute stop collapses into exactly one strip).
+ *
+ * The strip spans from the last fix before the pause to the first fix after it, so the lines end
+ * and resume at its edges. Every strip has the same width whatever the pause's length or sample
+ * count (pause strip spec, 29 Dec); with auto-pauses hidden an auto strip has no width at all.
+ */
 data class RideChartPauseInterval(
     val kind: RidePauseKind,
     val startRawIndex: Int,
@@ -68,6 +74,8 @@ data class RideChartBucket(
     val maxAltitude: Float,
     val altitude: Float,
     val pauseKind: RidePauseKind,
+    /** True for the first moving bucket after a visible pause strip or a GPS gap: lift the pen. */
+    val startsNewSegment: Boolean = false,
 )
 
 /** Immutable viewport window shared between compact and full-screen Ride Details charts. */
@@ -135,8 +143,26 @@ class RideChartReadModel private constructor(
     val gapIntervals: List<RideChartGapInterval>,
     val totalMovingMillis: Long,
     val totalElapsedMillis: Long,
+    /** Width on the visual axis of each visible strip (pause or GPS gap); 0 when there are none. */
+    val stripWidth: Float = 0f,
+    /** True when this axis gives auto-pauses no width ("Show auto-pauses" off). */
+    val autoPausesHidden: Boolean = false,
+    private val breakBefore: BooleanArray = BooleanArray(0),
+    private val rideStartMillis: Long? = null,
 ) {
     val isPlottable: Boolean get() = samples.size >= 2 && maxVisualX > 0f
+
+    private val hiddenAutoPauseTwin: RideChartReadModel by lazy {
+        build(samples, rideStartMillis = rideStartMillis, hideAutoPauses = true)
+    }
+
+    /**
+     * The axis to draw for the "Show auto-pauses" toggle. Off, auto strips take no width and the
+     * lines close up (spec item 3). Call it on the model [fromEntities] built; the hidden twin is
+     * built once, on first use (warm it off the UI thread for long rides).
+     */
+    fun forAutoPauses(show: Boolean): RideChartReadModel =
+        if (show || autoPausesHidden || autoPauseIntervals.isEmpty()) this else hiddenAutoPauseTwin
 
     /**
      * False when no sample carries an altitude: every one is exactly 0.0 m, which is how a missing
@@ -255,6 +281,7 @@ class RideChartReadModel private constructor(
                             maxAltitude = s.altitudeMeters.toFloat(),
                             altitude = s.altitudeMeters.toFloat(),
                             pauseKind = s.pauseKind,
+                            startsNewSegment = breaksBefore(i),
                         )
                     )
                 }
@@ -276,6 +303,7 @@ class RideChartReadModel private constructor(
         var bFirstDist: Double? = null
         var bLastDist: Double? = null
         var bPauseKind = RidePauseKind.NONE
+        var bStartsNewSegment = false
         var bRepRawIndex = samples[startPos].rawIndex
 
         fun flush(endInclusive: Int) {
@@ -304,6 +332,7 @@ class RideChartReadModel private constructor(
                     maxAltitude = bMaxAlt.toFloat(),
                     altitude = (bAltSum / bCount).toFloat(),
                     pauseKind = bPauseKind,
+                    startsNewSegment = bStartsNewSegment,
                 )
             )
         }
@@ -312,7 +341,8 @@ class RideChartReadModel private constructor(
             val s = samples[i]
             val rawBucket = (((visualX[i] - domainLo) / domainSpan) * (bucketCount - 1)).roundToInt()
                 .coerceIn(0, bucketCount - 1)
-            val forceNewBucket = bucketIdx != -1 && (rawBucket != bucketIdx || s.pauseKind != bPauseKind)
+            val forceNewBucket = bucketIdx != -1 &&
+                (rawBucket != bucketIdx || s.pauseKind != bPauseKind || breaksBefore(i))
             if (forceNewBucket) {
                 flush(i - 1)
                 bCount = 0
@@ -330,6 +360,7 @@ class RideChartReadModel private constructor(
             if (bCount == 0) {
                 bStartPos = i
                 bPauseKind = s.pauseKind
+                bStartsNewSegment = breaksBefore(i)
                 bRepRawIndex = s.rawIndex
             }
             bucketIdx = rawBucket
@@ -359,6 +390,8 @@ class RideChartReadModel private constructor(
         flush(endPos)
         return result
     }
+
+    private fun breaksBefore(position: Int): Boolean = breakBefore.getOrElse(position) { false }
 
     private fun findPositionForRawIndex(rawIndex: Int): Int {
         // Fast path: rawIndex typically equals position in finalized lists.
@@ -399,7 +432,15 @@ class RideChartReadModel private constructor(
 
     companion object {
         const val GAP_THRESHOLD_MS = 25_000L
-        const val VISUAL_PAUSE_CAP_MS = 12_000L
+
+        /** Each pause or GPS gap strip is this share of the ride's moving time (spec item 1). */
+        const val STRIP_SHARE_OF_MOVING_TIME = 0.012
+
+        /** All strips together take at most this share of the chart; past it they shrink equally. */
+        const val MAX_TOTAL_STRIP_SHARE = 0.15
+
+        /** Strip width when the ride has no moving time, so the chart stays plottable. */
+        const val NO_MOVING_TIME_STRIP_WIDTH_MS = 1_000.0
         const val MIN_PLOT_BUCKETS = 64
         const val MAX_PLOT_BUCKETS = 480
         private const val MAX_SAMPLE_DT_MS = 25_000L
@@ -430,6 +471,16 @@ class RideChartReadModel private constructor(
             return build(samples, rideStartMillis = rideStartMillis)
         }
 
+        /** Width of each strip: 1.2% of moving time, shrunk equally so all of them stay within 15%. */
+        internal fun stripWidthFor(movingMillis: Long, stripCount: Int): Double = when {
+            stripCount <= 0 -> 0.0
+            movingMillis <= 0L -> NO_MOVING_TIME_STRIP_WIDTH_MS
+            else -> min(
+                STRIP_SHARE_OF_MOVING_TIME * movingMillis,
+                MAX_TOTAL_STRIP_SHARE / (1.0 - MAX_TOTAL_STRIP_SHARE) * movingMillis / stripCount,
+            )
+        }
+
         fun empty(): RideChartReadModel = RideChartReadModel(
             samples = emptyList(),
             visualX = FloatArray(0),
@@ -445,6 +496,7 @@ class RideChartReadModel private constructor(
         fun build(
             rawSamples: List<RideChartSample>,
             rideStartMillis: Long? = null,
+            hideAutoPauses: Boolean = false,
         ): RideChartReadModel {
             if (rawSamples.isEmpty()) return empty()
             val n = rawSamples.size
@@ -452,84 +504,123 @@ class RideChartReadModel private constructor(
             val visualX = FloatArray(n)
             val movingMillis = LongArray(n)
             val elapsedMillis = LongArray(n)
-            val gaps = mutableListOf<RideChartGapInterval>()
 
+            // Contiguous runs of one pause kind: each is exactly one strip.
+            val runOfSample = IntArray(n) { -1 }
+            val runStarts = ArrayList<Int>()
+            val runEnds = ArrayList<Int>()
+            for (i in 0 until n) {
+                val kind = rawSamples[i].pauseKind
+                if (kind == RidePauseKind.NONE) continue
+                if (i == 0 || rawSamples[i - 1].pauseKind != kind) {
+                    runStarts += i
+                    runEnds += i
+                } else {
+                    runEnds[runEnds.lastIndex] = i
+                }
+                runOfSample[i] = runStarts.lastIndex
+            }
+            val runCount = runStarts.size
+
+            // Pass 1: moving time, GPS gaps, and which strip owns each step between two fixes.
+            // A step into a paused fix belongs to that fix's run; a step out of a pause to its run.
+            val pairOwner = IntArray(n) { -1 }
+            val isGapStep = BooleanArray(n)
+            val runSteps = IntArray(runCount)
             elapsedMillis[0] = (rawSamples[0].timestampMillis - originTs).coerceAtLeast(0L)
-            var curVisualX = 0f
             var curMovingMs = 0L
+            var gapCount = 0
             for (i in 1 until n) {
                 val prev = rawSamples[i - 1]
                 val curr = rawSamples[i]
                 val dt = (curr.timestampMillis - prev.timestampMillis).coerceAtLeast(0L)
                 elapsedMillis[i] = (curr.timestampMillis - originTs).coerceAtLeast(0L)
-
-                if (prev.isPaused || curr.isPaused) {
-                    curVisualX += min(dt, VISUAL_PAUSE_CAP_MS).toFloat()
+                val owner = if (runOfSample[i] >= 0) runOfSample[i] else runOfSample[i - 1]
+                if (owner >= 0) {
+                    pairOwner[i] = owner
+                    runSteps[owner]++
                 } else if (dt > GAP_THRESHOLD_MS) {
-                    val xStart = curVisualX
-                    curVisualX += VISUAL_PAUSE_CAP_MS.toFloat()
-                    gaps += RideChartGapInterval(
-                        startRawIndex = prev.rawIndex,
-                        endRawIndex = curr.rawIndex,
-                        startTimestampMillis = prev.timestampMillis,
-                        endTimestampMillis = curr.timestampMillis,
-                        startVisualX = xStart,
-                        endVisualX = curVisualX,
-                    )
+                    isGapStep[i] = true
+                    gapCount++
                 } else {
-                    curVisualX += dt.toFloat()
                     curMovingMs += dt
                 }
-                visualX[i] = curVisualX
                 movingMillis[i] = curMovingMs
             }
 
-            // Collapse contiguous runs of identical pause kind into exactly one interval/strip.
-            val pauses = mutableListOf<RideChartPauseInterval>()
-            var runStart = -1
-            var runKind = RidePauseKind.NONE
-            fun flushPause(endPos: Int) {
-                if (runStart < 0 || runKind == RidePauseKind.NONE) return
-                // Extend end timestamp to the next moving sample when available so a 25-min stop
-                // reports its full elapsed duration rather than stopping at the final paused fix.
-                val endSample = rawSamples[endPos]
-                val endTs = if (endPos + 1 < n) rawSamples[endPos + 1].timestampMillis else endSample.timestampMillis
-                val endX = if (endPos + 1 < n) visualX[endPos + 1] else visualX[endPos]
-                pauses += RideChartPauseInterval(
-                    kind = runKind,
-                    startRawIndex = rawSamples[runStart].rawIndex,
-                    endRawIndex = endSample.rawIndex,
-                    startTimestampMillis = rawSamples[runStart].timestampMillis,
-                    endTimestampMillis = endTs,
-                    startVisualX = visualX[runStart],
-                    endVisualX = max(endX, visualX[runStart]),
-                )
-                runStart = -1
-                runKind = RidePauseKind.NONE
+            val runVisible = BooleanArray(runCount) { r ->
+                runSteps[r] > 0 && !(hideAutoPauses && rawSamples[runStarts[r]].pauseKind == RidePauseKind.AUTO)
+            }
+            val stripCount = runVisible.count { it } + gapCount
+            val stripWidth = stripWidthFor(curMovingMs, stripCount)
+
+            // Pass 2: the axis. Moving steps keep their real length; a strip's steps share its
+            // fixed width evenly, so scrubbing and timestamp lookups stay monotonic inside it.
+            val gaps = mutableListOf<RideChartGapInterval>()
+            val breakBefore = BooleanArray(n)
+            var x = 0.0
+            for (i in 1 until n) {
+                val owner = pairOwner[i]
+                val xStart = x
+                when {
+                    owner >= 0 -> {
+                        if (runVisible[owner]) {
+                            x += stripWidth / runSteps[owner]
+                            // Leaving a visible strip: the lines resume at its far edge.
+                            if (runOfSample[i] < 0) breakBefore[i] = true
+                        }
+                    }
+                    isGapStep[i] -> {
+                        x += stripWidth
+                        breakBefore[i] = true
+                        gaps += RideChartGapInterval(
+                            startRawIndex = rawSamples[i - 1].rawIndex,
+                            endRawIndex = rawSamples[i].rawIndex,
+                            startTimestampMillis = rawSamples[i - 1].timestampMillis,
+                            endTimestampMillis = rawSamples[i].timestampMillis,
+                            startVisualX = xStart.toFloat(),
+                            endVisualX = x.toFloat(),
+                        )
+                    }
+                    else -> x += (rawSamples[i].timestampMillis - rawSamples[i - 1].timestampMillis).coerceAtLeast(0L)
+                }
+                visualX[i] = x.toFloat()
             }
 
-            for (i in 0 until n) {
-                val kind = rawSamples[i].pauseKind
-                if (kind != runKind) {
-                    flushPause(i - 1)
-                    if (kind != RidePauseKind.NONE) {
-                        runStart = i
-                        runKind = kind
-                    }
-                }
+            val pauses = ArrayList<RideChartPauseInterval>(runCount)
+            for (r in 0 until runCount) {
+                val a = runStarts[r]
+                val b = runEnds[r]
+                val startX = if (a > 0 && pairOwner[a] == r) visualX[a - 1] else visualX[a]
+                val endX = if (b + 1 < n && pairOwner[b + 1] == r) visualX[b + 1] else visualX[b]
+                // The end timestamp is the next fix when there is one, so a 25-min stop reports
+                // its full elapsed duration rather than stopping at the final paused fix.
+                val endTs = if (b + 1 < n) rawSamples[b + 1].timestampMillis else rawSamples[b].timestampMillis
+                pauses += RideChartPauseInterval(
+                    kind = rawSamples[a].pauseKind,
+                    startRawIndex = rawSamples[a].rawIndex,
+                    endRawIndex = rawSamples[b].rawIndex,
+                    startTimestampMillis = rawSamples[a].timestampMillis,
+                    endTimestampMillis = endTs,
+                    startVisualX = startX,
+                    endVisualX = max(endX, startX),
+                )
             }
-            flushPause(n - 1)
 
             return RideChartReadModel(
                 samples = rawSamples,
                 visualX = visualX,
                 movingMillis = movingMillis,
                 elapsedMillis = elapsedMillis,
-                maxVisualX = curVisualX.coerceAtLeast(1f),
+                maxVisualX = x.toFloat().coerceAtLeast(1f),
                 pauseIntervals = pauses,
                 gapIntervals = gaps,
                 totalMovingMillis = curMovingMs,
                 totalElapsedMillis = elapsedMillis.lastOrNull() ?: 0L,
+                stripWidth = stripWidth.toFloat(),
+                autoPausesHidden = hideAutoPauses,
+                breakBefore = breakBefore,
+                rideStartMillis = rideStartMillis,
             )
         }
     }

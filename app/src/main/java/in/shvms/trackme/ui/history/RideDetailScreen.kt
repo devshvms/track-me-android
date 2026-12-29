@@ -496,13 +496,19 @@ fun RideDetailScreen(
             ) {
                 value = if (rideInspectionEnabled && points.size > 512) {
                     withContext(Dispatchers.Default) {
+                        // Warm the hidden-auto-pause axis too, so the toggle never builds on the UI thread.
                         RideChartReadModel.fromEntities(points, rideStartMillis = ride.startTime)
+                            .also { it.forAutoPauses(show = false) }
                     }
                 } else {
                     null
                 }
             }
-            val chartReadModel = syncChartReadModel ?: asyncChartReadModel ?: RideChartReadModel.empty()
+            val baseChartReadModel = syncChartReadModel ?: asyncChartReadModel ?: RideChartReadModel.empty()
+            // "Show auto-pauses" off gives auto strips no width, so the axis itself changes.
+            val chartReadModel = remember(baseChartReadModel, showAutoPauses) {
+                baseChartReadModel.forAutoPauses(showAutoPauses)
+            }
             // TASK-444: the whole recording, like the elevation gain it qualifies; null until read.
             val rideHasAltitudeData = remember(allPoints) {
                 allPoints.takeIf { it.isNotEmpty() }?.let { pts ->

@@ -204,7 +204,7 @@ class Task377And378ComposeTest {
     }
 
     @Test
-    fun liveShareSetupSheetDefaultsCollapsedTo30MinAndAllowsChangingLimit() {
+    fun liveShareSetupSheetDefaultsCollapsedToUntilRideStopsAndAllowsChangingLimit() {
         val strings = AppStrings()
         var startedDurationMinutes: Int? = null
 
@@ -230,22 +230,31 @@ class Task377And378ComposeTest {
             }
         }
 
-        // Starts collapsed on 30 min with choices hidden.
+        // Starts collapsed on "Until ride stops" (shvm 29 Dec 18:04) with choices hidden.
         composeRule.onNodeWithTag("live_share_time_limit_summary")
-            .assertTextEquals("Sharing time limit · 30 min")
+            .assertTextEquals("Share duration · Until ride stops")
         composeRule.onNodeWithTag("live_share_duration_120").assertDoesNotExist()
-        composeRule.onNodeWithText(
-            "Sharing stops automatically at this limit. You can stop it sooner. Ending your ride also stops sharing.",
-        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("live_share_expiry_explanation")
+            .assertTextEquals("Sharing stops when your ride ends, or after 24 hours.")
 
-        // Tap Change -> options appear -> pick 2 hr -> summary updates visibly -> Start passes 120.
+        // Tap Change -> Until ride stops, 30 min, 1 hr, 2 hr (no 4 hr or 24 hr chip).
         composeRule.onNodeWithTag("live_share_time_limit_change").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("live_share_duration_1440").assertTextEquals("Until ride stops")
+        composeRule.onNodeWithTag("live_share_duration_30").assertTextEquals("30 min")
+        composeRule.onNodeWithTag("live_share_duration_60").assertTextEquals("1 hr")
+        composeRule.onNodeWithTag("live_share_duration_240").assertDoesNotExist()
+        composeRule.onNodeWithText("24 hr").assertDoesNotExist()
+
+        // Pick 2 hr -> summary and note go back to today's copy -> Start passes 120.
         composeRule.onNodeWithTag("live_share_duration_120").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("live_share_time_limit_summary")
             .assertTextEquals("Sharing time limit · 2 hr")
+        composeRule.onNodeWithText(
+            "Sharing stops automatically at this limit. You can stop it sooner. Ending your ride also stops sharing.",
+        ).assertIsDisplayed()
 
         composeRule.onNodeWithText(strings.homeShareLiveLocation).performClick()
         composeRule.runOnIdle {
@@ -281,6 +290,13 @@ class Task377And378ComposeTest {
         val expected = "Sharing stops automatically at this limit. You can stop it sooner."
         composeRule.onNodeWithTag("live_share_expiry_explanation").assertTextEquals(expected)
         assertFalse(expected.lowercase().contains("pause"))
+        // Not tied to a ride: no "Until ride stops"; still 30 min by default with the 24 hr chip.
+        composeRule.onNodeWithTag("live_share_time_limit_summary")
+            .assertTextEquals("Sharing time limit · 30 min")
+        composeRule.onNodeWithTag("live_share_time_limit_change").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("live_share_duration_1440").assertTextEquals("24 hr")
+        composeRule.onNodeWithText("Until ride stops").assertDoesNotExist()
     }
 
     @Test
@@ -355,11 +371,11 @@ class Task377And378ComposeTest {
         composeRule.onNodeWithTag("home_live_sharing_cta").performClick()
         composeRule.waitForIdle()
 
-        // 2. Confirm that opening the sheet starts NO session and defaults to 30 min.
+        // 2. Confirm that opening the sheet starts NO session and defaults to "Until ride stops".
         assertTrue("Home tap must open LiveShareSetupSheet", showHomeSharing)
         assertTrue("Opening the setup sheet must start no session", startedDurations.isEmpty())
         composeRule.onNodeWithTag("live_share_time_limit_summary")
-            .assertTextEquals("Sharing time limit · 30 min")
+            .assertTextEquals("Share duration · Until ride stops")
 
         // 3. Tap Change, select 1 hour (60 min), confirm summary updates, then press Start.
         composeRule.onNodeWithTag("live_share_time_limit_change").performClick()

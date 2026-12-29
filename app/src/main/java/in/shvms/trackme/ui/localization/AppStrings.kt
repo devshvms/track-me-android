@@ -8,6 +8,9 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
 
     val worldLastTrip = s("worldLastTrip", "Last trip · %1\$s")
     val worldTryHome = s("worldTryHome", "Try the 2027 home")
+    val worldPausedBattery = s("worldPausedBattery", "3D is paused while power saving is on")
+    val worldPausedMotion = s("worldPausedMotion", "3D is paused because animations are off")
+    val worldShow3d = s("worldShow3d", "Show 3D")
 
     // General
     val appName: String = s("appName", "TrackMe")
@@ -36,6 +39,14 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val homeWeekNudgeOne: String = s("homeWeekNudgeOne", "one more trip completes this week")
     val homeWeekNudgeOther: String = s("homeWeekNudgeOther", "%1\$d more trips complete this week")
     val homeWeekGoalDone: String = s("homeWeekGoalDone", "this week's goal is done")
+    val weekSheetDone: String = s("weekSheetDone", "%1\$d of %2\$d trips done")
+    val weekSheetGoal: String = s("weekSheetGoal", "Weekly goal")
+    val weekSheetGoalAsk: String = s("weekSheetGoalAsk", "How many trips do you want to take each week?")
+    val weekSheetGoalLess: String = s("weekSheetGoalLess", "Fewer trips")
+    val weekSheetGoalMore: String = s("weekSheetGoalMore", "More trips")
+    val weekSheetGoalValueOne: String = s("weekSheetGoalValueOne", "%1\$d trip a week")
+    val weekSheetGoalValueOther: String = s("weekSheetGoalValueOther", "%1\$d trips a week")
+    val weekSheetResets: String = s("weekSheetResets", "Your weekly goal resets every Monday.")
     val classicLevelMinutesProgress: String = s("classicLevelMinutesProgress", "%1\$d / %2\$d min")
     val classicLevelMinutesOnly: String = s("classicLevelMinutesOnly", "%1\$d min")
 
@@ -497,6 +508,7 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveViewerActiveBadge: String = s("liveViewerActiveBadge", "Live now")
     val liveViewerEndedBadge: String = s("liveViewerEndedBadge", "Session ended")
     val liveViewerExpiredNotice: String = s("liveViewerExpiredNotice", "This live share session has ended or expired.")
+    val liveViewerTimeLimitNotice: String = s("liveViewerTimeLimitNotice", "Sharing time limit reached. The ride may still be going.")
     val liveViewerRiderEndedNotice: String = s("liveViewerRiderEndedNotice", "The rider has ended this live trip.")
     val liveViewerLoading: String = s("liveViewerLoading", "Connecting to live share…")
     val liveViewerOpenInBrowser: String = s("liveViewerOpenInBrowser", "Open in browser")
@@ -1280,6 +1292,9 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveRideJoinConsent: String = s("liveRideJoinConsent", "Joining starts your own recording and shares your live position with riders in this session.")
     val liveRideHostLiveHeader: String = s("liveRideHostLiveHeader", "%1\$s's %2\$s")
     val liveRideDurationLimitNote: String = s("liveRideDurationLimitNote", "Live ride links stay active for up to 4 hours.")
+    val liveShareUntilRideStops: String = s("liveShareUntilRideStops", "Until ride stops")
+    val liveRideUntilRideStopsNote: String = s("liveRideUntilRideStopsNote", "Sharing stops when your ride ends, or after 4 hours.")
+    val liveShareUntilRideStopsNote: String = s("liveShareUntilRideStopsNote", "Sharing stops when your ride ends, or after 24 hours.")
     val liveRideStartAndShare: String = s("liveRideStartAndShare", "Start & share")
     val liveRideStopSharing: String = s("liveRideStopSharing", "Stop live ride")
     val liveRideLeaveSession: String = s("liveRideLeaveSession", "Leave live ride")
@@ -1382,6 +1397,9 @@ fun getAppStrings(languageCode: String): AppStrings {
 private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "Último viaje · %1\$s",
             "worldTryHome" to "Prueba el inicio de 2027",
+            "worldPausedBattery" to "El 3D está en pausa mientras el ahorro de energía está activo",
+            "worldPausedMotion" to "El 3D está en pausa porque las animaciones están desactivadas",
+            "worldShow3d" to "Mostrar 3D",
             "dashboardStartPersona" to "Iniciar %1\$s",
             "dashboardChangeActivity" to "Cambiar actividad",
             "dashboardThisWeek" to "Esta semana",
@@ -1649,6 +1667,7 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveViewerActiveBadge" to "Transmitiendo ahora",
             "liveViewerEndedBadge" to "Sesión finalizada",
             "liveViewerExpiredNotice" to "Esta sesión de ubicación en vivo terminó o expiró.",
+            "liveViewerTimeLimitNotice" to "Se alcanzó el límite de tiempo para compartir. Puede que la ruta siga en curso.",
             "liveViewerRiderEndedNotice" to "El usuario ha finalizado este recorrido en vivo.",
             "liveViewerLoading" to "Conectando con la transmisión en vivo…",
             "liveViewerOpenInBrowser" to "Abrir en el navegador",
@@ -1797,6 +1816,14 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "un viaje más y completas la semana",
             "homeWeekNudgeOther" to "%1\$d viajes más y completas la semana",
             "homeWeekGoalDone" to "meta de la semana cumplida",
+            "weekSheetDone" to "%1\$d de %2\$d viajes hechos",
+            "weekSheetGoal" to "Meta semanal",
+            "weekSheetGoalAsk" to "¿Cuántos viajes quieres hacer cada semana?",
+            "weekSheetGoalLess" to "Menos viajes",
+            "weekSheetGoalMore" to "Más viajes",
+            "weekSheetGoalValueOne" to "%1\$d viaje por semana",
+            "weekSheetGoalValueOther" to "%1\$d viajes por semana",
+            "weekSheetResets" to "Tu meta semanal se reinicia cada lunes.",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d min",
             "classicLevelMinutesOnly" to "%1\$d min",
             "startTracking" to "Iniciar Viaje",
@@ -2448,6 +2475,9 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "Al unirte se inicia tu propia grabación y se comparte tu posición en vivo con quienes participan en esta sesión.",
             "liveRideHostLiveHeader" to "%2\$s de %1\$s",
             "liveRideDurationLimitNote" to "Los enlaces de ruta en vivo permanecen activos hasta 4 horas.",
+            "liveShareUntilRideStops" to "Hasta que termine la ruta",
+            "liveRideUntilRideStopsNote" to "Dejas de compartir al terminar la ruta o después de 4 horas.",
+            "liveShareUntilRideStopsNote" to "Dejas de compartir al terminar la ruta o después de 24 horas.",
             "liveRideStartAndShare" to "Iniciar y compartir",
             "liveRideStopSharing" to "Detener ruta en vivo",
             "liveRideLeaveSession" to "Salir de la ruta en vivo",
@@ -2503,6 +2533,9 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "Dernier trajet · %1\$s",
             "worldTryHome" to "Essayez l’accueil 2027",
+            "worldPausedBattery" to "La 3D est en pause tant que l’économie d’énergie est active",
+            "worldPausedMotion" to "La 3D est en pause car les animations sont désactivées",
+            "worldShow3d" to "Afficher la 3D",
             "dashboardStartPersona" to "Démarrer %1\$s",
             "dashboardChangeActivity" to "Changer d’activité",
             "dashboardThisWeek" to "Cette semaine",
@@ -2770,6 +2803,7 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveViewerActiveBadge" to "En cours",
             "liveViewerEndedBadge" to "Session terminée",
             "liveViewerExpiredNotice" to "Ce partage de position en direct est terminé ou expiré.",
+            "liveViewerTimeLimitNotice" to "La durée de partage est écoulée. La sortie est peut-être encore en cours.",
             "liveViewerRiderEndedNotice" to "Le cycliste a terminé ce trajet en direct.",
             "liveViewerLoading" to "Connexion au suivi en direct…",
             "liveViewerOpenInBrowser" to "Ouvrir dans le navigateur",
@@ -2918,6 +2952,14 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "encore un trajet pour compléter la semaine",
             "homeWeekNudgeOther" to "encore %1\$d trajets pour compléter la semaine",
             "homeWeekGoalDone" to "objectif de la semaine atteint",
+            "weekSheetDone" to "%1\$d trajets sur %2\$d effectués",
+            "weekSheetGoal" to "Objectif hebdomadaire",
+            "weekSheetGoalAsk" to "Combien de trajets voulez-vous faire chaque semaine ?",
+            "weekSheetGoalLess" to "Moins de trajets",
+            "weekSheetGoalMore" to "Plus de trajets",
+            "weekSheetGoalValueOne" to "%1\$d trajet par semaine",
+            "weekSheetGoalValueOther" to "%1\$d trajets par semaine",
+            "weekSheetResets" to "Votre objectif hebdomadaire repart à zéro chaque lundi.",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d min",
             "classicLevelMinutesOnly" to "%1\$d min",
             "startTracking" to "Démarrer Trajet",
@@ -3569,6 +3611,9 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "Rejoindre lance votre propre enregistrement et partage votre position en direct avec les participants.",
             "liveRideHostLiveHeader" to "%2\$s de %1\$s",
             "liveRideDurationLimitNote" to "Les liens en direct restent actifs jusqu'à 4 heures.",
+            "liveShareUntilRideStops" to "Jusqu'à la fin du trajet",
+            "liveRideUntilRideStopsNote" to "Le partage s'arrête à la fin du trajet, ou après 4 heures.",
+            "liveShareUntilRideStopsNote" to "Le partage s'arrête à la fin du trajet, ou après 24 heures.",
             "liveRideStartAndShare" to "Démarrer et partager",
             "liveRideStopSharing" to "Arrêter le direct",
             "liveRideLeaveSession" to "Quitter la sortie en direct",
@@ -3624,6 +3669,9 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "Letzte Aktivität · %1\$s",
             "worldTryHome" to "Probiere den Startbildschirm 2027 aus",
+            "worldPausedBattery" to "3D ist pausiert, solange der Energiesparmodus aktiv ist",
+            "worldPausedMotion" to "3D ist pausiert, weil Animationen ausgeschaltet sind",
+            "worldShow3d" to "3D anzeigen",
             "dashboardStartPersona" to "%1\$s starten",
             "dashboardChangeActivity" to "Aktivität ändern",
             "dashboardThisWeek" to "Diese Woche",
@@ -3891,6 +3939,7 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveViewerActiveBadge" to "Jetzt live",
             "liveViewerEndedBadge" to "Beendet",
             "liveViewerExpiredNotice" to "Diese Live-Standortfreigabe ist beendet oder abgelaufen.",
+            "liveViewerTimeLimitNotice" to "Das Zeitlimit für die Freigabe ist erreicht. Die Fahrt läuft möglicherweise noch.",
             "liveViewerRiderEndedNotice" to "Der Fahrer hat diese Live-Fahrt beendet.",
             "liveViewerLoading" to "Verbinde mit Live-Freigabe…",
             "liveViewerOpenInBrowser" to "Im Browser öffnen",
@@ -4039,6 +4088,14 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "noch eine Tour, dann ist die Woche komplett",
             "homeWeekNudgeOther" to "noch %1\$d Touren, dann ist die Woche komplett",
             "homeWeekGoalDone" to "Wochenziel erreicht",
+            "weekSheetDone" to "%1\$d von %2\$d Fahrten geschafft",
+            "weekSheetGoal" to "Wochenziel",
+            "weekSheetGoalAsk" to "Wie viele Fahrten möchtest du pro Woche machen?",
+            "weekSheetGoalLess" to "Weniger Fahrten",
+            "weekSheetGoalMore" to "Mehr Fahrten",
+            "weekSheetGoalValueOne" to "%1\$d Fahrt pro Woche",
+            "weekSheetGoalValueOther" to "%1\$d Fahrten pro Woche",
+            "weekSheetResets" to "Dein Wochenziel startet jeden Montag neu.",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d Min.",
             "classicLevelMinutesOnly" to "%1\$d Min.",
             "startTracking" to "Fahrt Starten",
@@ -4690,6 +4747,9 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "Beim Beitreten startet deine eigene Aufzeichnung und dein Live-Standort wird mit den Teilnehmenden geteilt.",
             "liveRideHostLiveHeader" to "%1\$s: %2\$s",
             "liveRideDurationLimitNote" to "Live-Fahrt-Links bleiben bis zu 4 Stunden aktiv.",
+            "liveShareUntilRideStops" to "Bis zum Fahrtende",
+            "liveRideUntilRideStopsNote" to "Die Freigabe endet mit deiner Fahrt oder nach 4 Stunden.",
+            "liveShareUntilRideStopsNote" to "Die Freigabe endet mit deiner Fahrt oder nach 24 Stunden.",
             "liveRideStartAndShare" to "Starten & teilen",
             "liveRideStopSharing" to "Live-Fahrt beenden",
             "liveRideLeaveSession" to "Live-Fahrt verlassen",
@@ -4745,6 +4805,9 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "पिछली यात्रा · %1\$s",
             "worldTryHome" to "2027 की होम स्क्रीन आज़माएँ",
+            "worldPausedBattery" to "बैटरी बचत चालू होने पर 3D रुका हुआ है",
+            "worldPausedMotion" to "एनिमेशन बंद होने के कारण 3D रुका हुआ है",
+            "worldShow3d" to "3D दिखाएँ",
             "dashboardStartPersona" to "%1\$s शुरू करें",
             "dashboardChangeActivity" to "गतिविधि बदलें",
             "dashboardThisWeek" to "इस सप्ताह",
@@ -5012,6 +5075,7 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveViewerActiveBadge" to "अभी लाइव",
             "liveViewerEndedBadge" to "सत्र समाप्त",
             "liveViewerExpiredNotice" to "यह लाइव लोकेशन शेयर सत्र समाप्त या समय-सीमा पार हो चुका है।",
+            "liveViewerTimeLimitNotice" to "शेयर करने की समय सीमा पूरी हो गई। राइड अभी भी चल रही हो सकती है।",
             "liveViewerRiderEndedNotice" to "राइडर ने यह लाइव ट्रिप समाप्त कर दी है।",
             "liveViewerLoading" to "लाइव शेयर से जुड़ रहा है…",
             "liveViewerOpenInBrowser" to "ब्राउज़र में खोलें",
@@ -5160,6 +5224,14 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "एक और ट्रिप से यह हफ़्ता पूरा होगा",
             "homeWeekNudgeOther" to "%1\$d और ट्रिप से यह हफ़्ता पूरा होगा",
             "homeWeekGoalDone" to "इस हफ़्ते का लक्ष्य पूरा",
+            "weekSheetDone" to "%2\$d में से %1\$d यात्राएं पूरी",
+            "weekSheetGoal" to "साप्ताहिक लक्ष्य",
+            "weekSheetGoalAsk" to "आप हर हफ़्ते कितनी यात्राएं करना चाहते हैं?",
+            "weekSheetGoalLess" to "कम यात्राएं",
+            "weekSheetGoalMore" to "ज़्यादा यात्राएं",
+            "weekSheetGoalValueOne" to "हफ़्ते में %1\$d यात्रा",
+            "weekSheetGoalValueOther" to "हफ़्ते में %1\$d यात्राएं",
+            "weekSheetResets" to "आपका साप्ताहिक लक्ष्य हर सोमवार नया होता है।",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d मि",
             "classicLevelMinutesOnly" to "%1\$d मि",
             "startTracking" to "यात्रा शुरू करें",
@@ -5811,6 +5883,9 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "जुड़ने पर आपकी अपनी रिकॉर्डिंग शुरू होगी और इस सत्र के राइडर्स के साथ आपकी लाइव लोकेशन साझा होगी।",
             "liveRideHostLiveHeader" to "%1\$s की %2\$s",
             "liveRideDurationLimitNote" to "लाइव राइड लिंक अधिकतम 4 घंटे तक सक्रिय रहते हैं।",
+            "liveShareUntilRideStops" to "राइड खत्म होने तक",
+            "liveRideUntilRideStopsNote" to "राइड खत्म होने पर या 4 घंटे बाद शेयरिंग बंद हो जाती है।",
+            "liveShareUntilRideStopsNote" to "राइड खत्म होने पर या 24 घंटे बाद शेयरिंग बंद हो जाती है।",
             "liveRideStartAndShare" to "शुरू करें और साझा करें",
             "liveRideStopSharing" to "लाइव राइड बंद करें",
             "liveRideLeaveSession" to "लाइव राइड छोड़ें",
@@ -5866,6 +5941,9 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "前回のアクティビティ · %1\$s",
             "worldTryHome" to "2027年のホームを試す",
+            "worldPausedBattery" to "省電力モード中は3Dを一時停止しています",
+            "worldPausedMotion" to "アニメーションがオフのため3Dを一時停止しています",
+            "worldShow3d" to "3Dを表示",
             "dashboardStartPersona" to "%1\$sを開始",
             "dashboardChangeActivity" to "アクティビティを変更",
             "dashboardThisWeek" to "今週",
@@ -6133,6 +6211,7 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveViewerActiveBadge" to "ライブ中",
             "liveViewerEndedBadge" to "終了",
             "liveViewerExpiredNotice" to "このライブ位置情報共有は終了したか期限切れです。",
+            "liveViewerTimeLimitNotice" to "共有の制限時間に達しました。ライドはまだ続いている可能性があります。",
             "liveViewerRiderEndedNotice" to "ライダーがこのライブトリップを終了しました。",
             "liveViewerLoading" to "ライブ共有に接続中…",
             "liveViewerOpenInBrowser" to "ブラウザで開く",
@@ -6281,6 +6360,14 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "あと1回で今週の目標達成",
             "homeWeekNudgeOther" to "あと%1\$d回で今週の目標達成",
             "homeWeekGoalDone" to "今週の目標を達成",
+            "weekSheetDone" to "%2\$d回中%1\$d回達成",
+            "weekSheetGoal" to "週の目標",
+            "weekSheetGoalAsk" to "週に何回出かけますか？",
+            "weekSheetGoalLess" to "回数を減らす",
+            "weekSheetGoalMore" to "回数を増やす",
+            "weekSheetGoalValueOne" to "週%1\$d回",
+            "weekSheetGoalValueOther" to "週%1\$d回",
+            "weekSheetResets" to "週の目標は毎週月曜日にリセットされます。",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d分",
             "classicLevelMinutesOnly" to "%1\$d分",
             "startTracking" to "記録を開始",
@@ -6932,6 +7019,9 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "参加すると自分の記録が始まり、このセッションの参加者と現在地が共有されます。",
             "liveRideHostLiveHeader" to "%1\$sの%2\$s",
             "liveRideDurationLimitNote" to "ライブライドのリンクは最大4時間有効です。",
+            "liveShareUntilRideStops" to "ライド終了まで",
+            "liveRideUntilRideStopsNote" to "ライドが終わるか、4時間たつと共有が止まります。",
+            "liveShareUntilRideStopsNote" to "ライドが終わるか、24時間たつと共有が止まります。",
             "liveRideStartAndShare" to "開始して共有",
             "liveRideStopSharing" to "ライブライドを終了",
             "liveRideLeaveSession" to "ライブライドを退出",
@@ -6987,6 +7077,9 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
 private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "worldLastTrip" to "上次行程 · %1\$s",
             "worldTryHome" to "试试 2027 主屏幕",
+            "worldPausedBattery" to "省电模式开启时 3D 已暂停",
+            "worldPausedMotion" to "由于动画已关闭，3D 已暂停",
+            "worldShow3d" to "显示 3D",
             "dashboardStartPersona" to "开始%1\$s",
             "dashboardChangeActivity" to "更改活动",
             "dashboardThisWeek" to "本周",
@@ -7254,6 +7347,7 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveViewerActiveBadge" to "直播中",
             "liveViewerEndedBadge" to "已结束",
             "liveViewerExpiredNotice" to "此实时位置共享会话已结束或已过期。",
+            "liveViewerTimeLimitNotice" to "共享时间已到。骑行可能仍在继续。",
             "liveViewerRiderEndedNotice" to "骑手已结束此实时行程。",
             "liveViewerLoading" to "正在连接实时共享…",
             "liveViewerOpenInBrowser" to "在浏览器中打开",
@@ -7402,6 +7496,14 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "homeWeekNudgeOne" to "再出行 1 次即可完成本周目标",
             "homeWeekNudgeOther" to "再出行 %1\$d 次即可完成本周目标",
             "homeWeekGoalDone" to "本周目标已完成",
+            "weekSheetDone" to "已完成 %1\$d/%2\$d 次行程",
+            "weekSheetGoal" to "每周目标",
+            "weekSheetGoalAsk" to "你希望每周出行几次？",
+            "weekSheetGoalLess" to "减少次数",
+            "weekSheetGoalMore" to "增加次数",
+            "weekSheetGoalValueOne" to "每周 %1\$d 次",
+            "weekSheetGoalValueOther" to "每周 %1\$d 次",
+            "weekSheetResets" to "每周目标在每周一重置。",
             "classicLevelMinutesProgress" to "%1\$d / %2\$d 分钟",
             "classicLevelMinutesOnly" to "%1\$d 分钟",
             "startTracking" to "开始记录",
@@ -8053,6 +8155,9 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "加入后将开始你自己的记录，并与本次同行骑友实时共享位置。",
             "liveRideHostLiveHeader" to "%1\$s 的%2\$s",
             "liveRideDurationLimitNote" to "实时骑行链接最长有效 4 小时。",
+            "liveShareUntilRideStops" to "直到骑行结束",
+            "liveRideUntilRideStopsNote" to "骑行结束或满 4 小时后停止共享。",
+            "liveShareUntilRideStopsNote" to "骑行结束或满 24 小时后停止共享。",
             "liveRideStartAndShare" to "开始并分享",
             "liveRideStopSharing" to "结束实时骑行",
             "liveRideLeaveSession" to "退出实时骑行",

@@ -162,6 +162,7 @@ internal fun HomeDashboardScreen(
     classicRecapReady: Boolean = false,
     recapStats: HomeRecapStats? = null,
     onOpenRecap: (() -> Unit)? = null,
+    onCloseRecap: (() -> Unit)? = null,
     onSelectWeekGoal: ((Int) -> Unit)? = null,
     applyStatusBarsPadding: Boolean = true,
 ) {
@@ -309,6 +310,7 @@ internal fun HomeDashboardScreen(
                                     recapStats = recapStats,
                                     imperial = imperial,
                                     onClick = onOpenRecap,
+                                    onClose = onCloseRecap,
                                 )
                             }
                         }
@@ -413,26 +415,17 @@ internal fun HomeDashboardScreen(
     }
 
     if (showGoalDialog && onSelectWeekGoal != null) {
-        AlertDialog(
-            onDismissRequest = { showGoalDialog = false },
-            title = { Text(strings.dashboardThisWeek) },
-            text = {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (n in 1..7) {
-                        FilterChip(
-                            selected = n == classicWeekGoal,
-                            onClick = {
-                                onSelectWeekGoal(n)
-                                showGoalDialog = false
-                            },
-                            label = { Text(n.toString()) },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showGoalDialog = false }) { Text(strings.ok) }
-            },
+        val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+        WeekSummarySheet(
+            tripsDone = summary.currentWeek.activityCount,
+            goal = classicWeekGoal,
+            distanceMeters = summary.currentWeek.distanceMeters,
+            activeDurationMillis = summary.currentWeek.activeDurationMillis,
+            imperial = imperial,
+            strings = strings,
+            darkSurface = !isLight,
+            onSelectGoal = onSelectWeekGoal,
+            onDismiss = { showGoalDialog = false },
         )
     }
 }
@@ -786,6 +779,7 @@ private fun ClassicRecapCard(
     recapStats: HomeRecapStats? = null,
     imperial: Boolean = false,
     onClick: () -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
     val locale = Locale.getDefault()
     val title = recapStats?.period?.let {
@@ -854,11 +848,13 @@ private fun ClassicRecapCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // Codex 28 Dec: with the X the facts line no longer fits one line on narrow phones
+                // ("2 count…"); let it wrap once instead of cutting the country count.
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -874,6 +870,20 @@ private fun ClassicRecapCard(
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
+            }
+            // Product 28 Dec: the card can be closed for this recap.
+            if (onClose != null) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(36.dp).testTag("home_classic_recap_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = strings.close,
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }

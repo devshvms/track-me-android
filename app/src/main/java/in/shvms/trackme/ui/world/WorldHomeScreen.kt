@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,7 @@ internal fun WorldHomeScreen(
     onSettings: () -> Unit, onProgress: () -> Unit,
     routePoints: List<HomeDashboardRoutePoint> = emptyList(),
     onRecap: (() -> Unit)? = null,
+    onRecapClose: (() -> Unit)? = null,
     recapStats: `in`.shvms.trackme.domain.home.HomeRecapStats? = null,
     replayMinutes: Double? = null, onReplayConsumed: () -> Unit = {},
     watcherInboxInvite: `in`.shvms.trackme.data.remote.WatcherInboxInvite? = null,
@@ -78,6 +80,14 @@ internal fun WorldHomeScreen(
     var postcardVersion by remember { mutableIntStateOf(0) }
     var selectedPostcard by remember { mutableStateOf<PostcardState?>(null) }
     val progress = trail.at(summary.gamificationActiveDurationMillis / 60000.0)
+    val unlockedIds = remember(trail, progress.minutes) {
+        trail.checkpoints.filter { it.at <= progress.minutes }.map { it.id }
+    }
+    LaunchedEffect(resolved, unlockedIds) {
+        if (resolved && postcardStore.seedExistingUnlockedIfNeeded(unlockedIds)) {
+            postcardVersion++
+        }
+    }
     val postcardStates = remember(trail, progress.minutes, postcardVersion) {
         Postcards.derive(
             trail = trail,
@@ -88,12 +98,12 @@ internal fun WorldHomeScreen(
     }
     val unseenPostcards = remember(postcardStates) { Postcards.unseenUnlocked(postcardStates) }
     val missingPostcardSnapshots = remember(postcardStates, postcardVersion) {
-        postcardStates.filter { it.unlocked && !postcardStore.hasCachedImage(it.id) }.map { it.id }
-    }
-    val fallbackBitmap by produceState<android.graphics.Bitmap?>(null, assets) {
-        value = withContext(Dispatchers.IO) { loadFallbackFrameBitmap(context.applicationContext, assets) }
+        // Bundled WebPs cover all checkpoints; capture only the newest unlocked card live to avoid a startup burst.
+        postcardStates.filter { it.unlocked && !postcardStore.hasCachedImage(it.id) }.takeLast(1).map { it.id }
     }
     val scope = rememberCoroutineScope()
+    var forceLive3D by remember { mutableStateOf(false) }
+    var fallbackReason by remember { mutableStateOf<String?>(null) }
     var goal by remember { mutableIntStateOf(prefs.getInt("goal", 3).coerceIn(1, 7)) }
     val week = WeekRing(summary.currentWeek.activityCount, goal)
     val level = listOf(strings.gamificationLevel1, strings.gamificationLevel2, strings.gamificationLevel3,
@@ -170,6 +180,8 @@ internal fun WorldHomeScreen(
                         }
                     }
                 },
+                forceLive3D = forceLive3D,
+                onFallbackReason = { fallbackReason = it },
             )
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 28.dp)) {
@@ -198,6 +210,40 @@ internal fun WorldHomeScreen(
                 FilledIconButton(colors = icons, onClick = { open("settings", onSettings) }) {
                     Icon(Icons.Default.Settings, strings.navSettings)
                 }
+                }
+            }
+            if (!forceLive3D && (fallbackReason == "battery" || fallbackReason == "reduce_motion")) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ink.copy(alpha = 0.88f),
+                    contentColor = Color.White,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (fallbackReason == "battery") strings.worldPausedBattery else strings.worldPausedMotion,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { forceLive3D = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = strings.worldShow3d,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = glow,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
             if (rxLiveRide && watcherInboxInvite != null && replayFrom == null) {
@@ -241,6 +287,13 @@ internal fun WorldHomeScreen(
                             }
                         }
                         Text(strings.liveRideWatchAction, color = glow, style = MaterialTheme.typography.labelLarge)
+                        // Product 28 Dec: the card can be closed for this recap.
+                        if (onRecapClose != null) {
+                            IconButton(onClick = onRecapClose, modifier = Modifier.size(36.dp).testTag("world_recap_close")) {
+                                Icon(Icons.Default.Close, contentDescription = strings.close,
+                                    tint = Color.White.copy(alpha = .72f), modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -335,20 +388,24 @@ internal fun WorldHomeScreen(
             }
         }
     }
-    if (showWeek) AlertDialog(onDismissRequest = { showWeek = false },
-        title = { Text(strings.dashboardThisWeek) }, text = {
-            Column {
-                Text(assets.text("world_week_resets"))
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(maxItemsInEachRow = 4) {
-                    for (n in 1..7) FilterChip(selected = n == goal, onClick = {
-                        goal = n
-                        prefs.edit().putInt("goal", n).apply()
-                        worldEvent("weekly_goal_set", "goal" to n)
-                    }, label = { Text(n.toString()) }, modifier = Modifier.padding(end = 4.dp))
-                }
-            }
-        }, confirmButton = { TextButton(onClick = { showWeek = false }) { Text(strings.done) } })
+    if (showWeek) {
+        `in`.shvms.trackme.ui.home.WeekSummarySheet(
+            tripsDone = week.trips,
+            goal = goal,
+            distanceMeters = summary.currentWeek.distanceMeters,
+            activeDurationMillis = summary.currentWeek.activeDurationMillis,
+            imperial = imperial,
+            strings = strings,
+            darkSurface = true,
+            onSelectGoal = { n ->
+                goal = n
+                prefs.edit().putInt("goal", n).apply()
+                worldEvent("weekly_goal_set", "goal" to n)
+            },
+            onDismiss = { showWeek = false },
+            locale = java.util.Locale.forLanguageTag(assets.lang),
+        )
+    }
     checkpoint?.let { id ->
         val point = trail.checkpoints.first { it.id == id }
         AlertDialog(onDismissRequest = { checkpoint = null }, title = { Text(assets.text("world_place_$id")) },
@@ -361,7 +418,6 @@ internal fun WorldHomeScreen(
             total = postcardStates.size,
             strings = strings,
             store = postcardStore,
-            fallbackBitmap = fallbackBitmap,
             passedPersona = summary.latestActivity?.persona,
             showPassedLine = true,
             onSeenMarked = { postcardVersion++ },

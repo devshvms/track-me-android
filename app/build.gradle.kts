@@ -172,7 +172,7 @@ dependencies {
   androidTestImplementation(libs.androidx.test.espresso.core)
 
   // Navigation
-  implementation("androidx.navigation:navigation-compose:2.8.4")
+  implementation("androidx.navigation:navigation-compose:2.9.8")
 
   // Room
   implementation(libs.room.runtime)

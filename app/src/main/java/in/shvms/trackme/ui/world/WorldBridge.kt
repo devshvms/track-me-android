@@ -33,9 +33,10 @@ internal class WorldBridge(private val ids: Set<String>) {
         web.addJavascriptInterface(this, "TrackMeHost")
     }
 
-    fun detach() {
-        view?.removeJavascriptInterface("TrackMeHost")
-        view = null
+    fun detach(target: WebView? = null) {
+        val toDetach = target ?: view ?: return
+        toDetach.removeJavascriptInterface("TrackMeHost")
+        if (view === toDetach) view = null
     }
 
     @JavascriptInterface
