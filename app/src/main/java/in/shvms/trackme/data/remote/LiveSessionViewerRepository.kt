@@ -151,6 +151,7 @@ data class LiveSessionSnapshot(
             totalDistanceMeters = totalDistanceMeters,
             useMiles = useMiles,
             nowEpochMillis = nowEpochMillis,
+            sharingEnded = isTimeLimitReached,
         )
     }
 }
@@ -1327,6 +1328,7 @@ class LiveSessionViewerRepository {
             totalDistanceMeters: Double,
             useMiles: Boolean = false,
             nowEpochMillis: Long = System.currentTimeMillis(),
+            sharingEnded: Boolean = false,
         ): LiveViewerConcludedSummary {
             val elapsedSec = computeElapsedSeconds(startedAt, endedAt, nowEpochMillis)
             val durationStr = formatDuration(startedAt, endedAt, nowEpochMillis) ?: "0m"
@@ -1341,10 +1343,13 @@ class LiveSessionViewerRepository {
                 "$distanceStr · $durationStr"
             }
             val rider = username?.trim()?.takeIf { it.isNotEmpty() } ?: "Rider"
+            // A time limit ends the sharing, not the ride (Product, 29 Dec).
+            val ended = if (sharingEnded) "$rider's live sharing ended" else "$rider's trip ended"
+            val reason = statusText.trimEnd('.')
             val a11yText = if (avgSpeedStr != null) {
-                "$rider's trip ended: $statusText. Covered $distanceStr in $durationStr, average speed $avgSpeedStr."
+                "$ended: $reason. Covered $distanceStr in $durationStr, average speed $avgSpeedStr."
             } else {
-                "$rider's trip ended: $statusText. Covered $distanceStr in $durationStr."
+                "$ended: $reason. Covered $distanceStr in $durationStr."
             }
 
             return LiveViewerConcludedSummary(

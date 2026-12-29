@@ -148,6 +148,17 @@ class LiveViewerEndedStateTest {
     }
 
     @Test
+    fun `the spoken summary of a time limit says sharing ended, not the trip`() {
+        val expired = endedSnapshot("expired", "Sharing time limit reached. The ride may still be going.")
+        val spoken = expired.concludedSummary(nowEpochMillis = afterLimit).a11yText
+        assertTrue(spoken, spoken.startsWith("R's live sharing ended: Sharing time limit reached. The ride may still be going. Covered"))
+        assertFalse(spoken, spoken.contains("trip ended"))
+        assertFalse(spoken, spoken.contains(".."))
+        val manual = endedSnapshot("rider_confirmed", "Arrived home").concludedSummary(nowEpochMillis = afterLimit).a11yText
+        assertTrue(manual, manual.startsWith("R's trip ended: Arrived home. Covered"))
+    }
+
+    @Test
     fun `stopKind is parsed and absent on older servers`() {
         assertEquals("expired", endedSnapshot("EXPIRED", "x").stopKind)
         val old: LiveSessionSnapshot = activeSnapshot()
