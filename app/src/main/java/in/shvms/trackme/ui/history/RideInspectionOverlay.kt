@@ -317,6 +317,33 @@ internal fun RideInspectorSummaryRow(
     }
 }
 
+/** Smallest tap target around a pause strip, however thin it is drawn. */
+internal val PAUSE_STRIP_MIN_TAP_TARGET = 48.dp
+
+/**
+ * The visible pause strip a tap at [targetVisualX] lands on: within half a strip, or within
+ * [minHalfWidthVisual] (half the minimum tap target, in visual-axis units) of its centre. When two
+ * targets overlap, the nearer centre wins.
+ */
+internal fun hitPauseStrip(
+    pauses: List<RideChartPauseInterval>,
+    targetVisualX: Float,
+    minHalfWidthVisual: Float,
+): RideChartPauseInterval? {
+    var best: RideChartPauseInterval? = null
+    var bestDistance = Float.MAX_VALUE
+    for (p in pauses) {
+        val center = (p.startVisualX + p.endVisualX) * 0.5f
+        val half = max((p.endVisualX - p.startVisualX) * 0.5f, minHalfWidthVisual)
+        val distance = abs(targetVisualX - center)
+        if (distance <= half && distance < bestDistance) {
+            best = p
+            bestDistance = distance
+        }
+    }
+    return best
+}
+
 /**
  * Plot-width-bounded chart backed by [RideChartReadModel].
  * Renders at most [RideChartReadModel.MAX_PLOT_BUCKETS] segments regardless of trace duration
@@ -526,9 +553,10 @@ internal fun RideBoundedInspectionChart(
                                     val maxPtsIdx = (currentPointsState.value.size - 1).coerceAtLeast(0)
                                     val frac = (firstDown.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                     val targetX = lo + frac * span
-                                    val hitPause = currentVisiblePausesState.value.firstOrNull { p ->
-                                        targetX in p.startVisualX..max(p.endVisualX, p.startVisualX + span * 0.02f)
-                                    }
+                                    // Strips are thin now; keep a 48 dp tap target around each (spec item 5).
+                                    val minHalfVisual = PAUSE_STRIP_MIN_TAP_TARGET.toPx() * 0.5f /
+                                        size.width.coerceAtLeast(1) * span
+                                    val hitPause = hitPauseStrip(currentVisiblePausesState.value, targetX, minHalfVisual)
                                     val nowMs = firstDown.uptimeMillis
                                     val isDoubleTap = (nowMs - lastTapTimeMs) in 1L..320L && abs(firstDown.position.x - lastTapX) < 36f
                                     lastTapTimeMs = nowMs
@@ -624,12 +652,16 @@ internal fun RideBoundedInspectionChart(
                             }
                         }
 
-                        // Plot-width-bounded metric curves (altitude preserves min/max peak envelope per bucket)
+                        // Plot-width-bounded metric curves (altitude preserves min/max peak envelope per bucket).
+                        // The lines break at each strip instead of running through it (spec item 4);
+                        // a hidden auto-pause has no width, so the lines close up across it.
                         if (buckets.size >= 2) {
                             val speedPath = Path()
                             val altPath = Path()
+                            var penDown = false
                             for (i in buckets.indices) {
                                 val b = buckets[i]
+                                if (b.pauseKind != RidePauseKind.NONE) continue
                                 val x = ((b.visualX - domainLo) / domainSpan * width).coerceIn(0f, width)
                                 val sVal = effortValue(b.speedMps, usesPace, imperial).coerceIn(minSpeed, maxSpeed)
                                 val sY = topPadding + usableHeight - (((sVal - minSpeed) / speedRange) * usableHeight)
@@ -639,13 +671,14 @@ internal fun RideBoundedInspectionChart(
                                     val aMaxY = topPadding + usableHeight - (((b.maxAltitude - minAlt) / altRange) * usableHeight)
                                     drawLine(altColor.copy(alpha = 0.55f), Offset(x, aMaxY), Offset(x, aMinY), strokeWidth = 2.0f)
                                 }
-                                if (i == 0) {
+                                if (!penDown || b.startsNewSegment) {
                                     speedPath.moveTo(x, sY)
                                     altPath.moveTo(x, aY)
                                 } else {
                                     speedPath.lineTo(x, sY)
                                     altPath.lineTo(x, aY)
                                 }
+                                penDown = true
                             }
                             drawPath(speedPath, color = speedColor, style = Stroke(width = 3.5f))
                             if (showAltitude) drawPath(altPath, color = altColor, style = Stroke(width = 3.0f))
