@@ -39,7 +39,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryAlert
-import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -79,6 +78,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -1022,6 +1022,8 @@ internal fun UnifiedPauseStopPill(
 ) {
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    // Visibility threshold in pixels, not the 0.01 default: on a pixel offset that default makes
+    // the spring settle for hundreds of invisible milliseconds.
     val dragOffset = remember { Animatable(0f, visibilityThreshold = 1f) }
     val pauseIconScale = remember { Animatable(1f) }
     val haptic = LocalHapticFeedback.current
@@ -1030,24 +1032,37 @@ internal fun UnifiedPauseStopPill(
     var isStoppingAcknowledged by remember { mutableStateOf(false) }
     val controlsEnabled = enabled && !isStoppingAcknowledged
 
-    // One pill split in half: blue pause/resume on the left, overlapping red slide-to-stop on the right (#artboard-Ride).
+    // The 1.9.3 slider (shvm, 29 Dec 18:14; qa/1.9.8/stop-slider/SPEC.md): one pill in equal halves,
+    // blue pause on the left, and the WHOLE red capsule on the right slides over the blue half to the
+    // left end of the button. Same in every state (riding, paused, auto-paused, GPS lost).
     BoxWithConstraints(
         modifier = modifier
             .clip(CircleShape)
             .background(RideHudBlue),
     ) {
-        val totalWidth = maxWidth
-        val minPauseWidth = 56.dp
-        val desiredStopWidth = (totalWidth * 0.56f).coerceAtLeast(112.dp)
-        val stopWidth = desiredStopWidth.coerceAtMost((totalWidth - minPauseWidth).coerceAtLeast(0.dp))
-        val pauseWidth = (totalWidth - stopWidth).coerceAtLeast(0.dp)
+        val halfWidthDp = maxWidth / 2
+        val maxSlidePx = with(density) { halfWidthDp.toPx() }.coerceAtLeast(1f)
 
-        // Left half: Pause / Resume icon button (guaranteed unobstructed >= 56.dp on narrow phones)
+        fun requestStop() {
+            if (!enabled || isStoppingAcknowledged) return
+            isStoppingAcknowledged = true
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            triggerPhysicalVibrate(context, 80L)
+            coroutineScope.launch {
+                // A timed choreography, not free motion: the glide, the 350 ms the message is
+                // readable for, and the commit take the same time on every screen width.
+                dragOffset.animateTo(-maxSlidePx, animationSpec = tween(150))
+                delay(350)
+                onStopRide()
+            }
+        }
+
+        // Left half: pause / resume. Covered as the red capsule passes over it.
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .width(pauseWidth)
+                .width(halfWidthDp)
                 .fillMaxHeight()
                 .clickable(enabled = controlsEnabled) {
                     if (controlsEnabled && dragOffset.value >= -10f) {
@@ -1077,102 +1092,80 @@ internal fun UnifiedPauseStopPill(
             )
         }
 
-        // Right half: Red slide-to-stop overlapping capsule with white circular stop knob
-        BoxWithConstraints(
+        // Right half: the red capsule with its chevrons and white stop circle; the whole capsule moves.
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .width(stopWidth)
+                .offset { IntOffset(dragOffset.value.roundToInt(), 0) }
+                .width(halfWidthDp)
                 .fillMaxHeight()
                 .clip(CircleShape)
-                .background(RideHudRed),
-        ) {
-            val thumbCircleWidthDp = 52.dp
-            val maxSlidePx = with(density) { (maxWidth - thumbCircleWidthDp).coerceAtLeast(1.dp).toPx() }
-
-            // Hint chevrons sit inside the red track left of the stop knob so narrow phones keep drag travel.
-            if (!isStoppingAcknowledged && maxWidth >= 84.dp) {
-                Icon(
-                    imageVector = Icons.Default.KeyboardDoubleArrowLeft,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = thumbCircleWidthDp + 4.dp)
-                        .size(20.dp),
-                )
-            }
-
-            fun requestStop() {
-                if (!enabled || isStoppingAcknowledged) return
-                isStoppingAcknowledged = true
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                triggerPhysicalVibrate(context, 80L)
-                coroutineScope.launch {
-                    // Timed choreography so stopping takes a predictable interval regardless of width.
-                    dragOffset.animateTo(-maxSlidePx, animationSpec = tween(150))
-                    delay(350)
-                    onStopRide()
-                }
-            }
-
-            Box(
-                contentAlignment = Alignment.CenterEnd,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .offset { IntOffset(dragOffset.value.roundToInt(), 0) }
-                    .width(thumbCircleWidthDp)
-                    .fillMaxHeight()
-                    .padding(end = 4.dp)
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = RideControlAccessibility.stopContentDescription(strings)
-                        stateDescription = RideControlAccessibility.stopStateDescription(isStoppingAcknowledged, strings)
-                        role = Role.Button
-                        if (!controlsEnabled) {
-                            disabled()
-                        } else {
-                            onClick(label = strings.stopRideAction) {
-                                requestStop()
-                                true
-                            }
+                .background(RideHudRed)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = RideControlAccessibility.stopContentDescription(strings)
+                    stateDescription = RideControlAccessibility.stopStateDescription(isStoppingAcknowledged, strings)
+                    role = Role.Button
+                    if (!controlsEnabled) {
+                        disabled()
+                    } else {
+                        onClick(label = strings.stopRideAction) {
+                            requestStop()
+                            true
                         }
                     }
-                    .clickable(enabled = controlsEnabled) {
-                        if (controlsEnabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            triggerPhysicalVibrate(context, 35L)
-                            coroutineScope.launch {
-                                dragOffset.animateTo(-maxSlidePx * 0.45f, animationSpec = motion.spatialBounded.spec())
+                }
+                .clickable(enabled = controlsEnabled) {
+                    // A tap only nudges the capsule left and springs it back; it never stops.
+                    if (controlsEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        triggerPhysicalVibrate(context, 35L)
+                        coroutineScope.launch {
+                            dragOffset.animateTo(-maxSlidePx * 0.45f, animationSpec = motion.spatialBounded.spec())
+                            dragOffset.animateTo(0f, animationSpec = motion.spatialBounded.spec())
+                        }
+                    }
+                }
+                .draggable(
+                    enabled = controlsEnabled,
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        coroutineScope.launch {
+                            if (controlsEnabled) {
+                                val newOffset = (dragOffset.value + delta).coerceIn(-maxSlidePx, 0f)
+                                dragOffset.snapTo(newOffset)
+                                // Commit at 75% of the full half-width travel.
+                                if (-dragOffset.value >= maxSlidePx * 0.75f) {
+                                    requestStop()
+                                }
+                            }
+                        }
+                    },
+                    onDragStopped = {
+                        coroutineScope.launch {
+                            // Released before 75%: always springs back.
+                            if (!isStoppingAcknowledged) {
                                 dragOffset.animateTo(0f, animationSpec = motion.spatialBounded.spec())
                             }
                         }
-                    }
-                    .draggable(
-                        enabled = controlsEnabled,
-                        orientation = Orientation.Horizontal,
-                        state = rememberDraggableState { delta ->
-                            coroutineScope.launch {
-                                if (controlsEnabled) {
-                                    val newOffset = (dragOffset.value + delta).coerceIn(-maxSlidePx, 0f)
-                                    dragOffset.snapTo(newOffset)
-                                    if (-dragOffset.value >= maxSlidePx * 0.75f) {
-                                        requestStop()
-                                    }
-                                }
-                            }
-                        },
-                        onDragStopped = {
-                            coroutineScope.launch {
-                                if (controlsEnabled) {
-                                    dragOffset.animateTo(0f, animationSpec = motion.spatialBounded.spec())
-                                }
-                            }
-                        }
-                    ),
+                    },
+                ),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
+                Text(
+                    text = "<<",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(Color.White),
                 ) {
@@ -1180,37 +1173,39 @@ internal fun UnifiedPauseStopPill(
                         imageVector = Icons.Default.Stop,
                         contentDescription = null,
                         tint = RideHudRed,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
+        }
 
-            if (isStoppingAcknowledged) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(RideHudRed)
-                        .semantics(mergeDescendants = true) {
-                            liveRegion = LiveRegionMode.Assertive
-                            contentDescription = strings.rideStopped
-                        },
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.rideStopped,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+        // After commit the whole button turns red with the stop message.
+        if (isStoppingAcknowledged) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(RideHudRed)
+                    .testTag("ride_stop_acknowledged")
+                    .semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Assertive
+                        contentDescription = strings.rideStopped
+                    },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = strings.rideStopped,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
         }
