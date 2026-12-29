@@ -57,12 +57,12 @@ import `in`.shvms.trackme.data.remote.LiveShareManager
 import `in`.shvms.trackme.data.remote.LiveShareState
 import `in`.shvms.trackme.data.remote.LiveShareStatus
 import `in`.shvms.trackme.data.remote.TrustedWatcher
+import `in`.shvms.trackme.domain.live.LiveShareDurations
 import `in`.shvms.trackme.theme.TrackMeRed
 import `in`.shvms.trackme.ui.localization.AppStrings
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import java.util.Locale
 
-internal val LIVE_SHARE_DURATION_OPTIONS = listOf(30, 60, 120, 1440)
 
 internal fun formatLiveShareDurationShort(minutes: Int, strings: AppStrings): String {
     return if (minutes >= 60 && minutes % 60 == 0) {
@@ -133,7 +133,7 @@ internal fun LiveShareSetupSheetContent(
     onStartDirectShareWithAssurance: ((durationMinutes: Int, notifyWatchersOnEnd: Boolean) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
-    var selectedDurationMinutes by rememberSaveable { mutableIntStateOf(30) }
+    var selectedDurationMinutes by rememberSaveable { mutableIntStateOf(LiveShareDurations.plainShareDefaultMinutes(stopsWithRide)) }
     var isEditingDuration by rememberSaveable { mutableStateOf(false) }
     var notifyWatchersOnEnd by rememberSaveable { mutableStateOf(true) }
     var watcherToRemove by remember { mutableStateOf<TrustedWatcher?>(null) }
@@ -200,12 +200,16 @@ internal fun LiveShareSetupSheetContent(
         }
 
         if (!isActive) {
-            val selectedLabel = formatLiveShareDurationShort(selectedDurationMinutes, strings)
-            val summaryText = String.format(
-                Locale.getDefault(),
-                strings.liveShareTimeLimitSummary,
-                selectedLabel,
-            )
+            val untilRideStops = LiveShareDurations.isPlainShareUntilRideStops(selectedDurationMinutes, stopsWithRide)
+            val summaryText = if (untilRideStops) {
+                "${strings.liveShareDurationLabel} · ${strings.liveShareUntilRideStops}"
+            } else {
+                String.format(
+                    Locale.getDefault(),
+                    strings.liveShareTimeLimitSummary,
+                    formatLiveShareDurationShort(selectedDurationMinutes, strings),
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
@@ -245,8 +249,12 @@ internal fun LiveShareSetupSheetContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                LIVE_SHARE_DURATION_OPTIONS.forEach { minutes ->
-                                    val label = formatLiveShareDurationShort(minutes, strings)
+                                LiveShareDurations.plainShareOptions(stopsWithRide).forEach { minutes ->
+                                    val label = if (LiveShareDurations.isPlainShareUntilRideStops(minutes, stopsWithRide)) {
+                                        strings.liveShareUntilRideStops
+                                    } else {
+                                        formatLiveShareDurationShort(minutes, strings)
+                                    }
                                     FilterChip(
                                         selected = selectedDurationMinutes == minutes,
                                         onClick = { selectedDurationMinutes = minutes },
@@ -259,7 +267,9 @@ internal fun LiveShareSetupSheetContent(
                     }
                 }
 
-                val expiryCopy = if (stopsWithRide) {
+                val expiryCopy = if (untilRideStops) {
+                    strings.liveShareUntilRideStopsNote
+                } else if (stopsWithRide) {
                     "${strings.liveShareExpiryExplanation} ${strings.liveShareRideEndExplanation}"
                 } else {
                     strings.liveShareExpiryExplanation
