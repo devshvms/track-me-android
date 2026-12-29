@@ -335,6 +335,11 @@ fun LiveSessionViewerSheet(
                             )
                         }
                         isExpiredOrMissing = true
+                        // One state from here on: ended at the last update, never "Live now".
+                        LiveSessionViewerRepository.endedWhenMissing(snapshot, System.currentTimeMillis())?.let { ended ->
+                            snapshot = ended
+                            LiveSessionViewerRepository.cacheSnapshot(sessionId, ended)
+                        }
                         isLoading = false
                         onSessionEnded()
                         stopPolling = true
@@ -546,12 +551,11 @@ fun LiveSessionViewerSheet(
         )
     }
 
-    val concludedSummary = remember(snapshot, isImperial, nowEpochMillis) {
-        if (snapshot != null && !snapshot!!.isActive) {
-            snapshot!!.concludedSummary(useMiles = isImperial, nowEpochMillis = nowEpochMillis)
-        } else {
-            null
-        }
+    val concludedSummary = remember(snapshot, isImperial, nowEpochMillis, strings) {
+        val ended = snapshot?.takeIf { !it.isActive }
+        // The server's time-limit reason is English; read the localized line instead.
+        ended?.let { if (it.isTimeLimitReached) it.copy(stopReason = strings.liveViewerTimeLimitNotice) else it }
+            ?.concludedSummary(useMiles = isImperial, nowEpochMillis = nowEpochMillis)
     }
 
     LaunchedEffect(snapshot?.lastLocation?.headingDeg, speedStatus.isStationary, isRiderPaused) {
@@ -771,9 +775,7 @@ fun LiveSessionViewerSheet(
                             }
                         }
                     } else if (isExpiredOrMissing || (snapshot != null && !snapshot!!.isActive)) {
-                        val noticeText = snapshot?.stopReason?.takeIf { it.isNotBlank() }
-                            ?: snapshot?.endReason?.takeIf { it.isNotBlank() }
-                            ?: if (snapshot != null && !snapshot!!.isActive) strings.liveViewerRiderEndedNotice else strings.liveViewerExpiredNotice
+                        val noticeText = liveViewerEndedNotice(snapshot, isExpiredOrMissing, strings)
                         Surface(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
@@ -1843,3 +1845,17 @@ private fun TelemetryMetricChip(
     }
 }
 
+/**
+ * The notice over an ended or missing share. A time limit reads the localized line, not the
+ * server's English; a share that went missing never claims the rider ended it.
+ */
+internal fun liveViewerEndedNotice(
+    snapshot: LiveSessionSnapshot?,
+    isExpiredOrMissing: Boolean,
+    strings: `in`.shvms.trackme.ui.localization.AppStrings,
+): String = when {
+    snapshot?.isTimeLimitReached == true -> strings.liveViewerTimeLimitNotice
+    else -> snapshot?.stopReason?.takeIf { it.isNotBlank() }
+        ?: snapshot?.endReason?.takeIf { it.isNotBlank() }
+        ?: if (isExpiredOrMissing) strings.liveViewerExpiredNotice else strings.liveViewerRiderEndedNotice
+}

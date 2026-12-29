@@ -87,9 +87,14 @@ data class LiveSessionSnapshot(
     val isPaused: Boolean = false,
     val pauseReason: String? = null,
     val liveRide: `in`.shvms.trackme.domain.live.LiveRideMetadata? = null,
+    val stopKind: String? = null,
 ) {
     val isActive: Boolean
         get() = status.equals("active", ignoreCase = true) || status.equals("paused", ignoreCase = true)
+
+    /** Sharing ended at its time limit; the ride itself may still be going. */
+    val isTimeLimitReached: Boolean
+        get() = !isActive && stopKind.equals("expired", ignoreCase = true)
 
     val isRiderPaused: Boolean
         get() = isActive && (isPaused || lastLocation?.isPaused == true || status.equals("paused", ignoreCase = true))
@@ -146,6 +151,7 @@ data class LiveSessionSnapshot(
             totalDistanceMeters = totalDistanceMeters,
             useMiles = useMiles,
             nowEpochMillis = nowEpochMillis,
+            sharingEnded = isTimeLimitReached,
         )
     }
 }
@@ -768,6 +774,7 @@ class LiveSessionViewerRepository {
                 val stopReason = json.optString("stopReason").trim().takeIf { it.isNotEmpty() }
                 val endReason = json.optString("endReason").trim().takeIf { it.isNotEmpty() }
                 val endedAt = json.optString("endedAt").trim().takeIf { it.isNotEmpty() }
+                val stopKind = json.optString("stopKind").trim().lowercase().takeIf { it.isNotEmpty() }
                 val startedAt = if (json.has("startedAt") && !json.isNull("startedAt")) json.opt("startedAt")?.toString()?.trim()?.takeIf { it.isNotEmpty() } else null
                 val destination = json.optString("destination").trim().takeIf { it.isNotEmpty() }
                 val deadlineAt = json.optString("deadlineAt").trim().takeIf { it.isNotEmpty() }
@@ -878,8 +885,23 @@ class LiveSessionViewerRepository {
                     isPaused = snapshotPaused,
                     pauseReason = snapshotPauseReason,
                     liveRide = liveRideMeta,
+                    stopKind = stopKind,
                 )
             }.getOrNull()
+        }
+
+        /**
+         * shvm's ride, 29 Dec: a 404 after an active snapshot left "Live now", "Signal paused" and a
+         * running duration under the ended notice. A share that is gone has ended, so the viewer
+         * shows it ended at its last update. Every pill, the marker and the duration read this state.
+         */
+        fun endedWhenMissing(snapshot: LiveSessionSnapshot?, nowEpochMillis: Long): LiveSessionSnapshot? {
+            if (snapshot == null || !snapshot.isActive) return snapshot
+            val lastUpdate = snapshot.lastLocation?.timestampIso?.takeIf { parseTimestampMs(it) != null }
+            val endedAt = snapshot.endedAt?.takeIf { parseTimestampMs(it) != null }
+                ?: lastUpdate
+                ?: java.time.Instant.ofEpochMilli(nowEpochMillis).toString()
+            return snapshot.copy(status = "stopped", endedAt = endedAt, isPaused = false)
         }
 
         const val DELAYED_UPDATE_THRESHOLD_SECONDS = 45
@@ -1306,6 +1328,7 @@ class LiveSessionViewerRepository {
             totalDistanceMeters: Double,
             useMiles: Boolean = false,
             nowEpochMillis: Long = System.currentTimeMillis(),
+            sharingEnded: Boolean = false,
         ): LiveViewerConcludedSummary {
             val elapsedSec = computeElapsedSeconds(startedAt, endedAt, nowEpochMillis)
             val durationStr = formatDuration(startedAt, endedAt, nowEpochMillis) ?: "0m"
@@ -1320,10 +1343,13 @@ class LiveSessionViewerRepository {
                 "$distanceStr · $durationStr"
             }
             val rider = username?.trim()?.takeIf { it.isNotEmpty() } ?: "Rider"
+            // A time limit ends the sharing, not the ride (Product, 29 Dec).
+            val ended = if (sharingEnded) "$rider's live sharing ended" else "$rider's trip ended"
+            val reason = statusText.trimEnd('.')
             val a11yText = if (avgSpeedStr != null) {
-                "$rider's trip ended: $statusText. Covered $distanceStr in $durationStr, average speed $avgSpeedStr."
+                "$ended: $reason. Covered $distanceStr in $durationStr, average speed $avgSpeedStr."
             } else {
-                "$rider's trip ended: $statusText. Covered $distanceStr in $durationStr."
+                "$ended: $reason. Covered $distanceStr in $durationStr."
             }
 
             return LiveViewerConcludedSummary(
