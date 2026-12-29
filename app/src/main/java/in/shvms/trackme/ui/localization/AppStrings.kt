@@ -1292,6 +1292,9 @@ open class AppStrings(internal val overrides: Map<String, String> = emptyMap()) 
     val liveRideJoinConsent: String = s("liveRideJoinConsent", "Joining starts your own recording and shares your live position with riders in this session.")
     val liveRideHostLiveHeader: String = s("liveRideHostLiveHeader", "%1\$s's %2\$s")
     val liveRideDurationLimitNote: String = s("liveRideDurationLimitNote", "Live ride links stay active for up to 4 hours.")
+    val liveShareUntilRideStops: String = s("liveShareUntilRideStops", "Until ride stops")
+    val liveRideUntilRideStopsNote: String = s("liveRideUntilRideStopsNote", "Sharing stops when your ride ends, or after 4 hours.")
+    val liveShareUntilRideStopsNote: String = s("liveShareUntilRideStopsNote", "Sharing stops when your ride ends, or after 24 hours.")
     val liveRideStartAndShare: String = s("liveRideStartAndShare", "Start & share")
     val liveRideStopSharing: String = s("liveRideStopSharing", "Stop live ride")
     val liveRideLeaveSession: String = s("liveRideLeaveSession", "Leave live ride")
@@ -2472,6 +2475,9 @@ private fun createEsAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "Al unirte se inicia tu propia grabación y se comparte tu posición en vivo con quienes participan en esta sesión.",
             "liveRideHostLiveHeader" to "%2\$s de %1\$s",
             "liveRideDurationLimitNote" to "Los enlaces de ruta en vivo permanecen activos hasta 4 horas.",
+            "liveShareUntilRideStops" to "Hasta que termine la ruta",
+            "liveRideUntilRideStopsNote" to "Dejas de compartir al terminar la ruta o después de 4 horas.",
+            "liveShareUntilRideStopsNote" to "Dejas de compartir al terminar la ruta o después de 24 horas.",
             "liveRideStartAndShare" to "Iniciar y compartir",
             "liveRideStopSharing" to "Detener ruta en vivo",
             "liveRideLeaveSession" to "Salir de la ruta en vivo",
@@ -3605,6 +3611,9 @@ private fun createFrAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "Rejoindre lance votre propre enregistrement et partage votre position en direct avec les participants.",
             "liveRideHostLiveHeader" to "%2\$s de %1\$s",
             "liveRideDurationLimitNote" to "Les liens en direct restent actifs jusqu'à 4 heures.",
+            "liveShareUntilRideStops" to "Jusqu'à la fin du trajet",
+            "liveRideUntilRideStopsNote" to "Le partage s'arrête à la fin du trajet, ou après 4 heures.",
+            "liveShareUntilRideStopsNote" to "Le partage s'arrête à la fin du trajet, ou après 24 heures.",
             "liveRideStartAndShare" to "Démarrer et partager",
             "liveRideStopSharing" to "Arrêter le direct",
             "liveRideLeaveSession" to "Quitter la sortie en direct",
@@ -4738,6 +4747,9 @@ private fun createDeAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "Beim Beitreten startet deine eigene Aufzeichnung und dein Live-Standort wird mit den Teilnehmenden geteilt.",
             "liveRideHostLiveHeader" to "%1\$s: %2\$s",
             "liveRideDurationLimitNote" to "Live-Fahrt-Links bleiben bis zu 4 Stunden aktiv.",
+            "liveShareUntilRideStops" to "Bis zum Fahrtende",
+            "liveRideUntilRideStopsNote" to "Die Freigabe endet mit deiner Fahrt oder nach 4 Stunden.",
+            "liveShareUntilRideStopsNote" to "Die Freigabe endet mit deiner Fahrt oder nach 24 Stunden.",
             "liveRideStartAndShare" to "Starten & teilen",
             "liveRideStopSharing" to "Live-Fahrt beenden",
             "liveRideLeaveSession" to "Live-Fahrt verlassen",
@@ -5871,6 +5883,9 @@ private fun createHiAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "जुड़ने पर आपकी अपनी रिकॉर्डिंग शुरू होगी और इस सत्र के राइडर्स के साथ आपकी लाइव लोकेशन साझा होगी।",
             "liveRideHostLiveHeader" to "%1\$s की %2\$s",
             "liveRideDurationLimitNote" to "लाइव राइड लिंक अधिकतम 4 घंटे तक सक्रिय रहते हैं।",
+            "liveShareUntilRideStops" to "राइड खत्म होने तक",
+            "liveRideUntilRideStopsNote" to "राइड खत्म होने पर या 4 घंटे बाद शेयरिंग बंद हो जाती है।",
+            "liveShareUntilRideStopsNote" to "राइड खत्म होने पर या 24 घंटे बाद शेयरिंग बंद हो जाती है।",
             "liveRideStartAndShare" to "शुरू करें और साझा करें",
             "liveRideStopSharing" to "लाइव राइड बंद करें",
             "liveRideLeaveSession" to "लाइव राइड छोड़ें",
@@ -7004,6 +7019,9 @@ private fun createJaAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "参加すると自分の記録が始まり、このセッションの参加者と現在地が共有されます。",
             "liveRideHostLiveHeader" to "%1\$sの%2\$s",
             "liveRideDurationLimitNote" to "ライブライドのリンクは最大4時間有効です。",
+            "liveShareUntilRideStops" to "ライド終了まで",
+            "liveRideUntilRideStopsNote" to "ライドが終わるか、4時間たつと共有が止まります。",
+            "liveShareUntilRideStopsNote" to "ライドが終わるか、24時間たつと共有が止まります。",
             "liveRideStartAndShare" to "開始して共有",
             "liveRideStopSharing" to "ライブライドを終了",
             "liveRideLeaveSession" to "ライブライドを退出",
@@ -8137,6 +8155,9 @@ private fun createZhAppStrings(): AppStrings = AppStrings(mapOf(
             "liveRideJoinConsent" to "加入后将开始你自己的记录，并与本次同行骑友实时共享位置。",
             "liveRideHostLiveHeader" to "%1\$s 的%2\$s",
             "liveRideDurationLimitNote" to "实时骑行链接最长有效 4 小时。",
+            "liveShareUntilRideStops" to "直到骑行结束",
+            "liveRideUntilRideStopsNote" to "骑行结束或满 4 小时后停止共享。",
+            "liveShareUntilRideStopsNote" to "骑行结束或满 24 小时后停止共享。",
             "liveRideStartAndShare" to "开始并分享",
             "liveRideStopSharing" to "结束实时骑行",
             "liveRideLeaveSession" to "退出实时骑行",

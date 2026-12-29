@@ -76,11 +76,12 @@ import `in`.shvms.trackme.data.remote.TrustedWatcher
 import `in`.shvms.trackme.domain.live.LiveRideActivity
 import `in`.shvms.trackme.domain.live.LiveRideCopy
 import `in`.shvms.trackme.domain.live.LiveRideLink
+import `in`.shvms.trackme.domain.live.LiveShareDurations
 import `in`.shvms.trackme.ui.localization.AppStrings
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import java.util.Locale
 
-private val LIVE_RIDE_DURATION_OPTIONS = listOf(30, 60, 120, 240)
+private val LIVE_RIDE_DURATION_OPTIONS = LiveShareDurations.LIVE_RIDE_OPTIONS
 private val BrandBlue = Color(0xFF0077B6)
 private val BrandCyan = Color(0xFF29B6F6)
 private val LiveGreen = Color(0xFF22C55E)
@@ -163,7 +164,7 @@ internal fun LiveRideShareSheetContent(
 ) {
     val strings = LocalAppStrings.current
     val isLight = MaterialTheme.colorScheme.background.red > 0.5f
-    var selectedDurationMinutes by rememberSaveable { mutableIntStateOf(60) }
+    var selectedDurationMinutes by rememberSaveable { mutableIntStateOf(LiveShareDurations.LIVE_RIDE_DEFAULT_MINUTES) }
     var shareLiveEnabled by rememberSaveable { mutableStateOf(true) }
     var localNotifyWatchers by rememberSaveable { mutableStateOf(notifyWatchersOnEnd) }
     var linkCopied by rememberSaveable { mutableStateOf(false) }
@@ -382,13 +383,19 @@ internal fun LiveRideShareSheetContent(
                             selected = selectedDurationMinutes == minutes,
                             onClick = { selectedDurationMinutes = minutes },
                             label = { Text(formatDurationChip(minutes, strings)) },
+                            modifier = Modifier.testTag("live_ride_duration_$minutes"),
                         )
                     }
                 }
                 Text(
-                    text = strings.liveRideDurationLimitNote,
+                    text = if (LiveShareDurations.isLiveRideUntilRideStops(selectedDurationMinutes)) {
+                        strings.liveRideUntilRideStopsNote
+                    } else {
+                        strings.liveRideDurationLimitNote
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("live_ride_duration_note"),
                 )
             }
         }
@@ -794,7 +801,9 @@ internal fun liveRideActivityIcon(activity: LiveRideActivity): ImageVector = whe
 }
 
 private fun formatDurationChip(minutes: Int, strings: AppStrings): String =
-    if (minutes >= 60 && minutes % 60 == 0) {
+    if (LiveShareDurations.isLiveRideUntilRideStops(minutes)) {
+        strings.liveShareUntilRideStops
+    } else if (minutes >= 60 && minutes % 60 == 0) {
         String.format(Locale.getDefault(), strings.liveShareDurationHoursShort, minutes / 60)
     } else {
         String.format(Locale.getDefault(), strings.liveShareIntervalMinutesShort, minutes)

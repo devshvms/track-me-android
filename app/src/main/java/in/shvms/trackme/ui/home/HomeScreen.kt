@@ -2487,7 +2487,7 @@ fun HomeScreen(
                                     openSharesheetOnLiveShareReady = true
                                     val autoWatchers = uiState.trustedWatchers.filter { it.autoNotify }.take(5)
                                     viewModel.startLiveShare(
-                                        durationMinutes = 1440,
+                                        durationMinutes = `in`.shvms.trackme.domain.live.LiveShareDurations.PLAIN_SHARE_UNTIL_RIDE_STOPS_MINUTES,
                                         stopOnRideEnd = true,
                                         watcherUids = autoWatchers.map { it.uid },
                                         isLiveSharePrimary = false,
