@@ -21,9 +21,11 @@ class WorldHomeScreenTest {
     @Test fun classicOffersGamifiedInTheSelectedAppLanguage() {
         var choice: Boolean? = null
         rule.setContent { ClassicSwitch("es", true, {}, { choice = it }) }
-        rule.onNodeWithText("2026").assertIsSelected()
-        rule.onNodeWithText("Prueba el inicio de 2027").assertIsDisplayed()
-        rule.onNodeWithText("2027").performClick()
+        rule.onNodeWithContentDescription("2026").assertIsSelected()
+        // The hint points at 🌍, and a screen reader hears it without the emoji.
+        rule.onNodeWithText("🌍 Prueba el inicio de 2027").assertIsDisplayed()
+            .assertContentDescriptionEquals("Prueba el inicio de 2027")
+        rule.onNodeWithContentDescription("2027").assertIsNotSelected().performClick()
         assertEquals(true, choice)
     }
 
@@ -47,8 +49,8 @@ class WorldHomeScreenTest {
                 onSettings = {}, onProgress = {},
             )
         }
-        rule.waitUntil(10000) { rule.onAllNodesWithText("2027").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("2027").assertIsSelected()
+        rule.waitUntil(10000) { rule.onAllNodesWithContentDescription("2027").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("2027").assertIsSelected()
         rule.onNodeWithText(strings.navCommunity).assertDoesNotExist()
         rule.onNodeWithText(strings.liveRideTitle).assertDoesNotExist()
         rule.onNodeWithText(strings.liveShareButton).assertDoesNotExist()
@@ -60,7 +62,7 @@ class WorldHomeScreenTest {
         rule.onNodeWithText("Walk").assertIsDisplayed().performClick()
         rule.onNodeWithText(strings.classicRecapReadyTitle).assertDoesNotExist()
         rule.onNodeWithContentDescription(strings.notifReadyForNextTripStartAction).assertIsDisplayed().performClick()
-        rule.onNodeWithText("2026").performClick()
+        rule.onNodeWithContentDescription("2026").performClick()
         assertEquals(1, starts)
         assertEquals(1, modes)
         assertEquals(false, choice)

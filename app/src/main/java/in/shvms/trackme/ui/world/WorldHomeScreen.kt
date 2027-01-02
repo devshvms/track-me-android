@@ -2,6 +2,7 @@ package `in`.shvms.trackme.ui.world
 
 import android.content.Context
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import `in`.shvms.trackme.data.local.dao.HomeDashboardRoutePoint
 import `in`.shvms.trackme.domain.UnitFormatter
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import `in`.shvms.trackme.domain.home.HomeDashboardSummary
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
 import kotlin.math.ceil
@@ -430,16 +432,32 @@ internal fun WorldHomeScreen(
     }
 }
 
+/** The Home toggle's two labels (shvm, 2 Jan 2027). Screen readers still say 2026 and 2027. */
+internal const val CLASSIC_HOME_EMOJI = "📊"
+internal const val WORLD_HOME_EMOJI = "🌍"
+
+/** Emoji ignore the text colour, so the view that isn't showing is dimmed instead. */
+@Composable
+private fun HomeViewLabel(world: Boolean, active: Boolean) {
+    Text(
+        text = if (world) WORLD_HOME_EMOJI else CLASSIC_HOME_EMOJI,
+        modifier = Modifier
+            .alpha(if (active) 1f else 0.55f)
+            .clearAndSetSemantics { contentDescription = if (world) "2027" else "2026" },
+        style = MaterialTheme.typography.labelLarge,
+        fontSize = 18.sp,
+    )
+}
 
 @Composable
-private fun ViewSwitch(world: Boolean, select: (Boolean) -> Unit) {
+internal fun ViewSwitch(world: Boolean, select: (Boolean) -> Unit) {
     Row(Modifier.background(ink, RoundedCornerShape(24.dp)).selectableGroup()) {
         for (option in listOf(false, true)) {
             val active = world == option
             Box(Modifier.background(if (active) glow else ink, RoundedCornerShape(24.dp))
                 .selectable(active, role = Role.RadioButton, onClick = { select(option) })
                 .sizeIn(minWidth = 56.dp, minHeight = 48.dp), contentAlignment = Alignment.Center) {
-                Text(if (option) "2027" else "2026", color = if (active) ink else Color.White)
+                HomeViewLabel(world = option, active = active)
             }
         }
     }
@@ -450,8 +468,6 @@ internal fun ClassicSwitch(language: String, hint: Boolean, dismiss: () -> Unit,
     val isLight = MaterialTheme.colorScheme.background.red > 0.5f
     val track = if (isLight) Color(0xFFE5ECF2) else Color(0xFF1E293B)
     val activeBg = if (isLight) Color.White else Color(0xFF334155)
-    val activeFg = if (isLight) Color(0xFF0F172A) else Color.White
-    val inactiveFg = if (isLight) Color(0xFF475569) else Color(0xFFCBD5E1)
     Column(
         Modifier
             .fillMaxWidth()
@@ -475,18 +491,16 @@ internal fun ClassicSwitch(language: String, hint: Boolean, dismiss: () -> Unit,
                         .sizeIn(minWidth = 64.dp, minHeight = 40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (option) "2027" else "2026",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (active) activeFg else inactiveFg,
-                        )
+                        HomeViewLabel(world = option, active = active)
                     }
                 }
             }
         }
         if (hint) {
-            TextButton(onClick = { select(true) }) { Text(`in`.shvms.trackme.ui.localization.getAppStrings(language).worldTryHome) }
+            val hintText = `in`.shvms.trackme.ui.localization.getAppStrings(language).worldTryHome
+            TextButton(onClick = { select(true) }) {
+                Text("$WORLD_HOME_EMOJI $hintText", Modifier.semantics { contentDescription = hintText })
+            }
             LaunchedEffect(language) { delay(6000); dismiss() }
         }
     }
