@@ -116,6 +116,9 @@ class TrackingService : Service() {
 
     /** Only registered when no ride stream is open. See [PresenceStreamPolicy]. */
     private var presenceStreamActive = false
+
+    /** Ride ends still being saved. The service must outlive them: see [finishRideEnd]. */
+    private val rideEndsInProgress = java.util.concurrent.atomic.AtomicInteger(0)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pointWriteChain = OrderedWriteChain(serviceScope)
     private var currentState = TrackingState.IDLE
@@ -1085,8 +1088,7 @@ class TrackingService : Service() {
                     currentState == TrackingState.IDLE &&
                     PresenceStreamPolicy.canStopService(currentState, presenceMode)
                 ) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    stopServiceIfUnused()
                 }
             }
             ACTION_STOP_SERVICE -> {
@@ -1297,8 +1299,15 @@ class TrackingService : Service() {
             if (currentState == TrackingState.IDLE) {
                 if (dwellDetector.state == DwellState.STANDBY_WAITING_FOR_NEXT_TRIP) {
                     buildStandbyNotification()
-                } else {
+                } else if (groupSessionManager.state.value.isActive) {
                     buildPresenceNotification()
+                } else {
+                    // The group ended first. The service needs some notice for the moment it takes to
+                    // stop, and it must not claim to be sharing or recording.
+                    NotificationCompat.Builder(this, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_notification_trackme)
+                        .setContentTitle(getString(R.string.app_name))
+                        .build()
                 }
             } else {
                 getNotification(
@@ -1321,6 +1330,12 @@ class TrackingService : Service() {
         // app is visible is the ONLY thing keeping location flowing once the user switches away.
         if (!ensureForegroundForPresence()) return
 
+        // The group can end while this command waits its turn.
+        if (!groupSessionManager.state.value.isActive) {
+            presenceMode = false
+            stopServiceIfUnused()
+            return
+        }
         if (presenceMode) {
             reconcileLocationStreams()
             return
@@ -1336,26 +1351,25 @@ class TrackingService : Service() {
      * affect the user's own ride).
      */
     private fun stopGroupPresence() {
-        // Same contract. TrackMeApp uses startService() for stop, but a stray
-        // startForegroundService() from anywhere must not be able to kill the app.
-        if (!ensureForegroundForPresence()) return
-
-        if (!presenceMode) {
-            if (PresenceStreamPolicy.canStopService(currentState, presenceMode = false)) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
-            return
-        }
+        // No promotion to the foreground here. TrackMeApp sends this with startService(), and only to
+        // a service that is running, so there is no five-second promise to keep. Promoting used to
+        // post "Sharing your location with your group" at the very moment the sharing had ended.
         presenceMode = false
         reconcileLocationStreams()
+        if (!stopServiceIfUnused()) postTrackingNotification(force = true)
+    }
 
-        if (PresenceStreamPolicy.canStopService(currentState, presenceMode)) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        } else {
-            postTrackingNotification(force = true)
-        }
+    /**
+     * Stops the service when neither a ride nor a group needs it.
+     *
+     * A ride that is still being saved needs it: onDestroy() cancels the scope it is saved in. The
+     * notice goes at once, and [finishRideEnd] stops the service when the ride is safe.
+     */
+    private fun stopServiceIfUnused(): Boolean {
+        if (!PresenceStreamPolicy.canStopService(currentState, presenceMode)) return false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (rideEndsInProgress.get() == 0) stopSelf()
+        return true
     }
 
     /**
@@ -1534,7 +1548,7 @@ class TrackingService : Service() {
         activeRideId = null
         updateState(TrackingState.IDLE)
         isTimerEnabled = false
-        stopSelf()
+        if (rideEndsInProgress.get() == 0) stopSelf()
     }
 
     /**
@@ -1688,25 +1702,18 @@ class TrackingService : Service() {
             snapshotAndClearLiveShareIntervals(System.currentTimeMillis())
         }
 
-        // Release the ride BEFORE publishing IDLE. §0 contract 2 makes "observed IDLE" mean
-        // "nothing is being recorded", so the id has to be gone by the time that claim is made —
-        // otherwise the honest state and the published state disagree for the width of this
-        // function, which is exactly the shape of the §2(b) defect.
-        currentRideId = null
-        activeRideId = null
-        updateState(TrackingState.IDLE)
+        val sharing = endSharingWithRide(
+            reason = "Ride ended by user.",
+            stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+            distanceMeters = finalDistance,
+        )
+        releaseRideAndPublishIdle()
 
-        trackingManager.reset()
-        rideDuration = 0L
-        elapsedWallClockDuration = 0L
-        lastLocation = null
-        setPersistedActiveSession(false)
-        setPersistedPausedSession(false)
-        
         // §2.6: "Stopping a ride does not leave the group — the member keeps seeing others and
         // keeps sharing presence until they explicitly leave or the group ends." So ending a ride
         // hands the foreground service over to presence rather than tearing it down. Ride cleanup
         // below is unchanged either way: a group must never affect the user's own ride (§8).
+        // A Live ride hosted here has just ended with the ride, so it is not one of those groups.
         val keepAliveForPresence = !PresenceStreamPolicy.canStopService(TrackingState.IDLE, presenceMode)
         if (keepAliveForPresence) {
             reconcileLocationStreams()
@@ -1715,7 +1722,7 @@ class TrackingService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
 
-        serviceScope.launch {
+        finishRideEnd {
             // Location and pause callbacks persist asynchronously. Drain the ordered snapshot and
             // attempt local ride finalization BEFORE waiting on the Live Share /stop network call.
             // If saving throws a non-cancellation error, surface SAVE_FAILED and still stop the
@@ -1731,6 +1738,7 @@ class TrackingService : Service() {
                             discardNearEmptyRide = discardNearEmptyRide,
                             pruneAfterTimestampEpochMs = pruneAfterTimestampEpochMs,
                             liveShareIntervals = capturedLiveShareIntervals,
+                            groupAtRideEnd = sharing.group,
                             trackingV2Live = trackingV2Live,
                             trackingV2Final = trackingV2Final,
                             trackingV1Diagnostics = trackingV1Diagnostics,
@@ -1743,17 +1751,8 @@ class TrackingService : Service() {
             coordinateRideEndFinalization(
                 awaitPendingWrites = { pointWriteChain.awaitPending() },
                 finalizeRide = finalizeAction,
-                shouldStopLiveShare = {
-                    liveShareManager.state.value.status == LiveShareStatus.ACTIVE ||
-                        liveShareManager.state.value.stopOnRideEnd
-                },
-                stopLiveShare = {
-                    liveShareManager.stopSession(
-                        reason = "Ride ended by user.",
-                        stopKind = LiveShareStopKind.RIDER_CONFIRMED,
-                        distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
-                    )
-                },
+                shouldStopLiveShare = { sharing.stop != null },
+                stopLiveShare = { deliverStop(sharing) },
                 onSaveFailure = { error ->
                     val app = application as? TrackMeApp
                     app?.errorLogger?.log("Ride finalization failed on manual stop")
@@ -1777,9 +1776,80 @@ class TrackingService : Service() {
                 isGroupLive = groupNow.isActive,
                 isRideActive = false,
             )
+            // The group can end between reading it and posting the notice.
+            if (!groupSessionManager.state.value.isActive) GroupPresenceNotifier.cancel(this@TrackingService)
+        }
+    }
 
-            if (!keepAliveForPresence) {
-                stopSelf()
+    /** What was being shared when a ride ended, read before [endSharingWithRide] closed it. */
+    private class SharingAtRideEnd(
+        val group: `in`.shvms.trackme.data.remote.GroupSessionState,
+        val stop: LiveShareManager.StoredStop?,
+    )
+
+    /**
+     * The first step of every ride end (SCOPE 1.9.9 E1): stop sharing on this phone, before the ride
+     * is saved, before [presenceMode] decides whether the service stays, and before any notice. It
+     * needs no network. The server is told by [deliverStop], after the ride is safe.
+     *
+     * Ends the live share and a Live ride hosted here. A group this phone joined, or an older group
+     * with no Live ride behind it, goes on until the rider leaves it.
+     */
+    private fun endSharingWithRide(
+        reason: String,
+        stopKind: LiveShareStopKind,
+        distanceMeters: Double? = null,
+        notifyWatchersOnEndOverride: Boolean? = null,
+    ): SharingAtRideEnd {
+        val group = groupSessionManager.state.value
+        val stop = try {
+            (application as TrackMeApp).liveRideManager.closeForRideEnd(
+                reason = reason,
+                stopKind = stopKind,
+                distanceKm = distanceMeters?.takeIf { it > 0.0 }?.let { it / 1000.0 },
+                notifyWatchersOnEndOverride = notifyWatchersOnEndOverride,
+            )
+        } catch (e: Exception) {
+            // Whatever goes wrong with sharing, the ride below must still be saved.
+            (application as? TrackMeApp)?.errorLogger?.recordException(e)
+            null
+        }
+        if (!groupSessionManager.state.value.isActive) presenceMode = false
+        return SharingAtRideEnd(group, stop)
+    }
+
+    private suspend fun deliverStop(sharing: SharingAtRideEnd): Result<Unit> =
+        sharing.stop?.let { liveShareManager.deliverStop(it) } ?: Result.success(Unit)
+
+    /**
+     * Release the ride BEFORE publishing IDLE. §0 contract 2 makes "observed IDLE" mean "nothing is
+     * being recorded", so the id has to be gone by the time that claim is made — otherwise the honest
+     * state and the published state disagree for the width of this function, which is exactly the
+     * shape of the §2(b) defect.
+     */
+    private fun releaseRideAndPublishIdle() {
+        currentRideId = null
+        activeRideId = null
+        updateState(TrackingState.IDLE)
+        trackingManager.reset()
+        rideDuration = 0L
+        elapsedWallClockDuration = 0L
+        lastLocation = null
+        setPersistedActiveSession(false)
+        setPersistedPausedSession(false)
+    }
+
+    /** Saves the ride that just ended, then stops the service if nothing else needs it by then. */
+    private fun finishRideEnd(block: suspend () -> Unit) {
+        rideEndsInProgress.incrementAndGet()
+        serviceScope.launch {
+            try {
+                block()
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+                    rideEndsInProgress.decrementAndGet()
+                    stopServiceIfUnused()
+                }
             }
         }
     }
@@ -1843,29 +1913,17 @@ class TrackingService : Service() {
         stillnessStartedAtMillis = null
         forgottenRideAsked = false
 
-        currentRideId = null
-        activeRideId = null
-        updateState(TrackingState.IDLE)
-        trackingManager.reset()
-        rideDuration = 0L
-        elapsedWallClockDuration = 0L
-        lastLocation = null
-        setPersistedActiveSession(false)
-        setPersistedPausedSession(false)
         snapshotAndClearLiveShareIntervals(System.currentTimeMillis())
+        val sharing = endSharingWithRide(
+            reason = "Indoor test discarded to arm hands-free auto-start.",
+            stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+            notifyWatchersOnEndOverride = false,
+        )
+        releaseRideAndPublishIdle()
 
-        serviceScope.launch {
+        finishRideEnd {
             pointWriteChain.awaitPending()
-            if (liveShareManager.state.value.status == LiveShareStatus.ACTIVE ||
-                liveShareManager.state.value.status == LiveShareStatus.STARTING ||
-                liveShareManager.state.value.stopOnRideEnd
-            ) {
-                liveShareManager.stopSession(
-                    reason = "Indoor test discarded to arm hands-free auto-start.",
-                    stopKind = LiveShareStopKind.RIDER_CONFIRMED,
-                    notifyWatchersOnEndOverride = false,
-                )
-            }
+            deliverStop(sharing)
             rideDao.deletePointsForRide(rideId)
             rideDao.deleteRide(rideId)
             trackingManager.resetTrackingV2()
@@ -1935,17 +1993,14 @@ class TrackingService : Service() {
         val finalElapsedDuration = elapsedWallClockDuration
         val capturedLiveShareIntervals = snapshotAndClearLiveShareIntervals(System.currentTimeMillis())
 
-        currentRideId = null
-        activeRideId = null
-        updateState(TrackingState.IDLE)
-        trackingManager.reset()
-        rideDuration = 0L
-        elapsedWallClockDuration = 0L
-        lastLocation = null
-        setPersistedActiveSession(false)
-        setPersistedPausedSession(false)
+        val sharing = endSharingWithRide(
+            reason = "Ride auto-ended.",
+            stopKind = LiveShareStopKind.AUTO_DWELL_ENDED,
+            distanceMeters = finalDistance,
+        )
+        releaseRideAndPublishIdle()
 
-        serviceScope.launch {
+        finishRideEnd {
             coordinateRideEndFinalization(
                 awaitPendingWrites = { pointWriteChain.awaitPending() },
                 finalizeRide = {
@@ -1959,22 +2014,14 @@ class TrackingService : Service() {
                         autoEndDwellMinutes = autoEndDwellMinutes,
                         wasGpsThrottledAtAutoEnd = wasGpsThrottledAtAutoEnd,
                         liveShareIntervals = capturedLiveShareIntervals,
+                        groupAtRideEnd = sharing.group,
                         trackingV2Live = trackingV2Live,
                         trackingV2Final = trackingV2Final,
                         trackingV1Diagnostics = trackingV1Diagnostics,
                     )
                 },
-                shouldStopLiveShare = {
-                    liveShareManager.state.value.status == LiveShareStatus.ACTIVE ||
-                        liveShareManager.state.value.stopOnRideEnd
-                },
-                stopLiveShare = {
-                    liveShareManager.stopSession(
-                        reason = "Ride auto-ended.",
-                        stopKind = LiveShareStopKind.AUTO_DWELL_ENDED,
-                        distanceKm = if (finalDistance > 0.0) finalDistance / 1000.0 else null,
-                    )
-                },
+                shouldStopLiveShare = { sharing.stop != null },
+                stopLiveShare = { deliverStop(sharing) },
                 onSaveFailure = { error ->
                     val app = application as? TrackMeApp
                     app?.errorLogger?.log("Ride finalization failed on auto-end")
@@ -2032,8 +2079,7 @@ class TrackingService : Service() {
             reconcileLocationStreams()
             postTrackingNotification(force = true)
         } else {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopServiceIfUnused()
         }
     }
 
@@ -2105,8 +2151,7 @@ class TrackingService : Service() {
             reconcileLocationStreams()
             postTrackingNotification(force = true)
         } else {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopServiceIfUnused()
         }
     }
 
@@ -2763,6 +2808,7 @@ class TrackingService : Service() {
         autoEndDwellMinutes: Int? = null,
         wasGpsThrottledAtAutoEnd: Boolean = false,
         liveShareIntervals: List<`in`.shvms.trackme.domain.live.LiveShareInterval> = emptyList(),
+        groupAtRideEnd: `in`.shvms.trackme.data.remote.GroupSessionState = groupSessionManager.state.value,
         trackingV2Live: TrackingV2Snapshot? = null,
         trackingV2Final: TrackingV2Snapshot? = null,
         trackingV1Diagnostics: TrackingV1DebugDiagnostics = TrackingV1DebugDiagnostics(),
@@ -2771,7 +2817,7 @@ class TrackingService : Service() {
             finalizeRideHoldingAwards(
                 rideId, finalDistance, finalDuration, finalElapsedDuration, discardNearEmptyRide,
                 pruneAfterTimestampEpochMs, autoEndDwellMinutes, wasGpsThrottledAtAutoEnd,
-                liveShareIntervals, trackingV2Live, trackingV2Final, trackingV1Diagnostics,
+                liveShareIntervals, groupAtRideEnd, trackingV2Live, trackingV2Final, trackingV1Diagnostics,
             )
         }
         val sync = (application as? TrackMeApp)?.achievementSync
@@ -2788,6 +2834,7 @@ class TrackingService : Service() {
         autoEndDwellMinutes: Int?,
         wasGpsThrottledAtAutoEnd: Boolean,
         liveShareIntervals: List<`in`.shvms.trackme.domain.live.LiveShareInterval>,
+        groupAtRideEnd: `in`.shvms.trackme.data.remote.GroupSessionState,
         trackingV2Live: TrackingV2Snapshot?,
         trackingV2Final: TrackingV2Snapshot?,
         trackingV1Diagnostics: TrackingV1DebugDiagnostics,
@@ -2906,9 +2953,9 @@ class TrackingService : Service() {
             // rider means by "how many of us rode". Only ever grows, and only while the ride was
             // already marked as a group ride -- joining a group after a solo ride does not
             // retroactively make it one.
-            val groupAtEnd = groupSessionManager.state.value
-            val groupRiderCount = if (ride.wasGroupRide && groupAtEnd.isActive) {
-                maxOf(ride.groupRiderCount ?: 0, groupAtEnd.roster.size).takeIf { it > 0 }
+            // As it stood when the ride ended: a Live ride hosted here is closed by now.
+            val groupRiderCount = if (ride.wasGroupRide && groupAtRideEnd.isActive) {
+                maxOf(ride.groupRiderCount ?: 0, groupAtRideEnd.roster.size).takeIf { it > 0 }
             } else {
                 ride.groupRiderCount
             }

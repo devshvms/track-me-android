@@ -11,7 +11,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -378,6 +377,9 @@ internal class SharedPreferencesActiveLiveShareSessionStore(
     }
 }
 
+/** The ride ended while its share was still starting, so the share was ended instead of shown. */
+class RideEndedBeforeShareException : Exception("The ride ended before sharing started.")
+
 private data class LatestLocationAttempt(
     val generation: Long,
     val seq: Long,
@@ -448,7 +450,12 @@ class LiveShareManager internal constructor(
     internal fun presenceTrack(sessionId: String?): PresenceTrack =
         presence?.takeIf { sessionId != null && it.first == sessionId }?.second ?: PresenceTrack()
     val state: StateFlow<LiveShareState> = _state.asStateFlow()
-    private val stopMutex = Mutex()
+    /**
+     * Guards the on-device half of every end, and the moment a new share becomes active. A plain lock,
+     * because a ride end cannot wait for a coroutine: see [closeForRideEnd].
+     */
+    private val stopLock = Any()
+    private val rideEnds = AtomicLong(0L)
     private val pendingRetryMutex = Mutex()
     private val activeSessionGeneration = AtomicLong(0L)
     private val locationSequence = AtomicLong(0L)
@@ -706,7 +713,11 @@ class LiveShareManager internal constructor(
         sharedWatcherNames: List<String> = emptyList(),
         notifyWatchersOnEnd: Boolean = true,
         liveRide: PairedStartRequest? = null,
+        rideEndMark: Long = rideEndMark(),
     ): Result<LiveShareState> = withContext(Dispatchers.IO) {
+        if (stopOnRideEnd && rideEnds.get() != rideEndMark) {
+            return@withContext Result.failure(RideEndedBeforeShareException())
+        }
         _state.value = _state.value.copy(
             status = LiveShareStatus.STARTING,
             isLiveSharePrimary = isLiveSharePrimary,
@@ -766,9 +777,24 @@ class LiveShareManager internal constructor(
                     allowsJoining = !isPaired,
                     pairedRelayGone = false,
                 )
-                restoredPendingRideAttachment = false
-                persistActiveSession(newState)
-                _state.value = newState
+                val lateStop = synchronized(stopLock) {
+                    restoredPendingRideAttachment = false
+                    persistActiveSession(newState)
+                    _state.value = newState
+                    // The ride this share belongs to ended while the server was answering.
+                    if (stopOnRideEnd && rideEnds.get() != rideEndMark) {
+                        storeStopLocked(
+                            reason = "Ride ended while sharing was starting.",
+                            stopKind = LiveShareStopKind.RIDER_CONFIRMED,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                if (lateStop != null) {
+                    deliverStop(lateStop)
+                    return@withContext Result.failure(RideEndedBeforeShareException())
+                }
 
                 onSessionStartedTelemetry(parsed.sessionId, 0)
                 if (notifyWatchersOnEnd && parsed.notifiedWatchersCount > 0) {
@@ -1199,6 +1225,12 @@ class LiveShareManager internal constructor(
         }
     }
 
+    /** What ending a share on this phone left for the network; [deliverStop] sends it. */
+    internal class StoredStop(
+        val pending: PendingLiveShareStop?,
+        val inFlight: CompletableDeferred<Result<Unit>>?,
+    )
+
     suspend fun stopSession(
         reason: String? = null,
         stopKind: LiveShareStopKind = LiveShareStopKind.RIDER_CONFIRMED,
@@ -1208,76 +1240,108 @@ class LiveShareManager internal constructor(
         expectedGeneration: Long? = null,
         markPairedRelayGone: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        var inFlightForPrevious: CompletableDeferred<Result<Unit>>? = null
-        val pending = withContext(NonCancellable) {
-            stopMutex.withLock {
-                val currentState = _state.value
-                if (expectedSessionId != null && currentState.sessionId != expectedSessionId) {
-                    return@withLock null to Result.failure<Unit>(IllegalStateException("Stale session"))
-                }
-                if (expectedGeneration != null && activeSessionGeneration.get() != expectedGeneration) {
-                    return@withLock null to Result.failure<Unit>(IllegalStateException("Stale session generation"))
-                }
-                val activeSessionId = currentState.sessionId
-                if (activeSessionId == null ||
-                    (currentState.status != LiveShareStatus.ACTIVE && currentState.status != LiveShareStatus.ERROR)
-                ) {
-                    inFlightForPrevious = lastStoppedSessionId?.let { inFlightStops[it] }
-                    activeSessionStore.clear()
-                    _state.value = LiveShareState(
-                        status = LiveShareStatus.IDLE,
-                        pairedRelayGone = markPairedRelayGone || currentState.pairedRelayGone,
-                    )
-                    return@withLock null to null
-                }
-
-                val effectiveNotifyOnEnd = (notifyWatchersOnEndOverride ?: currentState.notifyWatchersOnEnd) &&
-                    stopKind == LiveShareStopKind.RIDER_CONFIRMED
-                val durationSecs = currentState.startedAt?.let {
-                    java.time.Duration.between(it, Instant.now()).seconds.coerceAtLeast(0L)
-                } ?: 0L
-                val expiresAtMillis = currentState.expiresAt?.toEpochMilli()
-                    ?: (System.currentTimeMillis() + 86_400_000L)
-
-                val created = PendingLiveShareStop(
-                    sessionId = activeSessionId,
-                    reason = reason,
-                    stopKind = stopKind,
-                    notifyWatchersOnEnd = effectiveNotifyOnEnd,
-                    distanceKm = distanceKm,
-                    durationSecs = durationSecs,
-                    notifiedWatchersCount = currentState.notifiedWatchersCount,
-                    expiresAtMillis = expiresAtMillis,
-                )
-                // Crash-safe ordering: durably persist the pending stop handle BEFORE clearing
-                // active_session so a process kill between writes leaves both records on disk
-                // (where restore() gives pendingStopStore precedence) rather than losing both.
-                activeSessionGeneration.incrementAndGet()
-                restoredPendingRideAttachment = false
-                clearPresenceIfSession(activeSessionId)
-                pendingStopStore.upsert(created)
-                activeSessionStore.clear()
-                lastStoppedSessionId = activeSessionId
-                _state.value = LiveShareState(
-                    status = LiveShareStatus.IDLE,
-                    pairedRelayGone = markPairedRelayGone,
-                )
-                created to null
+        val stored = synchronized(stopLock) {
+            if (expectedSessionId != null && _state.value.sessionId != expectedSessionId) {
+                return@withContext Result.failure(IllegalStateException("Stale session"))
             }
+            if (expectedGeneration != null && activeSessionGeneration.get() != expectedGeneration) {
+                return@withContext Result.failure(IllegalStateException("Stale session generation"))
+            }
+            storeStopLocked(reason, stopKind, notifyWatchersOnEndOverride, distanceKm, markPairedRelayGone)
+        }
+        deliverStop(stored)
+    }
+
+    /** Taken before a share starts; a later ride end makes it stale and the start is undone. */
+    internal fun rideEndMark(): Long = rideEnds.get()
+
+    /**
+     * The ride has ended: ends its share on this phone, now and without the network, so it can run
+     * before the ride is saved. Pass the result to [deliverStop] once the ride is safe. If the app
+     * dies in between, [restore] finds the stored stop and sends it.
+     *
+     * Returns null when nothing was being shared.
+     */
+    internal fun closeForRideEnd(
+        reason: String,
+        stopKind: LiveShareStopKind,
+        distanceKm: Double? = null,
+        notifyWatchersOnEndOverride: Boolean? = null,
+    ): StoredStop? = synchronized(stopLock) {
+        rideEnds.incrementAndGet()
+        val current = _state.value
+        val sharing = current.status == LiveShareStatus.ACTIVE ||
+            current.status == LiveShareStatus.STARTING ||
+            current.stopOnRideEnd
+        if (sharing) storeStopLocked(reason, stopKind, notifyWatchersOnEndOverride, distanceKm) else null
+    }
+
+    /** The on-device half of [stopSession], for a caller with more to end before the network. */
+    internal fun storeStop(reason: String?, stopKind: LiveShareStopKind): StoredStop =
+        synchronized(stopLock) { storeStopLocked(reason, stopKind) }
+
+    private fun storeStopLocked(
+        reason: String?,
+        stopKind: LiveShareStopKind,
+        notifyWatchersOnEndOverride: Boolean? = null,
+        distanceKm: Double? = null,
+        markPairedRelayGone: Boolean = false,
+    ): StoredStop {
+        val currentState = _state.value
+        val activeSessionId = currentState.sessionId
+        if (activeSessionId == null ||
+            (currentState.status != LiveShareStatus.ACTIVE && currentState.status != LiveShareStatus.ERROR)
+        ) {
+            activeSessionStore.clear()
+            _state.value = LiveShareState(
+                status = LiveShareStatus.IDLE,
+                pairedRelayGone = markPairedRelayGone || currentState.pairedRelayGone,
+            )
+            return StoredStop(pending = null, inFlight = lastStoppedSessionId?.let { inFlightStops[it] })
         }
 
-        val immediateFailure = pending.second
-        if (immediateFailure != null) {
-            return@withContext immediateFailure
-        }
-        val created = pending.first
-        if (created == null) {
-            return@withContext inFlightForPrevious?.await() ?: Result.success(Unit)
-        }
-        return@withContext try {
-            executeStopWithDeduplication(created)
+        val effectiveNotifyOnEnd = (notifyWatchersOnEndOverride ?: currentState.notifyWatchersOnEnd) &&
+            stopKind == LiveShareStopKind.RIDER_CONFIRMED
+        val durationSecs = currentState.startedAt?.let {
+            java.time.Duration.between(it, Instant.now()).seconds.coerceAtLeast(0L)
+        } ?: 0L
+        val expiresAtMillis = currentState.expiresAt?.toEpochMilli()
+            ?: (System.currentTimeMillis() + 86_400_000L)
+
+        val created = PendingLiveShareStop(
+            sessionId = activeSessionId,
+            reason = reason,
+            stopKind = stopKind,
+            notifyWatchersOnEnd = effectiveNotifyOnEnd,
+            distanceKm = distanceKm,
+            durationSecs = durationSecs,
+            notifiedWatchersCount = currentState.notifiedWatchersCount,
+            expiresAtMillis = expiresAtMillis,
+        )
+        // Crash-safe ordering: durably persist the pending stop handle BEFORE clearing
+        // active_session so a process kill between writes leaves both records on disk
+        // (where restore() gives pendingStopStore precedence) rather than losing both.
+        activeSessionGeneration.incrementAndGet()
+        restoredPendingRideAttachment = false
+        clearPresenceIfSession(activeSessionId)
+        pendingStopStore.upsert(created)
+        activeSessionStore.clear()
+        lastStoppedSessionId = activeSessionId
+        _state.value = LiveShareState(
+            status = LiveShareStatus.IDLE,
+            pairedRelayGone = markPairedRelayGone,
+        )
+        return StoredStop(pending = created, inFlight = null)
+    }
+
+    /** Sends a stop that is already stored on this phone, and keeps retrying it if it does not get through. */
+    internal suspend fun deliverStop(stored: StoredStop): Result<Unit> = withContext(Dispatchers.IO) {
+        val pending = stored.pending
+            ?: return@withContext stored.inFlight?.await() ?: Result.success(Unit)
+        try {
+            executeStopWithDeduplication(pending)
         } finally {
-            if (pendingStopStore.contains(created.sessionId)) {
+            if (pendingStopStore.contains(pending.sessionId)) {
                 schedulePendingStopRetry()
             }
         }

@@ -130,6 +130,10 @@ data class GroupSessionState(
         get() = status == GroupSessionStatus.PREPARING ||
             status == GroupSessionStatus.LIVE ||
             status == GroupSessionStatus.DEGRADED
+
+    /** An open group that belongs to a Live ride this phone hosts. It lives only as long as that ride. */
+    val isHostedLiveRide: Boolean
+        get() = isActive && isLeader && !liveSessionId.isNullOrBlank()
 }
 
 /**
@@ -309,6 +313,26 @@ class GroupSessionManager internal constructor(
     @Volatile private var demandSyncSuspended: Boolean = false
 
     private var syncJob: Job? = null
+
+    /**
+     * Guards the session's state, key and stored record. A reply that arrives after the session was
+     * closed must not write it back: that would put the phone back into a group it has left.
+     */
+    private val sessionLock = Any()
+
+    /** Applies [change] only while the session it was made for is still open. */
+    private inline fun updateOpenSession(
+        groupId: String?,
+        change: (GroupSessionState) -> GroupSessionState,
+    ): Boolean = synchronized(sessionLock) {
+        val now = _state.value
+        if (!now.isActive || now.groupId != groupId) {
+            false
+        } else {
+            _state.value = change(now)
+            true
+        }
+    }
 
     // --- Session restore ------------------------------------------------------------------------
 
@@ -521,8 +545,10 @@ class GroupSessionManager internal constructor(
         val current = _state.value
         if (!current.isActive) return
         if (enabled) {
-            if (current.isDemandSyncSuspended) {
-                _state.value = current.copy(isDemandSyncSuspended = false)
+            if (current.isDemandSyncSuspended &&
+                !updateOpenSession(current.groupId) { it.copy(isDemandSyncSuspended = false) }
+            ) {
+                return
             }
             if (demandSyncSuspended || syncJob?.isActive != true) {
                 demandSyncSuspended = false
@@ -541,25 +567,58 @@ class GroupSessionManager internal constructor(
                 } else {
                     current.roster.take(1)
                 }
-                _state.value = current.copy(
-                    status = GroupSessionStatus.LIVE,
-                    positions = emptyList(),
-                    statuses = emptyList(),
-                    roster = soloRoster,
-                    consecutiveFailures = 0,
-                    degradedSince = null,
-                    lastSyncFailureKind = null,
-                    isDemandSyncSuspended = true,
-                )
+                updateOpenSession(current.groupId) {
+                    current.copy(
+                        status = GroupSessionStatus.LIVE,
+                        positions = emptyList(),
+                        statuses = emptyList(),
+                        roster = soloRoster,
+                        consecutiveFailures = 0,
+                        degradedSince = null,
+                        lastSyncFailureKind = null,
+                        isDemandSyncSuspended = true,
+                    )
+                }
             }
         }
     }
 
     /** Tears down a paired session locally after `/api/track/<id>/stop` atomically removed server keys. */
     suspend fun clearPairedSessionLocally(reason: String = "leader_ended") {
+        if (closeHostedLiveRide(reason)) return
         demandSyncSuspended = false
         emitSessionMetrics(_state.value, leftDeliberately = false, reason = reason)
         teardown()
+    }
+
+    /**
+     * Ends the group behind a Live ride this phone hosts, on this phone, without the network
+     * (SCOPE 1.9.9 E1). The host's `/api/track/<id>/stop` deletes the group on the server, so there is
+     * nothing else to send. Does nothing for a group this phone joined, or for a group with no Live
+     * ride behind it: the rider leaves those themself.
+     *
+     * Model: iOS `GroupRideManager.pairedLiveShareStopped`.
+     *
+     * @return true when a hosted group was open and is now closed.
+     */
+    fun closeHostedLiveRide(reason: String = "leader_ended"): Boolean {
+        val closed = synchronized(sessionLock) {
+            val session = _state.value
+            if (!session.isHostedLiveRide) return false
+            demandSyncSuspended = false
+            _endNotice.value = null
+            undoJob?.cancel()
+            undoJob = null
+            // Cancelled, not joined: a request in flight may take 30 s to give up. Its reply is
+            // dropped by [updateOpenSession].
+            syncJob?.cancel()
+            syncJob = null
+            store.clear()
+            clearLocal()
+            session
+        }
+        emitSessionMetrics(closed, leftDeliberately = false, reason = reason)
+        return true
     }
 
     suspend fun joinByCode(
@@ -816,11 +875,13 @@ class GroupSessionManager internal constructor(
             )
             // Applied locally at once rather than waiting a sync: the leader just pressed save, and
             // a UI that ignores that for ten seconds reads as the edit having failed.
-            _state.value = _state.value.copy(
-                destinationLat = destinationLat,
-                destinationLng = destinationLng,
-                startAtMillis = startAtMillis,
-            )
+            updateOpenSession(groupId) {
+                it.copy(
+                    destinationLat = destinationLat,
+                    destinationLng = destinationLng,
+                    startAtMillis = startAtMillis,
+                )
+            }
             // The estimator is bound to a fixed destination, so a change invalidates it.
             destinationProgress = null
             // `group_created` froze both of these as they stood at creation, so a group that gains
@@ -856,10 +917,12 @@ class GroupSessionManager internal constructor(
                 AppConfig.GROUP_REMOVE_ENDPOINT,
                 JSONObject().put("groupId", groupId).put("uid", uid).toString(),
             )
-            _state.value = _state.value.copy(
-                roster = _state.value.roster.filterNot { it.uid == uid },
-                positions = _state.value.positions.filterNot { it.uid == uid },
-            )
+            updateOpenSession(groupId) { now ->
+                now.copy(
+                    roster = now.roster.filterNot { it.uid == uid },
+                    positions = now.positions.filterNot { it.uid == uid },
+                )
+            }
             // Count only, after the roster has shrunk. Never the uid — §9 forbids any member
             // relationship, and who removed whom is precisely that.
             AnalyticsManager.trackGroupMemberRemoved(_state.value.roster.size)
@@ -896,18 +959,20 @@ class GroupSessionManager internal constructor(
                 val committedRev = json?.optInt("rev", -1) ?: -1
                 val metaCommitted = json?.optBoolean("metaUpdated", false) ?: false
 
-                _state.value = _state.value.copy(
-                    status = GroupSessionStatus.LIVE,
-                    expiresAtMillis = restarted.takeIf { it > 0L } ?: _state.value.expiresAtMillis,
-                    rev = committedRev.takeIf { it >= 0 } ?: _state.value.rev,
-                    // Only claim the start time locally once the relay says it committed it. An
-                    // optimistic write here would show a start time the group never received.
-                    startAtMillis = if (metaCommitted && startMeta != null) {
-                        startMeta.startAtMillis
-                    } else {
-                        _state.value.startAtMillis
-                    },
-                )
+                updateOpenSession(groupId) {
+                    it.copy(
+                        status = GroupSessionStatus.LIVE,
+                        expiresAtMillis = restarted.takeIf { at -> at > 0L } ?: it.expiresAtMillis,
+                        rev = committedRev.takeIf { rev -> rev >= 0 } ?: it.rev,
+                        // Only claim the start time locally once the relay says it committed it. An
+                        // optimistic write here would show a start time the group never received.
+                        startAtMillis = if (metaCommitted && startMeta != null) {
+                            startMeta.startAtMillis
+                        } else {
+                            it.startAtMillis
+                        },
+                    )
+                }
                 AnalyticsManager.trackGroupStarted(_state.value.roster.size)
             }
             Result.success(Unit)
@@ -943,7 +1008,7 @@ class GroupSessionManager internal constructor(
             markSharing(false)
             return
         }
-        pendingPosition = try {
+        val sealed = try {
             GroupCrypto.seal(
                 key,
                 GroupWire.encodePosition(lat, lng, speedMps, headingDeg, batteryPercent, moving, riding),
@@ -952,6 +1017,8 @@ class GroupSessionManager internal constructor(
         } catch (e: Exception) {
             null
         }
+        // Closed while this was being sealed: drop it, so it can never wait for the next group.
+        synchronized(sessionLock) { pendingPosition = sealed.takeIf { groupKey === key } }
         markSharing(pendingPosition != null)
     }
 
@@ -1123,7 +1190,7 @@ class GroupSessionManager internal constructor(
         val parsed = RiderStatusCodec.parse(code)
         val holdMillis = if (parsed?.isAlert == true) ALERT_UNDO_WINDOW_MS else 0L
         pendingStatusOp = if (holdMillis > 0L) "" else "set"
-        _state.value = _state.value.copy(selfStatusCode = code, selfStatusAcknowledged = false)
+        updateOpenSession(_state.value.groupId) { it.copy(selfStatusCode = code, selfStatusAcknowledged = false) }
         persistStatus(code)
         parsed?.let { AnalyticsManager.trackGroupStatusSet(it.severity.digit) }
 
@@ -1150,7 +1217,7 @@ class GroupSessionManager internal constructor(
         pendingStatusOp = ""
         selfStatusSetAtElapsed = 0L
         selfStatusBootEpoch = 0L
-        _state.value = _state.value.copy(selfStatusCode = null, selfStatusAcknowledged = false)
+        updateOpenSession(_state.value.groupId) { it.copy(selfStatusCode = null, selfStatusAcknowledged = false) }
         persistStatus(null)
     }
 
@@ -1170,7 +1237,7 @@ class GroupSessionManager internal constructor(
         pendingStatusOp = "clear"
         selfStatusSetAtElapsed = 0L
         selfStatusBootEpoch = 0L
-        _state.value = _state.value.copy(selfStatusCode = null, selfStatusAcknowledged = false)
+        updateOpenSession(_state.value.groupId) { it.copy(selfStatusCode = null, selfStatusAcknowledged = false) }
         persistStatus(null)
     }
 
@@ -1190,7 +1257,7 @@ class GroupSessionManager internal constructor(
         return (SystemClock.elapsedRealtime() - selfStatusSetAtElapsed) / 1000L
     }
 
-    private fun persistStatus(code: String?) {
+    private fun persistStatus(code: String?) = synchronized(sessionLock) {
         val record = store.load() ?: return
         store.save(
             record.copy(
@@ -1203,8 +1270,8 @@ class GroupSessionManager internal constructor(
 
     private fun markSharing(sharing: Boolean) {
         val current = _state.value
-        if (current.isActive && current.isSharingPosition != sharing) {
-            _state.value = current.copy(isSharingPosition = sharing)
+        if (current.isSharingPosition != sharing) {
+            updateOpenSession(current.groupId) { it.copy(isSharingPosition = sharing) }
         }
     }
 
@@ -1220,16 +1287,18 @@ class GroupSessionManager internal constructor(
                 // §5.1.2: the TTL is the backstop and it always fires. Do not wait for the relay
                 // to tell us about an expiry we can see ourselves.
                 if (current.expiresAtMillis in 1..System.currentTimeMillis()) {
-                    finish(GroupEndReason.EXPIRED)
+                    finish(current.groupId, GroupEndReason.EXPIRED)
                     break
                 }
 
                 val delayMs = runCatching { syncOnce() }.getOrElse { failure ->
+                    // Cancelled mid-request: the session was closed, left or put on hold meanwhile.
+                    if (!isActive) return@launch
                     val status = (failure as? GroupHttpException)?.statusCode
                     if (!GroupBackoff.isRetryable(status)) {
                         // 403 = removed from the group, 404 = the group is gone. Both are state
                         // changes the user needs to SEE — the whole point of the notice.
-                        finish(if (status == 403) GroupEndReason.REMOVED else GroupEndReason.ENDED)
+                        finish(current.groupId, if (status == 403) GroupEndReason.REMOVED else GroupEndReason.ENDED)
                         return@launch
                     }
                     val failures = _state.value.consecutiveFailures + 1
@@ -1239,14 +1308,16 @@ class GroupSessionManager internal constructor(
                         // appear in the §9 ops metrics — but one event per retry would drown them.
                         AnalyticsManager.trackGroupDegraded(failures)
                     }
-                    _state.value = _state.value.copy(
-                        status = GroupSessionStatus.DEGRADED,
-                        consecutiveFailures = failures,
-                        degradedSince = _state.value.degradedSince ?: System.currentTimeMillis(),
-                        // Names the pill's explanation only, never whether there is a problem —
-                        // that is decided by the sync having gone unanswered (§4.5).
-                        lastSyncFailureKind = failureKindFor(failure),
-                    )
+                    updateOpenSession(current.groupId) {
+                        it.copy(
+                            status = GroupSessionStatus.DEGRADED,
+                            consecutiveFailures = failures,
+                            degradedSince = it.degradedSince ?: System.currentTimeMillis(),
+                            // Names the pill's explanation only, never whether there is a problem —
+                            // that is decided by the sync having gone unanswered (§4.5).
+                            lastSyncFailureKind = failureKindFor(failure),
+                        )
+                    }
                     GroupBackoff.delayMillis(failures)
                 }
                 if (delayMs <= 0L) break
@@ -1302,11 +1373,16 @@ class GroupSessionManager internal constructor(
         val result = GroupWire.parseSync(post(AppConfig.GROUP_SYNC_ENDPOINT, body.toString()), key, uid)
 
         if (result.state == "ENDED") {
-            finish()
+            finish(current.groupId)
             return 0L
         }
 
-        store.updateRev(result.rev)
+        // The session was closed while the relay was answering: nothing in this reply is ours to keep.
+        synchronized(sessionLock) {
+            val now = _state.value
+            if (!now.isActive || now.groupId != current.groupId) return 0L
+            store.updateRev(result.rev)
+        }
         val receivedAt = SystemClock.elapsedRealtime()
 
         // A13's echo, finally read. The relay returns our own entry deliberately — it is the only
@@ -1335,51 +1411,56 @@ class GroupSessionManager internal constructor(
 
         evaluateAlerts(result, uid, receivedAt)
 
-        _state.value = current.copy(
-            status = statusFor(result.state),
-            expiresAtMillis = result.expiresAtMillis.takeIf { it > 0 } ?: current.expiresAtMillis,
-            rev = result.rev,
-            maxMembers = result.maxMembers,
-            positions = result.positions,
-            // A rev-gated roster arrives only when it changed; keep the last one otherwise.
-            roster = result.roster ?: current.roster,
-            groupName = result.meta?.name ?: current.groupName,
-            // Wholesale when meta arrives, not field-by-field with `?:`. Clearing a destination
-            // has to propagate, and an elvis would have kept the old one forever — a group told to
-            // meet somewhere that is no longer the plan.
-            destinationLat = if (result.meta != null) result.meta.destLat else current.destinationLat,
-            destinationLng = if (result.meta != null) result.meta.destLng else current.destinationLng,
-            startAtMillis = if (result.meta != null) result.meta.startAtMillis else current.startAtMillis,
-            syncIntervalSec = result.nextSyncInSec.coerceAtLeast(1),
-            consecutiveFailures = 0,
-            degradedSince = null,
-            statuses = result.statuses,
-            selfStatusAcknowledged = statusAcknowledged,
-            serverNowMillis = result.serverNowMillis,
-            syncReceivedAtElapsed = receivedAt,
-            lastSuccessfulSyncElapsed = receivedAt,
-            lastOwnPositionAckElapsed = if (positionAccepted) receivedAt else current.lastOwnPositionAckElapsed,
-            lastSyncFailureKind = null,
-        )
+        updateOpenSession(current.groupId) {
+            current.copy(
+                status = statusFor(result.state),
+                expiresAtMillis = result.expiresAtMillis.takeIf { it > 0 } ?: current.expiresAtMillis,
+                rev = result.rev,
+                maxMembers = result.maxMembers,
+                positions = result.positions,
+                // A rev-gated roster arrives only when it changed; keep the last one otherwise.
+                roster = result.roster ?: current.roster,
+                groupName = result.meta?.name ?: current.groupName,
+                // Wholesale when meta arrives, not field-by-field with `?:`. Clearing a destination
+                // has to propagate, and an elvis would have kept the old one forever — a group told to
+                // meet somewhere that is no longer the plan.
+                destinationLat = if (result.meta != null) result.meta.destLat else current.destinationLat,
+                destinationLng = if (result.meta != null) result.meta.destLng else current.destinationLng,
+                startAtMillis = if (result.meta != null) result.meta.startAtMillis else current.startAtMillis,
+                syncIntervalSec = result.nextSyncInSec.coerceAtLeast(1),
+                consecutiveFailures = 0,
+                degradedSince = null,
+                statuses = result.statuses,
+                selfStatusAcknowledged = statusAcknowledged,
+                serverNowMillis = result.serverNowMillis,
+                syncReceivedAtElapsed = receivedAt,
+                lastSuccessfulSyncElapsed = receivedAt,
+                lastOwnPositionAckElapsed = if (positionAccepted) receivedAt else current.lastOwnPositionAckElapsed,
+                lastSyncFailureKind = null,
+            )
+        }
         return GroupBackoff.nextDelayMillis(0, result.nextSyncInSec)
     }
 
     /** The group ended, expired, or we were removed. Terminal, and the same for all three. */
-    private fun finish(reason: GroupEndReason = GroupEndReason.ENDED) {
-        val session = _state.value
-        // Only worth telling someone about a group they were actually in.
-        if (session.isActive) {
+    private fun finish(groupId: String?, reason: GroupEndReason = GroupEndReason.ENDED) {
+        val ended = synchronized(sessionLock) {
+            val session = _state.value
+            // Only worth telling someone about a group they are still in: this phone may have closed
+            // it itself while the request that found it gone was on its way.
+            if (!session.isActive || session.groupId != groupId) return
             _endNotice.value = GroupEndNotice(reason = reason, rideStillRecording = isSelfRiding)
+            _state.value = session.copy(
+                status = GroupSessionStatus.ENDED,
+                positions = emptyList(),
+            )
+            store.clear()
+            inviteToken = null
+            groupKey = null
+            pendingPosition = null
+            session
         }
-        emitSessionMetrics(session, leftDeliberately = false, reason = reason.name.lowercase())
-        _state.value = _state.value.copy(
-            status = GroupSessionStatus.ENDED,
-            positions = emptyList(),
-        )
-        store.clear()
-        inviteToken = null
-        groupKey = null
-        pendingPosition = null
+        emitSessionMetrics(ended, leftDeliberately = false, reason = reason.name.lowercase())
     }
 
     private suspend fun teardown() {
@@ -1388,8 +1469,10 @@ class GroupSessionManager internal constructor(
         _endNotice.value = null
         syncJob?.let { runCatching { it.cancelAndJoin() } }
         syncJob = null
-        store.clear()
-        clearLocal()
+        synchronized(sessionLock) {
+            store.clear()
+            clearLocal()
+        }
     }
 
     /**

@@ -50,6 +50,14 @@ class BulletinStore(context: Context) {
         return true
     }
 
+    /** Takes out rows that are no longer true. Most rows are history and stay. */
+    fun removeIf(isStale: (BulletinEntry) -> Boolean) {
+        val kept = _entries.value.filterNot(isStale)
+        if (kept.size == _entries.value.size) return
+        writeAll(kept)
+        _entries.value = kept
+    }
+
     /** Everything the user has not seen yet. The badge counts these. */
     fun unread(): List<BulletinEntry> =
         _entries.value.filter { it.isUnread(_lastSeenCreatedAt.value) }
