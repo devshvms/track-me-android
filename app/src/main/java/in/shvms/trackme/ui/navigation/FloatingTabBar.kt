@@ -29,11 +29,14 @@ import androidx.core.view.WindowCompat
  */
 val LocalTabBarSpace = compositionLocalOf { 0.dp }
 
+/** A button at a screen's bottom edge must not touch the bar. Same gap as the bar has below it. */
+private val GAP_ABOVE_BAR = 8.dp
+
 /** A screen that is not a tab: it ends above the floating bar, as it ended above the old one. */
 @Composable
 fun AboveTabBar(content: @Composable () -> Unit) {
     val space = LocalTabBarSpace.current
-    val above = PaddingValues(bottom = space)
+    val above = PaddingValues(bottom = space + GAP_ABOVE_BAR)
     Box(
         // The space includes the system navigation area, so the screen must not add that again.
         modifier = if (space > 0.dp) Modifier.padding(above).consumeWindowInsets(above) else Modifier,

@@ -36,6 +36,7 @@ import `in`.shvms.trackme.theme.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.isActive
@@ -1797,7 +1798,8 @@ fun HomeScreen(
                     bottom = if (isIdleDashboard) {
                         0.dp
                     } else if (isActiveTrackingMap) {
-                        activeHudHeightDp + 14.dp
+                        // The map runs behind a floating tab bar, and the ride card sits above it.
+                        rideMapBottomPadding(activeHudHeightDp, tabBarSpace)
                     } else {
                         (if (tabBarFloats) tabBarSpace + 8.dp
                             else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()) +
@@ -2990,6 +2992,9 @@ fun HomeScreen(
         }
     }
 }
+
+/** Keeps Google's logo and ours visible above the ride card while riding. */
+internal fun rideMapBottomPadding(rideCardHeight: Dp, tabBarSpace: Dp): Dp = rideCardHeight + 14.dp + tabBarSpace
 
 /** Start (68 dp) and its 16 dp gap to the tab bar. */
 private val CLASSIC_START_DOCK_HEIGHT = 84.dp

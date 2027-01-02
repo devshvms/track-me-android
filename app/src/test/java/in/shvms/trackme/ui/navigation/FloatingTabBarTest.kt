@@ -17,11 +17,11 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +48,7 @@ import androidx.core.view.WindowCompat
 import `in`.shvms.trackme.ClassicBottomNavigationBar
 import `in`.shvms.trackme.testing.createRobolectricComposeRule
 import `in`.shvms.trackme.theme.TrackMeTheme
+import `in`.shvms.trackme.ui.home.rideMapBottomPadding
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -201,7 +202,7 @@ class FloatingTabBarTest {
                 }
             }
         }
-        near(bounds("window").bottom - 64.dp, bounds("screen").bottom, "screen end")
+        near(bounds("window").bottom - 72.dp, bounds("screen").bottom, "screen end, 8 dp above the bar")
         assertEquals(0.dp, inside)
         space = 0.dp
         composeRule.waitForIdle()
@@ -214,7 +215,10 @@ class FloatingTabBarTest {
         var floats by mutableStateOf(true)
         composeRule.setContent {
             activity = LocalActivity.current as ComponentActivity
-            remember { activity.enableEdgeToEdge() }
+            DisposableEffect(Unit) {
+                activity.enableEdgeToEdge()
+                onDispose {}
+            }
             TransparentSystemNavigation(active = floats, lightTheme = false)
         }
         fun darkButtons() = WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightNavigationBars
@@ -229,6 +233,12 @@ class FloatingTabBarTest {
         composeRule.waitForIdle()
         assertTrue("other layouts keep the scrim they had", activity.window.isNavigationBarContrastEnforced)
         assertTrue(darkButtons())
+    }
+
+    @Test
+    fun `the map logos stay above the ride card when the map runs behind the bar`() {
+        assertEquals(249.dp, rideMapBottomPadding(rideCardHeight = 235.dp, tabBarSpace = 0.dp))
+        assertEquals(361.dp, rideMapBottomPadding(rideCardHeight = 235.dp, tabBarSpace = 112.dp))
     }
 
     @Test
