@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
@@ -134,7 +135,7 @@ class HomeLiveInviteLayoutTest {
                                 .testTag("mock_status_bar"),
                         )
                         Box(Modifier.testTag("switch_wrap")) {
-                            ClassicSwitch("en", false, {}, {})
+                            ClassicSwitch {}
                         }
                         HomeDashboardScreen(
                             summary = sampleSummary(),
@@ -260,7 +261,7 @@ class HomeLiveInviteLayoutTest {
                 rule.onNodeWithText("Neha", substring = true).assertIsDisplayed()
             }.isSuccess
         }
-        val switchBottom = rule.onNodeWithText("2027").getUnclippedBoundsInRoot().bottom.value
+        val switchBottom = rule.onNodeWithContentDescription("2027").getUnclippedBoundsInRoot().bottom.value
         val inviteTop = rule.onNodeWithTag("live_ride_invite_card").getUnclippedBoundsInRoot().top.value
         assertTrue("world invite top ($inviteTop) must sit >= 12dp below 2026/2027 switch ($switchBottom)", inviteTop >= switchBottom + 11.5f)
         savePng("android_world_2027_invite.png")

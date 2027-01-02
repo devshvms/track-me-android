@@ -500,8 +500,6 @@ fun MainNavigation() {
                                         "view" to `in`.shvms.trackme.ui.world.viewName(world), "source" to source)
                                 }
                             },
-                            showWorldHint = choice.hint,
-                            dismissWorldHint = choice.dismiss,
                             onOpenSettingsTab = { navigateToTab("settings") },
                             onOpenCommunity = { navigateToTab("community") },
                             onOpenHistory = { navigateToTab("history") },

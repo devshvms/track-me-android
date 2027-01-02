@@ -158,7 +158,7 @@ class ClassicHomeScreenTest {
                                 .fillMaxSize()
                                 .padding(bottom = innerPadding.calculateBottomPadding()),
                         ) {
-                            `in`.shvms.trackme.ui.world.ClassicSwitch("en", false, {}) {}
+                            `in`.shvms.trackme.ui.world.ClassicSwitch {}
                             Box(modifier = Modifier.weight(1f)) {
                                 HomeDashboardScreen(
                                     summary = sampleSummary(),
@@ -658,7 +658,7 @@ class ClassicHomeScreenTest {
                                 .padding(bottom = innerPadding.calculateBottomPadding()),
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                `in`.shvms.trackme.ui.world.ClassicSwitch("en", false, {}) {}
+                                `in`.shvms.trackme.ui.world.ClassicSwitch {}
                                 HomeDashboardScreen(
                                     summary = sampleSummary(),
                                     routePoints = sampleRoute,
