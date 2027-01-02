@@ -135,7 +135,7 @@ class HomeLiveInviteLayoutTest {
                                 .testTag("mock_status_bar"),
                         )
                         Box(Modifier.testTag("switch_wrap")) {
-                            ClassicSwitch("en", false, {}, {})
+                            ClassicSwitch {}
                         }
                         HomeDashboardScreen(
                             summary = sampleSummary(),

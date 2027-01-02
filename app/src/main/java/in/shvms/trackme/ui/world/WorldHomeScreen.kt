@@ -32,7 +32,6 @@ import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -433,8 +432,8 @@ internal fun WorldHomeScreen(
 }
 
 /** The Home toggle's two labels (shvm, 2 Jan 2027). Screen readers still say 2026 and 2027. */
-internal const val CLASSIC_HOME_EMOJI = "📊"
-internal const val WORLD_HOME_EMOJI = "🌍"
+private const val CLASSIC_HOME_EMOJI = "📊"
+private const val WORLD_HOME_EMOJI = "🌍"
 
 /** Emoji ignore the text colour, so the view that isn't showing is dimmed instead. */
 @Composable
@@ -464,7 +463,7 @@ internal fun ViewSwitch(world: Boolean, select: (Boolean) -> Unit) {
 }
 
 @Composable
-internal fun ClassicSwitch(language: String, hint: Boolean, dismiss: () -> Unit, select: (Boolean) -> Unit) {
+internal fun ClassicSwitch(select: (Boolean) -> Unit) {
     val isLight = MaterialTheme.colorScheme.background.red > 0.5f
     val track = if (isLight) Color(0xFFE5ECF2) else Color(0xFF1E293B)
     val activeBg = if (isLight) Color.White else Color(0xFF334155)
@@ -495,13 +494,6 @@ internal fun ClassicSwitch(language: String, hint: Boolean, dismiss: () -> Unit,
                     }
                 }
             }
-        }
-        if (hint) {
-            val hintText = `in`.shvms.trackme.ui.localization.getAppStrings(language).worldTryHome
-            TextButton(onClick = { select(true) }) {
-                Text("$WORLD_HOME_EMOJI $hintText", Modifier.semantics { contentDescription = hintText })
-            }
-            LaunchedEffect(language) { delay(6000); dismiss() }
         }
     }
 }

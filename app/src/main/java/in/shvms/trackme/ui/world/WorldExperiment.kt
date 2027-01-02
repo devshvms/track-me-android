@@ -62,7 +62,6 @@ internal fun rememberHomeChoice(app: TrackMeApp): HomeChoice {
     val arm = app.homeDefaultArm
     val default = arm == "world"
     var selected by remember { mutableStateOf(prefs.getBoolean("gamified", default)) }
-    var hint by remember { mutableStateOf(arm == "existing" && !prefs.getBoolean("hintShown", false)) }
     val consent by AnalyticsManager.isTelemetryEnabled.collectAsStateWithLifecycle()
     LaunchedEffect(arm, consent) {
         if (consent && !prefs.getBoolean("assigned_view", false)) {
@@ -71,15 +70,11 @@ internal fun rememberHomeChoice(app: TrackMeApp): HomeChoice {
             prefs.edit().putBoolean("assigned_view", true).apply()
         }
     }
-    return HomeChoice(selected, hint, {
-        hint = false
-        prefs.edit().putBoolean("hintShown", true).apply()
-    }) { next ->
+    return HomeChoice(selected) { next ->
         if (selected != next) {
             worldEvent("home_view_switched", "from" to viewName(selected), "to" to viewName(next))
             selected = next
-            hint = false
-            prefs.edit().putBoolean("gamified", next).putBoolean("hintShown", true).apply()
+            prefs.edit().putBoolean("gamified", next).apply()
         }
     }
 }
@@ -88,8 +83,6 @@ internal fun viewName(gamified: Boolean) = if (gamified) "gamified" else "classi
 
 internal data class HomeChoice(
     val gamified: Boolean,
-    val hint: Boolean = false,
-    val dismiss: () -> Unit = {},
     val select: ((Boolean) -> Unit)? = null,
 )
 

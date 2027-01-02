@@ -54,7 +54,7 @@ class HomeViewToggleTest {
         rule.setContent {
             TrackMeTheme(themeMode = if (dark) 2 else 1) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    if (world) ViewSwitch(true) {} else ClassicSwitch("en", true, {}) {}
+                    if (world) ViewSwitch(true) {} else ClassicSwitch {}
                 }
             }
         }

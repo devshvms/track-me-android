@@ -192,8 +192,6 @@ fun HomeScreen(
     worldEnabled: Boolean = false,
     onSelectWorld: ((Boolean) -> Unit)? = null,
     onHomeShown: (Boolean) -> Unit = {},
-    showWorldHint: Boolean = false,
-    dismissWorldHint: () -> Unit = {},
     onOpenSettingsTab: () -> Unit = {},
     onOpenCommunity: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
@@ -2549,7 +2547,7 @@ fun HomeScreen(
             ) {
                 Column(Modifier.fillMaxSize().statusBarsPadding()) {
                     if (canSwitchHome && onSelectWorld != null) {
-                        `in`.shvms.trackme.ui.world.ClassicSwitch(worldLanguage, showWorldHint, dismissWorldHint, onSelectWorld)
+                        `in`.shvms.trackme.ui.world.ClassicSwitch(onSelectWorld)
                     }
                 HomeDashboardScreen(
                     summary = uiState.dashboardSummary,

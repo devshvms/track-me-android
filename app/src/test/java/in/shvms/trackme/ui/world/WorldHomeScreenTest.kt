@@ -18,13 +18,11 @@ import org.robolectric.annotation.Config
 class WorldHomeScreenTest {
     @get:Rule val rule = createRobolectricComposeRule()
 
-    @Test fun classicOffersGamifiedInTheSelectedAppLanguage() {
+    @Test fun classicOffersGamifiedWithoutAnyText() {
         var choice: Boolean? = null
-        rule.setContent { ClassicSwitch("es", true, {}, { choice = it }) }
+        rule.setContent { ClassicSwitch { choice = it } }
         rule.onNodeWithContentDescription("2026").assertIsSelected()
-        // The hint points at 🌍, and a screen reader hears it without the emoji.
-        rule.onNodeWithText("🌍 Prueba el inicio de 2027").assertIsDisplayed()
-            .assertContentDescriptionEquals("Prueba el inicio de 2027")
+        rule.onNodeWithText(AppStrings().worldTryHome, substring = true).assertDoesNotExist()
         rule.onNodeWithContentDescription("2027").assertIsNotSelected().performClick()
         assertEquals(true, choice)
     }
