@@ -61,6 +61,18 @@ class BulletinStoreTest {
     }
 
     @Test
+    fun `a row that is no longer true goes away, and stays away after a restart`() {
+        // "You are still sharing with a group" must not outlive the sharing. The rest is history.
+        store.add(entry("recap", 100))
+        store.add(entry("still-live", 200, BulletinKind.GROUP_STILL_LIVE))
+        store.removeIf { it.kind == BulletinKind.GROUP_STILL_LIVE }
+        assertEquals(listOf("recap"), store.entries.value.map { it.id })
+        assertEquals(listOf("recap"), store.unread().map { it.id })
+        val reopened = BulletinStore(ApplicationProvider.getApplicationContext())
+        assertEquals(listOf("recap"), reopened.entries.value.map { it.id })
+    }
+
+    @Test
     fun `the feed is newest first`() {
         store.add(entry("old", 100))
         store.add(entry("new", 300))
