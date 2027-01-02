@@ -1923,7 +1923,6 @@ class TrackingService : Service() {
 
         finishRideEnd {
             pointWriteChain.awaitPending()
-            deliverStop(sharing)
             rideDao.deletePointsForRide(rideId)
             rideDao.deleteRide(rideId)
             trackingManager.resetTrackingV2()
@@ -1933,6 +1932,8 @@ class TrackingService : Service() {
                 anchorLng = anchorLoc?.longitude,
                 trigger = "indoor_test_discard",
             )
+            // Last: a slow server must not hold up the discard or the "Ready for next trip" notice.
+            deliverStop(sharing)
         }
     }
 
