@@ -1,6 +1,10 @@
 package `in`.shvms.trackme.ui.navigation
 
 import android.app.Application
+import android.content.res.Configuration
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,10 +44,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import `in`.shvms.trackme.ClassicBottomNavigationBar
 import `in`.shvms.trackme.testing.createRobolectricComposeRule
 import `in`.shvms.trackme.theme.TrackMeTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -199,6 +206,29 @@ class FloatingTabBarTest {
         space = 0.dp
         composeRule.waitForIdle()
         near(bounds("window").bottom, bounds("screen").bottom, "screen end with no floating bar")
+    }
+
+    @Test
+    fun `nothing is painted behind the system buttons while the bar floats, also after a rotation`() {
+        lateinit var activity: ComponentActivity
+        var floats by mutableStateOf(true)
+        composeRule.setContent {
+            activity = LocalActivity.current as ComponentActivity
+            remember { activity.enableEdgeToEdge() }
+            TransparentSystemNavigation(active = floats, lightTheme = false)
+        }
+        fun darkButtons() = WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightNavigationBars
+        fun rotate() = activity.runOnUiThread { activity.window.decorView.dispatchConfigurationChanged(Configuration(activity.resources.configuration)) }
+        composeRule.waitForIdle()
+        assertFalse(activity.window.isNavigationBarContrastEnforced)
+        rotate()
+        composeRule.waitForIdle()
+        assertFalse("the scrim came back with a configuration change", activity.window.isNavigationBarContrastEnforced)
+        assertFalse("a dark app needs light buttons on a light phone too", darkButtons())
+        floats = false
+        composeRule.waitForIdle()
+        assertTrue("other layouts keep the scrim they had", activity.window.isNavigationBarContrastEnforced)
+        assertTrue(darkButtons())
     }
 
     @Test

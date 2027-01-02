@@ -1,6 +1,11 @@
 package `in`.shvms.trackme.ui.navigation
 
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,7 +16,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -46,24 +50,42 @@ fun AboveTabBar(content: @Composable () -> Unit) {
 @Composable
 fun TransparentSystemNavigation(active: Boolean, lightTheme: Boolean) {
     val window = LocalActivity.current?.window
-    val view = LocalView.current
-    DisposableEffect(window, view, active, lightTheme) {
+    DisposableEffect(window, active, lightTheme) {
         // Before Android 8 the system buttons are always white and need their scrim.
         if (!active || window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@DisposableEffect onDispose {}
-        val controller = WindowCompat.getInsetsController(window, view)
-        val darkButtonsBefore = controller.isAppearanceLightNavigationBars
-        @Suppress("DEPRECATION") val colorBefore = window.navigationBarColor
-        val scrimBefore = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && window.isNavigationBarContrastEnforced
-        controller.isAppearanceLightNavigationBars = lightTheme
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
-        onDispose {
-            controller.isAppearanceLightNavigationBars = darkButtonsBefore
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = colorBefore
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = scrimBefore
+        val decor = window.decorView as ViewGroup
+        val before = SystemNavigationLook.of(window)
+        val clear = SystemNavigationLook(Color.TRANSPARENT, scrim = false, darkButtons = lightTheme)
+        // enableEdgeToEdge() puts its own look back on every configuration change, a rotation for
+        // one, from a hidden view like this. Added later, this one is told after it.
+        val onChange = object : View(decor.context) {
+            override fun onConfigurationChanged(newConfig: Configuration?) = clear.applyTo(window)
         }
+        onChange.visibility = View.GONE
+        decor.addView(onChange)
+        clear.applyTo(window)
+        onDispose {
+            decor.removeView(onChange)
+            before.applyTo(window)
+        }
+    }
+}
+
+private class SystemNavigationLook(val color: Int, val scrim: Boolean, val darkButtons: Boolean) {
+    @Suppress("DEPRECATION")
+    fun applyTo(window: Window) {
+        window.navigationBarColor = color
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = scrim
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = darkButtons
+    }
+
+    companion object {
+        @Suppress("DEPRECATION")
+        fun of(window: Window) = SystemNavigationLook(
+            color = window.navigationBarColor,
+            scrim = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && window.isNavigationBarContrastEnforced,
+            darkButtons = WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars,
+        )
     }
 }
 

@@ -510,7 +510,7 @@ fun HistoryScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp + tabBarSpace),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = (if (tabBarSpace > 0.dp) 12.dp else 4.dp) + tabBarSpace),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     groupedRides.forEach { (timeGroup, rideList) ->

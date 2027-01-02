@@ -831,7 +831,8 @@ internal fun ClassicBottomNavigationBar(
                             .semantics {
                                 role = androidx.compose.ui.semantics.Role.Tab
                                 selected = isSelected
-                            },
+                            }
+                            .padding(vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
