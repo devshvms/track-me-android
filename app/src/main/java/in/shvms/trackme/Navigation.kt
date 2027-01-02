@@ -2,6 +2,7 @@ package `in`.shvms.trackme
 
 import `in`.shvms.trackme.data.local.runWalkRecords
 import androidx.compose.runtime.produceState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,12 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -59,7 +66,11 @@ import `in`.shvms.trackme.ui.history.MultiRideCompareRoute
 import `in`.shvms.trackme.ui.settings.SettingsScreen
 import `in`.shvms.trackme.ui.community.CommunityScreen
 import `in`.shvms.trackme.ui.localization.LocalAppStrings
+import `in`.shvms.trackme.ui.navigation.AboveTabBar
+import `in`.shvms.trackme.ui.navigation.LocalTabBarSpace
 import `in`.shvms.trackme.ui.navigation.TabDoubleTapDetector
+import `in`.shvms.trackme.ui.navigation.TransparentSystemNavigation
+import `in`.shvms.trackme.ui.navigation.floatingTabWidths
 
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -426,6 +437,11 @@ fun MainNavigation() {
         // the rail above 600dp. Below it nothing changes — a phone in portrait renders exactly
         // the bar it rendered before.
         val useRail = rememberWindowClass().usesNavigationRail
+        val tabBarFloats = classicLayoutOn && !useRail && !hideNavigation
+        TransparentSystemNavigation(
+            active = tabBarFloats,
+            lightTheme = MaterialTheme.colorScheme.background.red > 0.5f,
+        )
 
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -475,7 +491,11 @@ fun MainNavigation() {
                     }
                 }
                 // Only the bottom edge is padded here. Destinations still own their top inset.
-                val hostPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
+                // A floating bar pads nothing here: the three tabs draw behind it, and every other
+                // screen ends above it (screenAboveBar). SCOPE 1.9.9 B2.
+                val barSpace = innerPadding.calculateBottomPadding()
+                val hostPadding = PaddingValues(bottom = if (tabBarFloats) 0.dp else barSpace)
+                CompositionLocalProvider(LocalTabBarSpace provides if (tabBarFloats) barSpace else 0.dp) {
                 NavHost(
                     navController = navController,
                     startDestination = "home",
@@ -516,7 +536,7 @@ fun MainNavigation() {
                             onCloseRecap = closeClassicRecap,
                         )
                     }
-                    composable("gamification_progress") {
+                    screenAboveBar("gamification_progress") {
                         val app = LocalContext.current.applicationContext as `in`.shvms.trackme.TrackMeApp
                         val summary by app.homeDashboardRepository.summary.collectAsState(initial = null)
                         val runWalkSections = rememberRunWalkRecords()
@@ -540,7 +560,7 @@ fun MainNavigation() {
                             )
                         }
                     }
-                    composable("progress_run_walk") {
+                    screenAboveBar("progress_run_walk") {
                         val sections = rememberRunWalkRecords()
                         `in`.shvms.trackme.ui.achievements.RunWalkRecordsScreen(
                             sections = sections,
@@ -560,14 +580,14 @@ fun MainNavigation() {
                             scrollToTopRequest = tabScrollToTopRequest,
                         )
                     }
-                    composable("ride_compare/{rideIds}") { backStackEntry ->
+                    screenAboveBar("ride_compare/{rideIds}") { backStackEntry ->
                         val ids = backStackEntry.arguments?.getString("rideIds")
                             ?.split(",")
                             ?.mapNotNull(String::toLongOrNull)
                             .orEmpty()
                         MultiRideCompareRoute(rideIds = ids, onBack = { navController.popBackStack() })
                     }
-                    composable(
+                    screenAboveBar(
                         route = "ride_detail/{rideId}?export={export}",
                         arguments = listOf(
                             androidx.navigation.navArgument("rideId") { type = androidx.navigation.NavType.StringType },
@@ -577,11 +597,11 @@ fun MainNavigation() {
                             }
                         )
                     ) { backStackEntry ->
-                        val id = backStackEntry.arguments?.getString("rideId")?.toLongOrNull() ?: return@composable
+                        val id = backStackEntry.arguments?.getString("rideId")?.toLongOrNull() ?: return@screenAboveBar
                         val autoExport = backStackEntry.arguments?.getBoolean("export") ?: false
                         RideDetailScreen(rideId = id, navController = navController, autoOpenExport = autoExport, onWorldBack = worldBack)
                     }
-                    composable("community") {
+                    screenAboveBar("community") {
                         CommunityScreen(
                             onWorldBack = worldBack,
                             onNavigateToSignIn = { navigateToTab("settings") },
@@ -618,18 +638,18 @@ fun MainNavigation() {
                     // SCOPE_1.8.7 §6.1.7 — the bulletin. A route rather than a fifth tab: the bar
                     // already carries four, and a permanent tab for a surface that is empty most
                     // weeks would advertise itself far more loudly than "subtle unread badge".
-                    composable("bulletin") {
+                    screenAboveBar("bulletin") {
                         `in`.shvms.trackme.ui.notifications.BulletinScreen(
                             onBack = { navController.popBackStack() },
                         )
                     }
-                    composable("account_management") {
+                    screenAboveBar("account_management") {
                         `in`.shvms.trackme.ui.settings.AccountManagementScreen(navController = navController)
                     }
-                    composable("help_feedback") {
+                    screenAboveBar("help_feedback") {
                         `in`.shvms.trackme.ui.settings.HelpFeedbackScreen(navController = navController)
                     }
-                    composable("debug_settings") {
+                    screenAboveBar("debug_settings") {
                         `in`.shvms.trackme.ui.settings.DebugSettingsScreen(
                             onBack = { navController.popBackStack() },
                         )
@@ -638,12 +658,13 @@ fun MainNavigation() {
                     // Debug-only — the route does not exist in release builds, so the entry point in
                     // SettingsScreen cannot navigate to a missing destination.
                     if (BuildConfig.DEBUG) {
-                        composable("design_catalog") {
+                        screenAboveBar("design_catalog") {
                             `in`.shvms.trackme.ui.catalog.DesignCatalogScreen(
                                 onBack = { navController.popBackStack() }
                             )
                         }
                     }
+                }
                 }
             }
         }
@@ -730,16 +751,29 @@ private fun TabIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     showBadge: Boolean,
+    iconModifier: Modifier = Modifier,
 ) {
     if (showBadge) {
         androidx.compose.material3.BadgedBox(badge = { androidx.compose.material3.Badge() }) {
-            Icon(icon, contentDescription = contentDescription)
+            Icon(icon, contentDescription = contentDescription, modifier = iconModifier)
         }
     } else {
-        Icon(icon, contentDescription = contentDescription)
+        Icon(icon, contentDescription = contentDescription, modifier = iconModifier)
     }
 }
 
+/** A destination that is not a tab. The Classic bar floats over it, so it ends above the bar. */
+private fun androidx.navigation.NavGraphBuilder.screenAboveBar(
+    route: String,
+    arguments: List<androidx.navigation.NamedNavArgument> = emptyList(),
+    content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit,
+) = composable(route, arguments) { entry -> AboveTabBar { content(entry) } }
+
+/**
+ * Classic's tab bar: an oval pill that floats over the screen, only as wide as its tabs
+ * (SCOPE 1.9.9 B1). Nothing is painted beside or below it, and taps there reach the screen behind;
+ * the pill itself takes its own. Its height plus [LocalTabBarSpace] is what the tabs keep clear.
+ */
 @Composable
 internal fun ClassicBottomNavigationBar(
     items: List<String>,
@@ -750,58 +784,74 @@ internal fun ClassicBottomNavigationBar(
     onSelectRoute: (String) -> Unit,
 ) {
     val isLight = MaterialTheme.colorScheme.background.red > 0.5f
-    val barBg = if (isLight) Color.White else Color(0xFF0F172A)
+    val pillColor = if (isLight) Color.White else Color(0xFF1E293B)
     val selectedColor = if (isLight) Color(0xFF0077B6) else Color(0xFF29B6F6)
+    val selectedPill = selectedColor.copy(alpha = if (isLight) 0.10f else 0.16f)
     val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val dividerColor = if (isLight) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
-    // `#artboard-Main` (shvm 15:24): exactly 76dp bar height (labels + 8dp bottom padding),
-    // white with 1dp top line; system navigation area sits strictly below the bar.
-    Column(
+    val borderColor = if (isLight) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.12f)
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val textMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .background(barBg),
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        HorizontalDivider(thickness = 1.dp, color = dividerColor)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(76.dp)
-                .padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        val inner = 4.dp
+        val widths = remember(items, labelStyle, density, maxWidth) {
+            // SemiBold is the widest a label gets, so selecting a tab never moves the others.
+            val labels = items.map { label ->
+                with(density) {
+                    textMeasurer.measure(label, labelStyle.copy(fontWeight = FontWeight.SemiBold), maxLines = 1).size.width.toDp()
+                }
+            }
+            floatingTabWidths(labels, maxWidth - inner * 2)
+        }
+        Surface(
+            modifier = Modifier.testTag("classic_tab_bar"),
+            shape = CircleShape,
+            color = pillColor,
+            border = BorderStroke(1.dp, borderColor),
+            shadowElevation = 6.dp,
         ) {
-            items.forEachIndexed { index, item ->
-                val isSelected = selectedItem == index
-                val tint = if (isSelected) selectedColor else unselectedColor
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable { onSelectRoute(routes[index]) }
-                        .semantics {
-                            role = androidx.compose.ui.semantics.Role.Tab
-                            selected = isSelected
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    androidx.compose.runtime.CompositionLocalProvider(
-                        androidx.compose.material3.LocalContentColor provides tint,
+            Row(modifier = Modifier.padding(inner), verticalAlignment = Alignment.CenterVertically) {
+                items.forEachIndexed { index, item ->
+                    val isSelected = selectedItem == index
+                    val tint = if (isSelected) selectedColor else unselectedColor
+                    Column(
+                        modifier = Modifier
+                            .width(widths.tabs[index])
+                            .heightIn(min = 48.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) selectedPill else Color.Transparent)
+                            .clickable { onSelectRoute(routes[index]) }
+                            .semantics {
+                                role = androidx.compose.ui.semantics.Role.Tab
+                                selected = isSelected
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings")
+                        CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides tint) {
+                            TabIcon(icons[index], item, showBulletinBadge && routes[index] == "settings", Modifier.size(22.dp))
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = item,
+                            style = labelStyle,
+                            fontSize = labelStyle.fontSize * widths.labelScale,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = tint,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = item,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = tint,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
                 }
             }
         }
-        Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
     }
 }
 

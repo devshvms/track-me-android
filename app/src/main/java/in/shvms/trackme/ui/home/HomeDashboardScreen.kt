@@ -165,6 +165,8 @@ internal fun HomeDashboardScreen(
     onCloseRecap: (() -> Unit)? = null,
     onSelectWeekGoal: ((Int) -> Unit)? = null,
     applyStatusBarsPadding: Boolean = true,
+    /** What floats over the end of the list (Start, its chip, the tab bar); null keeps the old space. */
+    floatingBottomSpace: androidx.compose.ui.unit.Dp? = null,
 ) {
     val strings = LocalAppStrings.current
     // A first Room emission can still be an empty projection while legacy metadata is being
@@ -191,7 +193,7 @@ internal fun HomeDashboardScreen(
             // Classic Start dock overlays the bottom of the deck (68dp button + 8dp vertical +
             // 12dp bottom + optional 24dp hint line), so 112dp lets the last card scroll clear.
             // Legacy radial launcher + mode strip overlay the list bottom directly.
-            bottom = if (classicLayoutOn) 112.dp else 252.dp,
+            bottom = floatingBottomSpace ?: if (classicLayoutOn) 112.dp else 252.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(if (classicLayoutOn) 12.dp else 14.dp),
     ) {

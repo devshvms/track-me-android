@@ -1737,6 +1737,11 @@ fun HomeScreen(
         return
     }
 
+    // The floating tab bar covers this much of the bottom; zero when nothing floats (SCOPE 1.9.9 B2).
+    val tabBarSpace = `in`.shvms.trackme.ui.navigation.LocalTabBarSpace.current
+    val tabBarFloats = tabBarSpace > 0.dp
+    var startDockHeight by remember { mutableStateOf(0.dp) }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp)
     ) { paddingValues ->
@@ -1794,7 +1799,8 @@ fun HomeScreen(
                     } else if (isActiveTrackingMap) {
                         activeHudHeightDp + 14.dp
                     } else {
-                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                        (if (tabBarFloats) tabBarSpace + 8.dp
+                            else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()) +
                             if (uiState.trackingState != TrackingState.IDLE) 88.dp else 0.dp
                     }
                 )
@@ -2342,8 +2348,9 @@ fun HomeScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         // Same as the idle branch: the ride HUD and its pause/stop controls sit
-                        // over a full-bleed map, so they must clear the navigation bar.
-                        .navigationBarsPadding()
+                        // over a full-bleed map, so they must clear the navigation bar. The
+                        // floating tab bar's space already includes it.
+                        .then(if (tabBarFloats) Modifier.padding(bottom = tabBarSpace) else Modifier.navigationBarsPadding())
                         .fillMaxWidth()
                         .onSizeChanged { activeHudHeightDp = with(hudDensity) { it.height.toDp() } },
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -2533,7 +2540,14 @@ fun HomeScreen(
                 // reserves only space for the floating Start button.
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(bottom = if (classicLayoutOn) 96.dp else HomeIdleBackdrop.ATTRIBUTION_STRIP_DP.dp),
+                    .padding(
+                        bottom = when {
+                            // The deck scrolls behind Start and the floating bar, and ends clear of both.
+                            classicLayoutOn && tabBarFloats -> 0.dp
+                            classicLayoutOn -> 96.dp
+                            else -> HomeIdleBackdrop.ATTRIBUTION_STRIP_DP.dp
+                        },
+                    ),
                 enter = if (animationsEnabled) {
                     slideInVertically(
                         animationSpec = tween(420, delayMillis = 320, easing = FastOutSlowInEasing),
@@ -2611,6 +2625,9 @@ fun HomeScreen(
                     liveRideState = liveRideState,
                     watcherInboxInvite = activeWatcherInvite,
                     applyStatusBarsPadding = false,
+                    floatingBottomSpace = if (classicLayoutOn && tabBarFloats) {
+                        maxOf(startDockHeight, tabBarSpace + CLASSIC_START_DOCK_HEIGHT) + 12.dp
+                    } else null,
                     onWatchLiveInvite = { invite ->
                         AnalyticsManager.trackWatcherPushOpened()
                         app.openLiveSessionViewer(invite.sessionId)
@@ -2714,28 +2731,25 @@ fun HomeScreen(
                         // 3-button nav bars push the dock upward over the last card.
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onSizeChanged { startDockHeight = with(hudDensity) { it.height.toDp() } }
                             .padding(horizontal = 20.dp)
-                            .padding(bottom = 16.dp),
+                            .padding(bottom = 16.dp + tabBarSpace),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         minutesUntilSunset?.let { minutes ->
-                            Text(
+                            ClassicDockLine(
                                 text = String.format(java.util.Locale.getDefault(), strings.sunsetSoon, minutes),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 6.dp),
+                                overCards = tabBarFloats,
                             )
                         }
                         startProximity?.let { proximity ->
-                            Text(
+                            ClassicDockLine(
                                 text = String.format(
                                     java.util.Locale.getDefault(),
                                     strings.startProximityLine,
                                     proximity.levelName,
                                 ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 6.dp),
+                                overCards = tabBarFloats,
                             )
                         }
                         ClassicStartDock(
@@ -2975,6 +2989,28 @@ fun HomeScreen(
             }
         }
     }
+}
+
+/** Start (68 dp) and its 16 dp gap to the tab bar. */
+private val CLASSIC_START_DOCK_HEIGHT = 84.dp
+
+/** A line above Start. Cards scroll behind it now, so it carries its own background there. */
+@Composable
+private fun ClassicDockLine(text: String, overCards: Boolean) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .padding(bottom = 6.dp)
+            .then(
+                if (overCards) {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.background, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                } else Modifier
+            ),
+    )
 }
 
 @Composable

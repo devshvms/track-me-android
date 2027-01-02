@@ -45,6 +45,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import `in`.shvms.trackme.data.local.dao.HomeDashboardRoutePoint
 import `in`.shvms.trackme.data.remote.LiveRideState
@@ -652,11 +654,9 @@ class ClassicHomeScreenTest {
                             }
                         },
                     ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = innerPadding.calculateBottomPadding()),
-                        ) {
+                        // SCOPE 1.9.9 B2: Home runs behind the floating bar and keeps its space clear.
+                        val barSpace = innerPadding.calculateBottomPadding()
+                        Box(modifier = Modifier.fillMaxSize()) {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 `in`.shvms.trackme.ui.world.ClassicSwitch("en", false, {}) {}
                                 HomeDashboardScreen(
@@ -697,13 +697,14 @@ class ClassicHomeScreenTest {
                                     ),
                                     onOpenRecap = {},
                                     onSelectWeekGoal = {},
+                                    floatingBottomSpace = barSpace + 84.dp + 12.dp,
                                 )
                             }
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(horizontal = 20.dp)
-                                    .padding(bottom = 16.dp),
+                                    .padding(bottom = 16.dp + barSpace),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 ClassicStartDock(
@@ -722,9 +723,9 @@ class ClassicHomeScreenTest {
         }
 
         composeRule.waitForIdle()
-        val barBounds = composeRule.onNodeWithTag("test_bottom_bar").getUnclippedBoundsInRoot()
+        val barBounds = composeRule.onNodeWithTag("classic_tab_bar").getUnclippedBoundsInRoot()
         val barHeight = barBounds.bottom - barBounds.top
-        assertTrue("Expected 77dp total bar (1dp divider + 76dp bar), got $barHeight", barHeight in 76.dp..78.dp)
+        assertTrue("Expected a 56dp pill, got $barHeight", barHeight in 55.dp..57.dp)
 
         val startBounds = composeRule.onNodeWithTag("classic_start_button").getUnclippedBoundsInRoot()
         val chipBounds = composeRule.onNodeWithTag("classic_activity_chip").getUnclippedBoundsInRoot()
@@ -743,6 +744,9 @@ class ClassicHomeScreenTest {
             .performScrollToNode(hasTestTag("home_live_ride_card"))
         composeRule.waitForIdle()
 
+        // To the very end: the last card stops clear of Start, its chip and the bar.
+        composeRule.onNodeWithTag("home_dashboard_lazy_list").performTouchInput { swipeUp(durationMillis = 100) }
+        composeRule.waitForIdle()
         val liveCardBottom = composeRule.onNodeWithTag("home_live_ride_card").getUnclippedBoundsInRoot().bottom
         assertTrue("Live ride card ($liveCardBottom) overlaps Start button (${startBounds.top})", liveCardBottom <= startBounds.top)
         assertTrue("Live ride card ($liveCardBottom) overlaps activity chip (${chipBounds.top})", liveCardBottom <= chipBounds.top)
