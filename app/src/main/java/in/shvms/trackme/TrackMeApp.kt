@@ -365,12 +365,9 @@ class TrackMeApp : Application() {
         // §6.1 B6: a session orphaned by an OS kill has to come back on its own, before any UI
         // exists to ask for it. restore() is a no-op when there is nothing to restore.
         groupSessionManager.restore()
-        val restoredGroup = groupSessionManager.state.value
-        if (restoredGroup.isLeader && liveShareManager.hasPendingStop(restoredGroup.liveSessionId)) {
-            applicationScope.launch(Dispatchers.IO) {
-                groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
-            }
-        }
+        // A Live ride hosted here whose share did not come back is over. Closed before
+        // observeGroupPresence() can turn presence on for it.
+        liveRideManager.closeHostedGroupWithoutShare()
         observeGroupPresence()
         observeLiveRideTermination()
         observeNetworkReconnectForPendingStops()
@@ -610,12 +607,9 @@ class TrackMeApp : Application() {
 
         if (liveShareManager.abandonRestoredRideTiedShare(
                 reason = "Ride could not resume ($outcome).",
-            ) && groupSessionManager.state.value.isLeader &&
-            !groupSessionManager.state.value.liveSessionId.isNullOrBlank()
+            )
         ) {
-            applicationScope.launch(Dispatchers.IO) {
-                groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
-            }
+            groupSessionManager.closeHostedLiveRide(reason = "leader_ended")
         }
 
         if (outcome.shouldShowLocationPermissionRevokedNotice) {
@@ -659,7 +653,16 @@ class TrackMeApp : Application() {
         )
         scope.launch {
             var presenceRequested = false
+            var noticeMayStand = true
             groupSessionManager.state.collect { session ->
+                // Also on the first pass: 1.9.8 could leave "you are still sharing" in the shade and
+                // the bulletin after the group had ended.
+                if (session.isActive) {
+                    noticeMayStand = true
+                } else if (noticeMayStand) {
+                    noticeMayStand = false
+                    `in`.shvms.trackme.service.notifications.GroupPresenceNotifier.cancel(this@TrackMeApp)
+                }
                 if (session.isActive && !presenceRequested) {
                     presenceRequested = true
                     sendTrackingServiceCommand(
@@ -668,9 +671,12 @@ class TrackMeApp : Application() {
                 } else if (!session.isActive && presenceRequested) {
                     presenceRequested = false
                     pipAlertStore.clear()
-                    sendTrackingServiceCommand(
-                        `in`.shvms.trackme.service.TrackingService.ACTION_STOP_GROUP_PRESENCE,
-                    )
+                    // A ride that ends with its Live ride has already dropped presence itself.
+                    if (`in`.shvms.trackme.service.TrackingService.isPresenceOn) {
+                        sendTrackingServiceCommand(
+                            `in`.shvms.trackme.service.TrackingService.ACTION_STOP_GROUP_PRESENCE,
+                        )
+                    }
                 }
             }
         }

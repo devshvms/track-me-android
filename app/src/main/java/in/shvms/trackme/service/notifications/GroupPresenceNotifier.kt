@@ -147,10 +147,16 @@ object GroupPresenceNotifier {
             .apply()
     }
 
+    /**
+     * Takes back "you are still sharing" when it stops being true: the group has ended, or the rider
+     * has left it. Both the notice and its bulletin row, which would otherwise stay for good.
+     */
     fun cancel(context: Context) {
         runCatching {
             context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         }
+        (context.applicationContext as? TrackMeApp)?.bulletinStore
+            ?.removeIf { it.kind == BulletinKind.GROUP_STILL_LIVE }
     }
 
     const val EXTRA_OPEN_GROUP = "open_group_from_presence_notice"

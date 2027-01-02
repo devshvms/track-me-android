@@ -171,6 +171,8 @@ class PairedLiveRideBackend(
     ): Result<LiveRideBackend.StartedLiveRide> {
         val uid = currentUidProvider() ?: return Result.failure(GroupSignedOutException())
         val clampedDuration = durationMinutes.coerceIn(1, LiveRideCopy.MAX_COUPLED_DURATION_MINUTES)
+        // One mark for every attempt below, so a retry cannot start sharing after the ride has ended.
+        val rideEndMark = liveShareManager.rideEndMark()
         val groupName = username?.takeIf { it.isNotBlank() }?.let { "$it · ${activity.wireValue}" }
             ?: "TrackMe ${activity.wireValue}"
 
@@ -184,6 +186,7 @@ class PairedLiveRideBackend(
             sharedWatcherNames = sharedWatcherNames,
             notifyWatchersOnEnd = notifyWatchersOnEnd,
             liveRide = attempt.request,
+            rideEndMark = rideEndMark,
         )
         if (result.isFailure) {
             val err = result.exceptionOrNull()
@@ -195,7 +198,8 @@ class PairedLiveRideBackend(
                 err.statusCode == LiveShareManager.HTTP_CONFLICT &&
                 code in setOf("TOKEN_IN_USE", "CODE_IN_USE", "ID_IN_USE")
             val shouldSameMaterialRetry = err !is LiveShareHttpException &&
-                err !is GroupSignedOutException
+                err !is GroupSignedOutException &&
+                err !is RideEndedBeforeShareException
             when {
                 isLiveRideDisabled -> {
                     // TASK-468 E1: relay has Live ride switched off -> fall back once to a plain
@@ -209,6 +213,7 @@ class PairedLiveRideBackend(
                         sharedWatcherNames = sharedWatcherNames,
                         notifyWatchersOnEnd = notifyWatchersOnEnd,
                         liveRide = null,
+                        rideEndMark = rideEndMark,
                     )
                 }
                 isCollision -> {
@@ -223,6 +228,7 @@ class PairedLiveRideBackend(
                         sharedWatcherNames = sharedWatcherNames,
                         notifyWatchersOnEnd = notifyWatchersOnEnd,
                         liveRide = attempt.request,
+                        rideEndMark = rideEndMark,
                     )
                 }
                 shouldSameMaterialRetry -> {
@@ -236,6 +242,7 @@ class PairedLiveRideBackend(
                         sharedWatcherNames = sharedWatcherNames,
                         notifyWatchersOnEnd = notifyWatchersOnEnd,
                         liveRide = attempt.request,
+                        rideEndMark = rideEndMark,
                     )
                 }
             }
@@ -277,6 +284,11 @@ class PairedLiveRideBackend(
             maxMembers = 5,
             deferSync = true,
         )
+        // The share can end between its start and the line above, and then nothing else would close this group.
+        if (liveShareManager.state.value.sessionId != sessionId) {
+            groupSessionManager.closeHostedLiveRide()
+            return Result.failure(RideEndedBeforeShareException())
+        }
 
         val baseLink = liveState.shareLink
             ?.substringBefore('#')
@@ -346,16 +358,26 @@ class PairedLiveRideBackend(
     override suspend fun stopHostSession(reason: String, stopKind: LiveShareStopKind): Result<Unit> {
         val activeState = liveShareManager.state.value
         val activeSessionId = activeState.sessionId
+        val group = groupSessionManager.state.value
+        val stored = if (activeState.status == LiveShareStatus.ACTIVE || activeState.status == LiveShareStatus.ERROR) {
+            liveShareManager.storeStop(reason = reason, stopKind = stopKind)
+        } else {
+            null
+        }
+        // /api/track/<id>/stop atomically deletes paired group keys on the server; clear locally
+        // instead of issuing a second /api/group/state call that would race or 404. Before the
+        // network: until it is closed this phone keeps sending its position to the group.
+        val closed = groupSessionManager.closeHostedLiveRide(reason = "leader_ended")
         val shareStop = when {
-            activeState.status == LiveShareStatus.ACTIVE || activeState.status == LiveShareStatus.ERROR ->
-                liveShareManager.stopSession(reason = reason, stopKind = stopKind)
+            stored != null -> liveShareManager.deliverStop(stored)
             activeSessionId != null && liveShareManager.hasPendingStop(activeSessionId) ->
                 liveShareManager.retryPendingStops()
             else -> Result.success(Unit)
         }
-        // /api/track/<id>/stop atomically deletes paired group keys on the server; clear locally
-        // instead of issuing a second /api/group/state call that would race or 404.
-        groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
+        // A group with no Live ride behind it, as before. Not if a new one has started meanwhile.
+        if (!closed && groupSessionManager.state.value.groupId == group.groupId) {
+            groupSessionManager.clearPairedSessionLocally(reason = "leader_ended")
+        }
         return shareStop
     }
 
@@ -457,9 +479,74 @@ class LiveRideManager(
                     // Restored session ended: reset local allowsJoining back to default true for the next ride.
                     localState.compareAndSet(snap.local, LiveRideState())
                 }
+                if (backend.tracksLocalRelays && snap.local.role == LiveRideRole.NONE) {
+                    closeHostedGroupWithoutShare()
+                }
                 _state.value = merged
             }
         }
+    }
+
+    /**
+     * A group hosted here lives only as long as its share. After a restart nothing else says so: the
+     * local role is [LiveRideRole.NONE], so the group would outlive the ride it was made for
+     * (SCOPE 1.9.9 E1). Same rule as iOS `GroupRideManager.keepsRestoredGroup`.
+     */
+    fun closeHostedGroupWithoutShare() {
+        val group = groupSessionManager.state.value
+        if (!group.isHostedLiveRide) return
+        val share = liveShareManager.state.value
+        val shareIsRunning = share.status == LiveShareStatus.STARTING ||
+            (share.sessionId == group.liveSessionId &&
+                (share.status == LiveShareStatus.ACTIVE || share.status == LiveShareStatus.ERROR))
+        if (!shareIsRunning) groupSessionManager.closeHostedLiveRide(reason = "relay_ended")
+    }
+
+    /**
+     * The ride on this phone has ended, so the Live ride it hosts ends here and now: the stop is
+     * stored, then the share and its group are closed. No network and nothing to wait for, so it
+     * runs before the ride is saved and before any notice is chosen (SCOPE 1.9.9 E1).
+     *
+     * A group this phone joined, or one with no Live ride behind it, is left alone.
+     *
+     * @return the stop to send with [LiveShareManager.deliverStop] once the ride is saved, or null
+     *   when nothing was being shared.
+     */
+    internal fun closeForRideEnd(
+        reason: String,
+        stopKind: LiveShareStopKind,
+        distanceKm: Double? = null,
+        notifyWatchersOnEndOverride: Boolean? = null,
+    ): LiveShareManager.StoredStop? {
+        // Worked out here, not read from [state]: that follows the relays a moment late.
+        val group = groupStateFlow.value
+        val current = mergeState(localState.value, liveShareStateFlow.value, group, groupEndNoticeFlow.value)
+        val hosting = current.isActive && current.role == LiveRideRole.HOST &&
+            (group.isHostedLiveRide || !group.isActive)
+        if (hosting) {
+            // Reported when the server confirms the stop, as a rider's own stop is.
+            val sessionId = current.sessionId
+            if (!sessionId.isNullOrBlank()) {
+                synchronized(leaveSyncLock) {
+                    pendingHostLeaves[sessionId] = PendingHostLeave(
+                        reason = LiveRideLeaveReason.RIDER_STOPPED,
+                        ridersCount = current.ridersCount,
+                        watchersCount = current.watchersCount,
+                    )
+                }
+            }
+            // Before the share: otherwise the collector above reads this as the host ending remotely.
+            localState.value = LiveRideState()
+        }
+        val stored = liveShareManager.closeForRideEnd(
+            reason = reason,
+            stopKind = stopKind,
+            distanceKm = distanceKm,
+            notifyWatchersOnEndOverride = notifyWatchersOnEndOverride,
+        )
+        groupSessionManager.closeHostedLiveRide(reason = "leader_ended")
+        if (hosting) updateLocalState(localState.value)
+        return stored
     }
 
     private fun reportOrDeferHostLeave(
@@ -683,7 +770,9 @@ class LiveRideManager(
                 Result.success(activeState)
             },
             onFailure = { error ->
-                updateLocalState(LiveRideState(status = LiveRideStatus.ERROR, allowsJoining = allowsJoining))
+                // The rider ended the ride before it was shared: that is not an error to show.
+                val status = if (error is RideEndedBeforeShareException) LiveRideStatus.IDLE else LiveRideStatus.ERROR
+                updateLocalState(LiveRideState(status = status, allowsJoining = allowsJoining))
                 Result.failure(error)
             },
         )
@@ -753,6 +842,10 @@ class LiveRideManager(
         val watchers = current.watchersCount
         val role = current.role
         val sessionId = current.sessionId
+        // [closeForRideEnd] has this one: it is closed here, and its stop goes out after the ride is saved.
+        if (role == LiveRideRole.HOST && synchronized(leaveSyncLock) { pendingHostLeaves.containsKey(sessionId) }) {
+            return Result.success(Unit)
+        }
         updateLocalState(LiveRideState())
         val result = when (role) {
             LiveRideRole.HOST -> backend.stopHostSession(
