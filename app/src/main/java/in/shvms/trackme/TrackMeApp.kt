@@ -671,9 +671,12 @@ class TrackMeApp : Application() {
                 } else if (!session.isActive && presenceRequested) {
                     presenceRequested = false
                     pipAlertStore.clear()
-                    sendTrackingServiceCommand(
-                        `in`.shvms.trackme.service.TrackingService.ACTION_STOP_GROUP_PRESENCE,
-                    )
+                    // A ride that ends with its Live ride has already dropped presence itself.
+                    if (`in`.shvms.trackme.service.TrackingService.isPresenceOn) {
+                        sendTrackingServiceCommand(
+                            `in`.shvms.trackme.service.TrackingService.ACTION_STOP_GROUP_PRESENCE,
+                        )
+                    }
                 }
             }
         }

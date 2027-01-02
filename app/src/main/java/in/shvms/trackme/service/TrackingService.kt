@@ -113,6 +113,10 @@ class TrackingService : Service() {
      * and each combination is valid.
      */
     private var presenceMode = false
+        set(value) {
+            field = value
+            isPresenceOn = value
+        }
 
     /** Only registered when no ride stream is open. See [PresenceStreamPolicy]. */
     private var presenceStreamActive = false
@@ -1351,9 +1355,10 @@ class TrackingService : Service() {
      * affect the user's own ride).
      */
     private fun stopGroupPresence() {
-        // No promotion to the foreground here. TrackMeApp sends this with startService(), and only to
-        // a service that is running, so there is no five-second promise to keep. Promoting used to
-        // post "Sharing your location with your group" at the very moment the sharing had ended.
+        // Same contract. TrackMeApp uses startService() for stop, but a stray
+        // startForegroundService() from anywhere must not be able to kill the app.
+        if (!ensureForegroundForPresence()) return
+
         presenceMode = false
         reconcileLocationStreams()
         if (!stopServiceIfUnused()) postTrackingNotification(force = true)
@@ -1802,6 +1807,10 @@ class TrackingService : Service() {
         notifyWatchersOnEndOverride: Boolean? = null,
     ): SharingAtRideEnd {
         val group = groupSessionManager.state.value
+        val wasPresent = presenceMode
+        // Before the group closes: TrackMeApp watches it, and would ask this service to drop presence
+        // it has just dropped, which takes another trip through the foreground.
+        if (group.isHostedLiveRide) presenceMode = false
         val stop = try {
             (application as TrackMeApp).liveRideManager.closeForRideEnd(
                 reason = reason,
@@ -1814,7 +1823,7 @@ class TrackingService : Service() {
             (application as? TrackMeApp)?.errorLogger?.recordException(e)
             null
         }
-        if (!groupSessionManager.state.value.isActive) presenceMode = false
+        presenceMode = wasPresent && groupSessionManager.state.value.isActive
         return SharingAtRideEnd(group, stop)
     }
 
@@ -3178,6 +3187,11 @@ class TrackingService : Service() {
 
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        /** Whether the running service is sending this phone's position to a group between rides. */
+        @Volatile
+        var isPresenceOn: Boolean = false
             private set
 
         @Volatile

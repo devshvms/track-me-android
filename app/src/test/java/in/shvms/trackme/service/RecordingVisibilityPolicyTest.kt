@@ -197,16 +197,48 @@ class RecordingVisibilityPolicyTest {
         // ride id has to be gone before that claim is made. Publishing IDLE first left the honest
         // state and the published state disagreeing for the width of the function — the same shape
         // as §2(b), just shorter-lived.
-        val body = bodyOf(serviceSource(), "private fun stopTracking(")
+        val source = serviceSource()
+        val body = bodyOf(source, "private fun releaseRideAndPublishIdle()")
         val clearsId = body.indexOf("currentRideId = null")
         val claimsIdle = body.indexOf("updateState(TrackingState.IDLE)")
-        assertTrue("stopTracking no longer clears currentRideId", clearsId >= 0)
-        assertTrue("stopTracking no longer publishes IDLE", claimsIdle >= 0)
+        assertTrue("releaseRideAndPublishIdle no longer clears currentRideId", clearsId >= 0)
+        assertTrue("releaseRideAndPublishIdle no longer publishes IDLE", claimsIdle >= 0)
         assertTrue(
-            "stopTracking publishes IDLE while currentRideId is still held",
+            "releaseRideAndPublishIdle publishes IDLE while currentRideId is still held",
             clearsId < claimsIdle,
         )
+        for (end in rideEnds) {
+            val endBody = bodyOf(source, end)
+            assertTrue("$end must release the ride through the helper", endBody.contains("releaseRideAndPublishIdle()"))
+            assertFalse("$end publishes IDLE itself", endBody.contains("updateState(TrackingState.IDLE)"))
+        }
     }
+
+    @Test
+    fun `every ride end stops sharing before it picks a notice or saves the ride`() {
+        // SCOPE 1.9.9 E1: 1.9.8 told the rider "Sharing your location with your group" after the ride,
+        // because the group was closed only after the ride was saved and the server had answered.
+        val source = serviceSource()
+        for (end in rideEnds) {
+            val body = bodyOf(source, end)
+            val stopsSharing = body.indexOf("endSharingWithRide(")
+            val saves = body.indexOf("finishRideEnd {")
+            assertTrue("$end does not stop sharing", stopsSharing >= 0)
+            assertTrue("$end must save the ride in finishRideEnd", saves > stopsSharing)
+            assertTrue("$end must stop sharing before it publishes IDLE", stopsSharing < body.indexOf("releaseRideAndPublishIdle()"))
+            for (later in listOf("canStopService(", "postTrackingNotification(", "stopForeground(", "notifyIfStillLive(")) {
+                val at = body.indexOf(later)
+                assertTrue("$end calls $later before it stops sharing", at < 0 || at > stopsSharing)
+            }
+            assertTrue("$end must tell the server only after the ride is saved", body.indexOf("deliverStop(sharing)") > saves)
+        }
+    }
+
+    private val rideEnds = listOf(
+        "private fun stopTracking(",
+        "private fun stopTrackingForAutoChaining(",
+        "private fun discardNearEmptyRideAndArmStandby()",
+    )
 
     private fun serviceSource(): String {
         var dir: File? = File("").absoluteFile

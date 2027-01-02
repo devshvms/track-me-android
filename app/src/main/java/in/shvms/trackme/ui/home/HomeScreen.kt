@@ -1586,7 +1586,8 @@ fun HomeScreen(
                                     }
                                 }
                             }.onFailure { err ->
-                                messenger.show(
+                                // The rider ended the ride first; there is nothing to report.
+                                if (err !is `in`.shvms.trackme.data.remote.RideEndedBeforeShareException) messenger.show(
                                     `in`.shvms.trackme.data.remote.formatLiveRideErrorMessage(
                                         error = err,
                                         fallback = strings.liveRideStartFailed,

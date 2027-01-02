@@ -770,7 +770,9 @@ class LiveRideManager(
                 Result.success(activeState)
             },
             onFailure = { error ->
-                updateLocalState(LiveRideState(status = LiveRideStatus.ERROR, allowsJoining = allowsJoining))
+                // The rider ended the ride before it was shared: that is not an error to show.
+                val status = if (error is RideEndedBeforeShareException) LiveRideStatus.IDLE else LiveRideStatus.ERROR
+                updateLocalState(LiveRideState(status = status, allowsJoining = allowsJoining))
                 Result.failure(error)
             },
         )
