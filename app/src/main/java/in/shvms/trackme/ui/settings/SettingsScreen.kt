@@ -90,6 +90,8 @@ fun SettingsScreen(
             .fillMaxSize()
             .then(if (insetByParent) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars))
             .verticalScroll(rememberScrollState())
+            // Inside the scroll, so the last row can move clear of the floating tab bar.
+            .padding(bottom = `in`.shvms.trackme.ui.navigation.LocalTabBarSpace.current)
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

@@ -242,7 +242,12 @@ fun HistoryScreen(
         }
     }
 
+    // The list runs behind the floating tab bar and ends with this much free space.
+    val tabBarSpace = `in`.shvms.trackme.ui.navigation.LocalTabBarSpace.current
     Scaffold(
+        contentWindowInsets = if (tabBarSpace > 0.dp) {
+            ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        } else ScaffoldDefaults.contentWindowInsets,
         topBar = {
             TopAppBar(
                 title = {
@@ -492,6 +497,7 @@ fun HistoryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .padding(bottom = tabBarSpace)
                         .padding(16.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -504,7 +510,7 @@ fun HistoryScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = (if (tabBarSpace > 0.dp) 12.dp else 4.dp) + tabBarSpace),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     groupedRides.forEach { (timeGroup, rideList) ->
